@@ -3,12 +3,12 @@
 Status: built
 
 What `kernel/` uses of the architecture crates, and the contracts between them. All six are
-built. The aim is that a third architecture (RV64) fails to
-compile until it has answered every question, instead of silently getting x86-64's or arm64's answer.
+built, on AMD64, ARM64 and RV64. The aim is that a new architecture fails to compile until it has
+answered every question, instead of silently getting another's answer.
 
 ## 1. Shape of a contract
 
-One small trait per concern, declared in `arch/hal` and implemented by both crates on a type without
+One small trait per concern, declared in `arch/hal` and implemented by each crate on a type without
 data (or on the frame type itself). Calls are static and inlined, so hot paths pay nothing. Where an
 answer needs the kernel (saved registers, the program's memory, firmware tables), the trait is in
 `kernel/`. What differs between architectures is a constant or method that must be given.
@@ -19,37 +19,31 @@ number, per-CPU pointer, context creation and switching (`hal::Context`), idle w
 
 ## 2. What the kernel names
 
-The kernel also reaches, through the concrete arch crate's modules (which `arch-x86_64` and
-`arch-aarch64` mirror name for name): page tables and caches, traps and backtraces, user state,
+The kernel also reaches, through the concrete arch crate's modules (which the
+`arch-*` crates mirror name for name): page tables and caches, traps and backtraces, user state,
 interrupt controllers, timers, CPU start and power calls, CPU control, CPU identity and model
 registers, and I/O ports. Items left alone as belonging to one architecture: I/O ports, model
 registers, `coretemp` and `hwpstate_amd` (x86); `idregs` and `its` (arm64).
 
 Signatures that are not mirrored:
 
-| Item | x86_64 | aarch64 |
-|---|---|---|
-| `user::activate` | `(root)` | `(root, asid)` |
-| `user::flush_page` | `(va)` | `(va, asid)` |
+| Item | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| `user::activate` | `(root)` | `(root, asid)` | `(root)` |
+| `user::flush_page` | `(va)` | `(va, asid)` | `(va)` |
 | `fpu::describe` | `-> (&str, u64)` | `-> (&str, usize)` |
 
 (The paging contract's `SpaceTag` covers the address space number for the callers that go through it.)
 Nothing checks mirrored names except building for that architecture.
 
-## 3. Silent answers a third architecture would get
+## 3. Silent answers
 
-Conditions written `not(target_arch = "x86_64")` or `cfg!(...)` have an "otherwise" that RV64 would
-take without an error. Each contract removes its share. Known wrong ones for RV64, going by FreeBSD's
-`sys/riscv`:
-
-| Place | Would answer | RV64 needs |
-|---|---|---|
-| `sysctl.rs`: `hw.machine`, `hw.machine_arch` | `arm64`, `aarch64` | `riscv`, `riscv64` |
-| `pciio.rs` mapping attributes | arm64's memory attribute numbers | riscv's (`vm.h`) |
-| `syscall/thr.rs` `fork_fpu` | copies only on x86-64 | copy the creator's FP state |
-
-A block for one architecture with nothing for the others is also skipped silently; `sync_code` for new
-instructions was such a case and is now part of the paging contract.
+A condition written `not(target_arch = "x86_64")`, or `cfg!(...)` with an "otherwise", gives a new
+architecture another's answer without an error; so does a block for one architecture with nothing for the
+others. Each contract removes its share. In what remains, name every architecture (`any(target_arch =
+"aarch64", target_arch = "riscv64")`), so that the next one fails to compile. `cfg!` needs an extra look,
+since both arms always compile: `hw.machine`, the mapping attributes of `pciio.rs` and the FP state a new
+thread copies (`syscall/thr.rs`) are examples of answers that differ on each.
 
 ## 4. Registers by name
 
@@ -70,19 +64,25 @@ other architecture: it goes through `UserFrame`.
 
 ### 5.1 Paging
 
-The address space number is a `SpaceTag`, which x86-64 takes and ignores (`TAGS` is 0), so
-`activate`, user flushes and the allocator are the same code on both. Constants each architecture must
+The address space number is a `SpaceTag`, which x86-64 and RV64 take and ignore (`TAGS` is 0), so
+`activate`, user flushes and the allocator are the same code on all. Constants each architecture must
 give: `TAGS`, `BROADCASTS` (do flushes reach every CPU), `ROOT_HOLDS_KERNEL`, `STALE_FAULTS`,
 `CACHES_INVALID`, `TRACKS_REFERENCES`, `CODE_NEEDS_SYNC`, `LARGE_PAGE_INDEX`. `sync_code` and
 break-before-make exist on both and compile out on x86-64. On aarch64 a flush of several pages has
 one barrier before and one wait after, as FreeBSD's `pmap_s1_invalidate_strided`.
 
-For RV64:
-- Its TLB may keep invalid entries (without Svvptc). FreeBSD's `pmap_fault` flushes and retries, for
-  kernel addresses too; this kernel does not. `CACHES_INVALID = true` stops the build.
-- Tags without broadcast flushes do not work: a CPU that has left a space is not called to flush it.
-  RV64 starts with `TAGS` 0, or the kernel learns to track that. Stopped at build time.
-- `activate` must be a full barrier and drop the last space's translations itself.
+RV64:
+- Its TLB may keep invalid entries. For user memory a stale fault is answered by a flush and a retry
+  (`STALE_FAULTS`), as in FreeBSD's `pmap_fault`. For kernel memory `CACHES_INVALID` has `sync_new_mappings`
+  reach every CPU through the firmware before the mapping is used: a fault on a CPU's own stack could not
+  be handled.
+- `TAGS` is 0. Tags without broadcast flushes need the kernel to know which CPUs may hold a space's
+  translations after leaving it.
+- `activate` is a full barrier and drops the last space's translations itself; global ones stay.
+- New code is made visible to every CPU by the firmware's remote `fence.i` (`sync_code`).
+- Device accesses are ordered by neither Rust's fences nor its atomics, which name only memory. So every
+  register access goes through `arch/io` (`regs::Mmio`, `hal::io`), which fences it on both sides there and
+  is a plain volatile access elsewhere. Do not reach a register with `read_volatile`.
 
 ### 5.2 Trap frame
 
@@ -96,8 +96,8 @@ a bad pointer, `pdfork` leaves the second result register alone; a step that end
 still stops (`TrapFrame::step` records it, since `svc` clears the flag in `spsr`); a child of a
 stepped parent does not inherit the step.
 
-For RV64: FreeBSD has no single step (`CAN_STEP = false` stops the build until `PT_STEP` can fail);
-the thread pointer is a frame register; the entry must move `sepc` past `ecall` itself.
+RV64: `CAN_STEP` is false, as FreeBSD has no single step there: `PT_STEP` and its kin fail with
+`EOPNOTSUPP`. The thread pointer is a frame register, and the entry moves `sepc` past `ecall` itself.
 
 ### 5.3 Traps from user mode
 
@@ -114,10 +114,10 @@ Rules that must not be undone:
 - arm64: the memory copy and set instructions (FEAT_MOPS) restart if a thread moves CPU between their
   three instructions; cache maintenance on a not-yet-present read-only page is not a write.
 
-For RV64: the page fault answer takes any address (the VM says `SEGV_MAPERR`); the first FP
-instruction arrives as an illegal instruction and is `Settled`; access faults report the instruction
-address with `BUS_ADRERR`; an unknown exception panics. `TrapReport` and the backtrace functions are
-mirrored, not declared.
+RV64: the page fault answer takes any address (the VM says `SEGV_MAPERR`); the first FP instruction
+arrives as an illegal instruction and is `Settled`; access faults report the instruction address with
+`BUS_ADRERR`; an unknown exception panics. `TrapReport` and the backtrace functions are mirrored, not
+declared.
 
 ### 5.4 User memory and floating point
 
@@ -136,8 +136,9 @@ Rules:
 - arm64: unaligned plain loads and stores work; only compare-and-swap needs alignment. A thread from
   `thr_create` does not start with SVE on because its creator used it.
 
-For RV64: `tp` points 16 bytes past the base `thr_new` gives; FreeBSD's `cpu_fork` copies FP state
-without saving registers first, and ours saves them; `CHECKS_EMPTY` is false; user memory needs `SUM`.
+RV64: `tp` points 16 bytes past the base `thr_new` gives; a fork saves the FP registers before it copies
+their state, where FreeBSD's `cpu_fork` copies without saving; `CHECKS_EMPTY` is false; user memory is
+reached with `sstatus.SUM` set for the access alone.
 
 ### 5.5 Interrupts and timers
 
@@ -151,19 +152,20 @@ The counter must be ordered with earlier loads. amd64 reads with `rdtscp` or beh
 loads whose value has been branched on, which the timehands reader does. Whether the CPUs' counters
 agree at all (FreeBSD's `test_tsc`) is assumed, not tested.
 
-For RV64: the timer interrupt stays pending past the deadline (`quiet` sets the far future), by SBI or
-`stimecmp`; one software interrupt carries every IPI, so the sender records which and `take` may call
-back twice, and `send` needs the CPU number; one SBI call can interrupt a set of CPUs, so `Controller`
-should get that operation; `rdtime` orders with loads only via `fence r, i`; the PLIC ignores
-end-of-interrupt for a disabled source, so `mask` must set priority 0; with IMSIC only the CPU reaches
-its enable bits and APLIC does not resend a level by itself; with ACPI, MADT describes the controllers
-and RHCT the counter frequency.
+RV64: MADT describes the controllers and RHCT the counter's frequency. The timer interrupt stays pending
+past the deadline, so `quiet` sets the far future, by `stimecmp` where every CPU has Sstc and by SBI
+otherwise. Ordering the counter with loads takes `fence r, i`. Only the Advanced Interrupt Architecture is
+supported: each CPU's interrupt file (IMSIC) gives out identities as amd64's vectors are, two of them for
+the interprocessor interrupts. The platform's controller (APLIC) turns wired interrupts into messages; it
+does not resend a level that is still active, so the handler's end asks for it. Only the CPU itself
+reaches its file's enable bits, so they are all on, and an interrupt is masked at its source. A machine
+with only a PLIC is refused at boot.
 
 ### 5.6 CPU start
 
 `Starter` has two operations: `in_number_order` (which of the firmware's CPUs to start, each once, in the
 order FreeBSD numbers them) and `start` (have one run `ap_main` on a given stack, or say that it was not
-started). The stack, the wait, what a failure means for the CPUs after it, and `ap_main` are common. The
+started; a start whose outcome is unknown counts as started, and the CPU as one that did not check in). The stack, the wait, what a failure means for the CPUs after it, and `ap_main` are common. The
 half in the `arch` crates, from the CPU's first instruction to `ap_main` (`smp::ap_start`), has no trait:
 the kernel does not call it.
 
@@ -173,9 +175,6 @@ Rules that must not be undone:
   `MAX_APIC_ID` is left out.
 - arm64: PSCI's status is the low 32 bits of `x0`.
 
-For RV64: `sbi_hsm_hart_start` is like PSCI's `CPU_ON` (physical address, translation off, one argument),
-so arm64's file is the pattern. FreeBSD rotates the hart IDs until the boot hart is 0. The firmware parser
-does not know the MADT's entry for a hart (RINTC); `HwId` needs a variant for it, and `intc::init_ap` will
-want the interrupt controller number it holds. The kernel cannot read its own hart ID, so the loader has
-to hand the boot hart's over. The firmware may answer that a start failed without saying whether the hart
-may still come: `start` then needs a third answer, treated like a CPU that did not check in.
+RV64: `sbi_hsm_hart_start` is like PSCI's `CPU_ON` (physical address, translation off, one argument), and
+arm64's file is the pattern. CPUs are started in MADT's order after the boot hart, which the loader names
+in the handoff, since the kernel cannot read its own hart ID.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Multiple APIC Description Table (ACPI 6.5 §5.2.12): the interrupt
+//! Multiple APIC Description Table (ACPI 6.6 §5.2.12): the interrupt
 //! controllers and the processors attached to them.
 //!
 //! Behavior reference: `sys/x86/acpica/madt.c`, `sys/arm64/arm64/gic_v3_acpi.c`,
@@ -80,7 +80,7 @@ impl<'a> Madt<'a> {
         MadtEntries(Entries::new(self.bytes, ENTRIES, None, LenField::U8, WALK))
     }
 
-    /// The processors (local APIC, local x2APIC, and GICC entries), up to
+    /// The processors (local APIC, local x2APIC, GICC, and RINTC entries), up to
     /// the first malformed structure. Firmware may describe a processor with
     /// both an APIC and an x2APIC entry; no deduplication is done.
     pub fn cpus(&self) -> impl Iterator<Item = Cpu> + 'a {
@@ -88,13 +88,13 @@ impl<'a> Madt<'a> {
     }
 
     /// Processors that can run: local APIC and x2APIC entries that are
-    /// enabled or online capable, and enabled GICC entries.
+    /// enabled or online capable, and enabled GICC and RINTC entries.
     #[must_use]
     pub fn enabled_cpu_count(&self) -> usize {
         self.cpus()
             .filter(|c| match c.hw_id {
                 HwId::Apic(_) => c.enabled || c.online_capable,
-                HwId::Mpidr(_) | HwId::GicCpuInterface(_) => c.enabled,
+                HwId::Mpidr(_) | HwId::GicCpuInterface(_) | HwId::Hart(_) => c.enabled,
             })
             .count()
     }
@@ -150,6 +150,12 @@ pub enum MadtEntry<'a> {
     GicRedistributor(GicRedistributor),
     /// GIC Interrupt Translation Service, ITS (type 15).
     GicIts(GicIts),
+    /// RISC-V Hart Local Interrupt Controller, RINTC (type 24).
+    RiscvIntc(RiscvIntc),
+    /// RISC-V Incoming MSI Controller, IMSIC (type 25).
+    Imsic(Imsic),
+    /// RISC-V Advanced Platform Level Interrupt Controller, APLIC (type 26).
+    Aplic(Aplic),
     /// A structure this parser does not decode.
     Other {
         /// The structure type.
@@ -160,8 +166,8 @@ pub enum MadtEntry<'a> {
 }
 
 impl MadtEntry<'_> {
-    /// The processor this entry describes, if it is a LAPIC, x2APIC, or
-    /// GICC entry.
+    /// The processor this entry describes, if it is a LAPIC, x2APIC,
+    /// GICC, or RINTC entry.
     #[must_use]
     pub fn cpu(&self) -> Option<Cpu> {
         match *self {
@@ -184,6 +190,12 @@ impl MadtEntry<'_> {
                     .map_or(HwId::GicCpuInterface(g.cpu_interface_number), HwId::Mpidr),
                 enabled: g.flags.enabled(),
                 online_capable: g.flags.online_capable(),
+            }),
+            Self::RiscvIntc(r) => Some(Cpu {
+                uid: r.processor_uid,
+                hw_id: HwId::Hart(r.hart_id),
+                enabled: r.flags.enabled(),
+                online_capable: r.flags.online_capable(),
             }),
             _ => None,
         }
@@ -214,9 +226,11 @@ pub enum HwId {
     /// A GIC CPU interface number, for ACPI 5.0 GICC entries that predate
     /// the MPIDR field.
     GicCpuInterface(u32),
+    /// A RISC-V hart ID.
+    Hart(u64),
 }
 
-/// Local APIC / x2APIC flags (ACPI 6.5 Table 5.23).
+/// Local APIC / x2APIC / RINTC flags (ACPI 6.5 Table 5.23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProcessorFlags(pub u32);
 
@@ -476,6 +490,65 @@ pub struct GicIts {
     pub physical_base: u64,
 }
 
+/// RINTC structure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RiscvIntc {
+    /// Flags.
+    pub flags: ProcessorFlags,
+    /// The hart ID.
+    pub hart_id: u64,
+    /// ACPI processor UID.
+    pub processor_uid: u32,
+    /// Which context of which PLIC, or which delivery control structure of
+    /// which APLIC, is this hart's; without meaning where there is an IMSIC.
+    pub external_id: u32,
+    /// Physical address of this hart's supervisor-level interrupt file
+    /// (0 without an IMSIC).
+    pub imsic_base: u64,
+    /// Bytes from there on that are this hart's: a page, and one for each
+    /// guest interrupt file.
+    pub imsic_size: u32,
+}
+
+/// IMSIC structure: what all the interrupt files have in common. How a hart's
+/// address is made up of the index bits says which hart index a wired
+/// interrupt controller knows it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Imsic {
+    /// The highest interrupt identity of a supervisor-level file.
+    pub identities: u16,
+    /// The highest of a guest's.
+    pub guest_identities: u16,
+    /// Address bits above the page that choose the guest file.
+    pub guest_index_bits: u8,
+    /// Above those, that choose the hart in its group.
+    pub hart_index_bits: u8,
+    /// That choose the group,
+    pub group_index_bits: u8,
+    /// from this bit of the address on.
+    pub group_index_shift: u8,
+}
+
+/// APLIC structure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aplic {
+    /// APLIC ID.
+    pub id: u8,
+    /// The hardware ID that names the same controller in the namespace.
+    pub hardware_id: [u8; 8],
+    /// Interrupt delivery control structures; 0 where interrupts are
+    /// delivered as messages.
+    pub delivery_controls: u16,
+    /// Interrupt sources: 1 to this.
+    pub sources: u16,
+    /// The global system interrupt that would be source 0.
+    pub gsi_base: u32,
+    /// Physical address of the registers.
+    pub physical_base: u64,
+    /// Their size.
+    pub size: u32,
+}
+
 fn nonzero16(v: Option<u16>) -> Option<u16> {
     v.filter(|&v| v != 0)
 }
@@ -541,6 +614,31 @@ fn decode(raw: Raw<'_>) -> Result<MadtEntry<'_>, Error> {
         15 => MadtEntry::GicIts(GicIts {
             id: f.u32(4)?,
             physical_base: f.u64(8)?,
+        }),
+        24 => MadtEntry::RiscvIntc(RiscvIntc {
+            flags: ProcessorFlags(f.u32(4)?),
+            hart_id: f.u64(8)?,
+            processor_uid: f.u32(16)?,
+            external_id: f.u32(20)?,
+            imsic_base: f.u64(24)?,
+            imsic_size: f.u32(32)?,
+        }),
+        25 => MadtEntry::Imsic(Imsic {
+            identities: f.u16(8)?,
+            guest_identities: f.u16(10)?,
+            guest_index_bits: f.u8(12)?,
+            hart_index_bits: f.u8(13)?,
+            group_index_bits: f.u8(14)?,
+            group_index_shift: f.u8(15)?,
+        }),
+        26 => MadtEntry::Aplic(Aplic {
+            id: f.u8(3)?,
+            hardware_id: core::array::from_fn(|i| f.b.get(8 + i).copied().unwrap_or(0)),
+            delivery_controls: f.u16(16)?,
+            sources: f.u16(18)?,
+            gsi_base: f.u32(20)?,
+            physical_base: f.u64(24)?,
+            size: f.u32(32)?,
         }),
         kind => MadtEntry::Other {
             kind,

@@ -51,7 +51,7 @@ Release 2 makes AbyssBSD a system a person can install and use at a desktop.
 | Loadable modules: the GPU drivers, ZFS and `pf` are not in the kernel | built | [modules](../drivers/modules.md) |
 | Readiness for FreeBSD's packaged base system (`pkgbase`) | built; publishing our repository is deferred (§4.2) | [pkgbase](../designs/pkgbase.md) |
 | Three more machines (§6), best effort | partly built | [platforms](../hardware/platforms.md) |
-| RV64 (Phase 12) | designed, not built; may move to Release 2.x | §4.3 |
+| RV64 (Phase 12) | runs in QEMU; the board is not started | §4.3 |
 
 Rules for the release:
 
@@ -157,15 +157,23 @@ real hardware, and a trial of 16.0's packages. An install made before the kernel
 
 ### 4.3 Phase 12: RV64
 
-- `arch/riscv64`: S-mode entry from UEFI; Sv39, with Sv48 chosen at boot where the machine allows it (the
-  reference board's firmware needs Sv39); traps; SBI (timer, IPI, HSM, SRST); the AIA interrupt
-  controllers, all found through ACPI (RHCT, MADT). The kernel virtual layout becomes a description per
-  architecture and paging mode.
-- The places where RV64 would silently get another architecture's answer
-  ([architecture contracts](../kernel/isa-seam.md) §3), and what each contract asks of it (§5 there).
-- `lib/base/abi` for FreeBSD riscv64 (layouts, signal frames, `ecall` with `t0` and `a0..a7`).
-- FreeBSD riscv64 `base.txz` multi-user in QEMU `virt` with ACPI, in both paging modes.
-- Then the Banana Pi BPI-SM10 (SpacemiT K3): save the SPI NOR and U-Boot environment first; port
+Built, in QEMU's `virt` machine with ACPI:
+
+- `arch/riscv64` and its half of the loader: S-mode entry from UEFI; Sv39, with Sv48 chosen at boot where
+  the machine allows it (the reference board's firmware needs Sv39); traps; SBI (timer, IPI, HSM, SRST);
+  the AIA interrupt controllers, all found through ACPI (RHCT, MADT). One kernel virtual layout serves
+  both paging modes ([architecture](architecture.md) §4).
+- Every architecture contract ([architecture contracts](../kernel/isa-seam.md)), and `lib/base/abi` for
+  FreeBSD riscv64 (layouts, signal frames, `ecall` with `t0` and `a0..a7`).
+- FreeBSD riscv64 `base.txz` multi-user, in both paging modes (`riscv64-multiuser` and
+  `riscv64-multiuser-sv39`).
+
+Not built: the V extension, address space identifiers, the PLIC and other controllers older than AIA,
+packages and the installer for RV64 (FreeBSD publishes no riscv64 packages).
+
+Left:
+
+- The Banana Pi BPI-SM10 (SpacemiT K3): save the SPI NOR and U-Boot environment first; port
   SpacemiT's edk2 for UEFI and ACPI; NVMe boot; RPMI provider; platform description entries. If the
   firmware does not work, the board is Tier 2 and the exit is QEMU's alone.
 - A performance rule for a board FreeBSD does not run on.
@@ -261,7 +269,7 @@ Code and commit messages cite these names. A dotted number (`P11.3`) is a step o
 | P9 | Sky1 hardening, SMMUv3 | done |
 | P10 | X870E bring-up | done |
 | P11 | Self-hosting and hardening, v1.0. P11.3 swap, P11.4 SU+J, P11.5 hardening, P11.6 kyua, P11.7 performance, P11.8 arm64 self-hosting (not done), P11.9 documents | done |
-| P12 | RV64 | not started |
+| P12 | RV64 | QEMU done; the board not started |
 | USB track, U.0 to U.6 | xHCI, hubs, HID, mass storage, virtual terminals | done |
 | Mac Pro track, MP0 to MP6 | Multi-user on the Mac Pro | partly done |
 | M-U | Userland | not started |

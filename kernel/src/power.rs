@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Powering off and resetting the machine, as FreeBSD's shutdown_final
 //! handlers do: ACPI S5 and the FADT reset register on platforms with ACPI
-//! hardware, PSCI on arm64, and UEFI's ResetSystem when those are absent
+//! hardware, PSCI on arm64, SBI on riscv64, and UEFI's ResetSystem when those are absent
 //! or return.
 //!
 //! The S5 sleep type comes from `\_S5` at boot, so the fatal-trap path,
@@ -98,11 +98,17 @@ fn write_gas(reg: acpi_tables::Gas, bytes: u8, value: u32) {
                 // (checked above).
                 unsafe {
                     match width {
-                        1 => core::ptr::with_exposed_provenance_mut::<u8>(p)
-                            .write_volatile(value as u8),
-                        2 => core::ptr::with_exposed_provenance_mut::<u16>(p)
-                            .write_volatile(value as u16),
-                        _ => core::ptr::with_exposed_provenance_mut::<u32>(p).write_volatile(value),
+                        1 => hal::io::write(
+                            core::ptr::with_exposed_provenance_mut::<u8>(p),
+                            value as u8,
+                        ),
+                        2 => hal::io::write(
+                            core::ptr::with_exposed_provenance_mut::<u16>(p),
+                            value as u16,
+                        ),
+                        _ => {
+                            hal::io::write(core::ptr::with_exposed_provenance_mut::<u32>(p), value)
+                        }
                     }
                 }
             }
@@ -178,14 +184,19 @@ pub(crate) fn off() -> ! {
         kprintln!("power: off (PSCI SYSTEM_OFF)");
         arch::smp::psci_system_off(crate::smp::psci_conduit());
     }
+    #[cfg(target_arch = "riscv64")]
+    {
+        kprintln!("power: off (SBI system reset)");
+        arch::sbi::system_reset(arch::sbi::Reset::Shutdown);
+    }
     acpi_s5();
     settle();
     kprintln!("power: off (UEFI ResetSystem)");
     crate::firmware::reset(efi::ResetKind::Shutdown)
 }
 
-/// Resets the machine: the FADT reset register, PSCI `SYSTEM_RESET`, then
-/// UEFI.
+/// Resets the machine: the FADT reset register, PSCI `SYSTEM_RESET`
+/// or SBI's system reset, then UEFI.
 pub(crate) fn reset() -> ! {
     reset_saying(&|a| kprintln!("{a}"))
 }
@@ -208,6 +219,12 @@ pub(crate) fn reset_saying(say: &dyn Fn(core::fmt::Arguments<'_>)) -> ! {
     {
         crate::console::flush_log();
         arch::smp::psci_system_reset(crate::smp::psci_conduit());
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+        say(format_args!("power: reset (SBI system reset)"));
+        crate::console::flush_log();
+        arch::sbi::system_reset(arch::sbi::Reset::ColdReboot);
     }
     say(format_args!("power: reset (UEFI ResetSystem)"));
     crate::console::flush_log();

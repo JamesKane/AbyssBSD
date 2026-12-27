@@ -32,6 +32,11 @@ pub enum X86_64 {}
 impl Format for X86_64 {
     const BREAK_BEFORE_MAKE: bool = false;
 
+    #[inline]
+    fn root() -> Level {
+        Level::ROOT
+    }
+
     fn table(next: PhysAddr) -> u64 {
         // Rights are decided by the leaf, so tables grant everything.
         (next.get() & ADDR_MASK) | PRESENT | WRITE | USER

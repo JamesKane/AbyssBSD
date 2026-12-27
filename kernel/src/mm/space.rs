@@ -59,7 +59,10 @@ static MAP_LOCK: LockClass = LockClass::new("vm map", 900);
 /// `security.bsd.map_at_zero=0`).
 pub(crate) const USER_START: u64 = PAGE_SIZE;
 /// The end of the user half.
-pub(crate) const USER_END: u64 = Mmu::USER_END;
+#[inline(always)]
+pub(crate) fn user_end() -> u64 {
+    Mmu::user_end()
+}
 
 /// The kernel's physical pages, as `vm` objects use them.
 pub(crate) struct KernelPages;
@@ -164,7 +167,7 @@ pub(crate) static RESERVED_FRAMES: sync::PerCpuCounter = sync::PerCpuCounter::ne
 
 /// Tables replaced by one large mapping, tries that found the table's
 /// mappings unlike one, and large mappings taken apart
-/// (`vm.pmap.pde.{promotions,p_failures,demotions}`).
+/// (`vm.pmap.pde.{promotions,p_failures,demotions}`; `l2` in place of `pde` but on x86_64).
 pub(crate) static PROMOTIONS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static PROMOTION_FAILURES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static DEMOTIONS: AtomicU64 = AtomicU64::new(0);
@@ -443,11 +446,6 @@ const fn attrs(prot: Prot, attr: MemAttr) -> Attrs {
         },
     }
 }
-
-const _: () = assert!(
-    !Mmu::CACHES_INVALID,
-    "faults on entries that have become valid are not flushed and tried again"
-);
 
 /// Address space tags in use. [`SpaceTag::SHARED`] is the fallback when all
 /// are taken: spaces that share it flush it each time one is loaded.
@@ -972,7 +970,7 @@ impl AddressSpace {
 
     /// An empty address space.
     pub(crate) fn new() -> Result<Arc<Self>, SpaceError> {
-        let mut map = VmMap::new(VirtAddr::new(USER_START)..VirtAddr::new(USER_END), &PAGES);
+        let mut map = VmMap::new(VirtAddr::new(USER_START)..VirtAddr::new(user_end()), &PAGES);
         map.set_charger(&crate::uidinfo::CHARGER);
         Self::with_map(map)
     }
@@ -1049,7 +1047,7 @@ impl AddressSpace {
             space
                 .tables
                 .get_mut()
-                .clear(&mut frames, VirtAddr::ZERO, USER_END, |va, pa| {
+                .clear(&mut frames, VirtAddr::ZERO, user_end(), |va, pa| {
                     super::mapped::remove(va.get(), pa);
                 });
             SPACES.lock().retain(|w| !core::ptr::eq(w.as_ptr(), at));
@@ -1606,7 +1604,7 @@ impl AddressSpace {
         }
         match changed.pages() {
             Some(pages) => self.flush_pages(pages),
-            None => self.flush(VirtAddr::new(USER_START), USER_END - USER_START),
+            None => self.flush(VirtAddr::new(USER_START), user_end() - USER_START),
         }
         // The large mappings the parent has now (read-only, as every
         // copy-on-write page is) are the child's too, as far as it has the
@@ -1974,7 +1972,10 @@ impl AddressSpace {
     /// CPUs switch to another.
     pub(crate) fn clear(&self, s: &Sleepable) {
         let mut map = self.map.lock(s);
-        let _ = self.unmap_locked(&mut map, VirtAddr::new(USER_START)..VirtAddr::new(USER_END));
+        let _ = self.unmap_locked(
+            &mut map,
+            VirtAddr::new(USER_START)..VirtAddr::new(user_end()),
+        );
         Self::unlock(map);
     }
 
@@ -2010,7 +2011,7 @@ impl AddressSpace {
         let access = if write { Access::Copy } else { Access::Read };
         let mut done = 0;
         while done < buf.len() {
-            let Some(at) = va.checked_add(done as u64).filter(|&a| a < USER_END) else {
+            let Some(at) = va.checked_add(done as u64).filter(|&a| a < user_end()) else {
                 break;
             };
             let in_page = (at % PAGE_SIZE) as usize;
@@ -2133,7 +2134,7 @@ impl AddressSpace {
         let start = self.place(start).ok_or(FaultError::NotMapped)?.get();
         let end = start
             .checked_add(len as u64)
-            .filter(|&e| e <= USER_END)
+            .filter(|&e| e <= user_end())
             .ok_or(FaultError::NotMapped)?;
         let first = start & !(PAGE_SIZE - 1);
         let mut held =
@@ -2269,13 +2270,13 @@ impl Drop for AddressSpace {
         #[cfg(feature = "ktest")]
         {
             // Test kernels count each one out (`mm::mapped`).
-            table.clear(&mut frames, VirtAddr::ZERO, USER_END, |va, pa| {
+            table.clear(&mut frames, VirtAddr::ZERO, user_end(), |va, pa| {
                 super::mapped::remove(va.get(), pa);
             });
             // Every large mapping gone has let its spare table go.
             assert!(!table.has_aside(), "tables set aside outlived mappings");
         }
-        table.free_tables(&mut frames, VirtAddr::ZERO, USER_END);
+        table.free_tables(&mut frames, VirtAddr::ZERO, user_end());
         super::free_user_root(table.root());
         free_tag(self.tag);
         // Its System V segments are detached (`shmexit`).
@@ -2354,7 +2355,7 @@ pub(crate) fn report_mappers(pa: u64) {
         };
         let mut hits = alloc::vec::Vec::new();
         tables.for_each_leaf(&mut Frames, &mut |va, size, attrs| {
-            if va >= USER_END {
+            if va >= user_end() {
                 return;
             }
             let bytes = match size {
@@ -2453,7 +2454,7 @@ pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
 }
 
 fn resolve_fault(f: &arch::PageFault) -> bool {
-    if !(f.user || f.in_copy) || Memory::address(f.address) >= USER_END {
+    if !(f.user || f.in_copy) || Memory::address(f.address) >= user_end() {
         return false;
     }
     let access = match f.access {
@@ -2466,12 +2467,17 @@ fn resolve_fault(f: &arch::PageFault) -> bool {
         // Where the format breaks before it makes (arm64), a promotion or
         // demotion leaves nothing mapped for a moment, under the tables'
         // lock. An access that may not fault looks again once that is over
-        // (FreeBSD's `pmap_fault`).
+        // (FreeBSD's `pmap_fault`). So does one that found what the TLB
+        // remembers of an entry from before it became valid.
         return Mmu::STALE_FAULTS
             && AddressSpace::with_current(|space| {
-                space
-                    .place(f.address)
-                    .is_some_and(|va| space.maps_now(va, access))
+                space.place(f.address).is_some_and(|va| {
+                    let now = space.maps_now(va, access);
+                    if now && Mmu::CACHES_INVALID {
+                        Mmu::flush_page(va);
+                    }
+                    now
+                })
             })
             .unwrap_or(false);
     }
@@ -2518,6 +2524,12 @@ fn resolve_fault(f: &arch::PageFault) -> bool {
         // Masked again for the trap's return path; it restores the
         // interrupted state from the frame.
         let _ = hal::irq::disable();
+        // This CPU may remember what the entry was. Another one that the
+        // thread moves to may as well: it faults there again, and finds the
+        // entry as it is.
+        if ok && Mmu::CACHES_INVALID {
+            Mmu::flush_page(va);
+        }
         ok
     })
     .unwrap_or(false)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! ELF64 little-endian parsing (System V gABI, with the x86_64 and AArch64
+//! ELF64 little-endian parsing (System V gABI, with the x86_64, AArch64 and RISC-V
 //! psABI relocation numbers).
 //!
 //! Everything reads from a byte slice with bounds checks; a malformed file
@@ -35,6 +35,8 @@ pub enum Machine {
     X86_64,
     /// `EM_AARCH64`.
     Aarch64,
+    /// `EM_RISCV` (64-bit, as every file here is).
+    Riscv64,
     /// Anything else.
     Other(u16),
 }
@@ -44,6 +46,7 @@ impl Machine {
         match v {
             62 => Self::X86_64,
             183 => Self::Aarch64,
+            243 => Self::Riscv64,
             v => Self::Other(v),
         }
     }
@@ -54,6 +57,7 @@ impl Machine {
         match self {
             Self::X86_64 => 62,
             Self::Aarch64 => 183,
+            Self::Riscv64 => 243,
             Self::Other(v) => v,
         }
     }
@@ -701,7 +705,7 @@ impl<'a> DynamicSymbols<'a> {
 /// What a relocation that names a symbol does with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolUse {
-    /// `R_X86_64_64` / `R_AARCH64_ABS64`: store the address plus the addend.
+    /// `R_X86_64_64` / `R_AARCH64_ABS64` / `R_RISCV_64`: store the address plus the addend.
     Absolute,
     /// `GLOB_DAT` and `JUMP_SLOT`: store the address in a table of the
     /// object's own (plus the addend, which linkers leave zero).
@@ -713,7 +717,7 @@ pub enum SymbolUse {
 pub enum Relocation {
     /// `R_*_NONE`: nothing to do.
     None,
-    /// `R_X86_64_RELATIVE` / `R_AARCH64_RELATIVE`: store `base + addend` at
+    /// `R_X86_64_RELATIVE` / `R_AARCH64_RELATIVE` / `R_RISCV_RELATIVE`: store `base + addend` at
     /// `offset`, where `base` is the load bias.
     Relative {
         /// Link-time virtual address to patch.
@@ -778,13 +782,20 @@ impl<'a> Relocations<'a> {
             let relative = match machine {
                 Machine::X86_64 => 8,
                 Machine::Aarch64 => 1027,
+                Machine::Riscv64 => 3,
                 Machine::Other(_) => u32::MAX,
             };
             let addend = i64::from_le_bytes(a.to_le_bytes());
             let symbol = u32::try_from(i >> 32).unwrap_or(0);
             let symbolic = match (machine, kind) {
-                (Machine::X86_64, 1) | (Machine::Aarch64, 257) => Some(SymbolUse::Absolute),
-                (Machine::X86_64, 6 | 7) | (Machine::Aarch64, 1025 | 1026) => Some(SymbolUse::Slot),
+                // RISC-V has no `GLOB_DAT`: its linkers write `R_RISCV_64`
+                // into the table, which stores the same.
+                (Machine::X86_64, 1) | (Machine::Aarch64, 257) | (Machine::Riscv64, 2) => {
+                    Some(SymbolUse::Absolute)
+                }
+                (Machine::X86_64, 6 | 7)
+                | (Machine::Aarch64, 1025 | 1026)
+                | (Machine::Riscv64, 5) => Some(SymbolUse::Slot),
                 _ => None,
             };
             match (kind, symbolic) {

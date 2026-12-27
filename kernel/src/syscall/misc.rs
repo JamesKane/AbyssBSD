@@ -525,7 +525,7 @@ pub(super) fn sysarch(op: u64, parms: u64) -> SysResult {
         amd64::GET_FSBASE => base.write(&hal::user::tls())?,
         amd64::SET_FSBASE | amd64::SET_TLSBASE => {
             let v = base.read()?;
-            if v >= crate::mm::space::USER_END {
+            if v >= crate::mm::space::user_end() {
                 return Err(Errno::EINVAL);
             }
             // SAFETY: the current thread is a user thread; the kernel does
@@ -538,7 +538,7 @@ pub(super) fn sysarch(op: u64, parms: u64) -> SysResult {
         amd64::GET_GSBASE => base.write(&hal::user::tls2())?,
         amd64::SET_GSBASE => {
             let v = base.read()?;
-            if v >= crate::mm::space::USER_END {
+            if v >= crate::mm::space::user_end() {
                 return Err(Errno::EINVAL);
             }
             // SAFETY: a canonical user address; the kernel does not use
@@ -572,9 +572,9 @@ pub(super) fn sysarch(op: u64, parms: u64) -> SysResult {
     Ok(0)
 }
 
-/// `sysarch(op, parms)`: arm64 sets its thread pointer from user mode;
-/// its own operations are not in yet.
-#[cfg(target_arch = "aarch64")]
+/// `sysarch(op, parms)`: arm64 and riscv64 set their thread pointers
+/// from user mode. arm64's own operations are not in yet; riscv64 has none.
+#[cfg(not(target_arch = "x86_64"))]
 pub(super) fn sysarch(op: u64, _parms: u64) -> SysResult {
     crate::firstuse::report(crate::firstuse::Kind::Sysarch, format_args!("{op}"));
     Err(Errno::EINVAL)
@@ -645,8 +645,12 @@ pub(super) fn membarrier(cmd: u64, flags: u64, _cpu_id: u64) -> SysResult {
         MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE if f & p2::MEMBAR_PRIVE_SYNCORE == 0 => {
             Err(Errno::EPERM)
         }
-        MEMBARRIER_CMD_PRIVATE_EXPEDITED | MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE => {
+        MEMBARRIER_CMD_PRIVATE_EXPEDITED => {
             crate::smp::barrier_cpus(p.space().loaded_cpus());
+            Ok(0)
+        }
+        MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE => {
+            crate::smp::sync_cores(p.space().loaded_cpus());
             Ok(0)
         }
         MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED => register(p2::MEMBAR_PRIVE),

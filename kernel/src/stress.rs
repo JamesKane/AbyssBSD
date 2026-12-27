@@ -380,6 +380,13 @@ fn fpu_round(rng: &mut Rng) -> bool {
         let n = crate::arch::fpu::compared_bytes();
         (0..16).all(|r| out[r * 32..r * 32 + n] == pattern[r * 32..r * 32 + n])
     }
+    #[cfg(target_arch = "riscv64")]
+    {
+        // SAFETY: as above.
+        unsafe { crate::arch::fpu::load_call_store(&pattern, &mut out, yield_between) };
+        // The first 8 bytes of every 16 are a register.
+        (0..32).all(|r| out[r * 16..r * 16 + 8] == pattern[r * 16..r * 16 + 8])
+    }
     #[cfg(target_arch = "aarch64")]
     {
         let vl = crate::arch::fpu::vector_length();

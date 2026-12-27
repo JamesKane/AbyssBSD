@@ -1852,45 +1852,45 @@ zfs_mount_one(const char *pool, const char *import_opt, int id)
 /*
  * FreeBSD's `ls -loR` of abz2pop (tests/corpus/zfs/z2/abz2pop-listing.txt), as
  * listing_mask leaves it, with the owners' numbers for their names (the image
- * has no password file).
+ * has no password file) and every time in full (capture-z2.sh sets `random`'s).
  */
 static const char pop_listing[] =
-    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 15:20 dir\n"
-    "drwxr-xr-x 2 0 0 uarch 4 Dec 14 15:20 gz\n"
-    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
-    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 random\n"
-    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
-    "drwxr-xr-x 3 0 0 uarch 6 Dec 14 15:20 xdir\n"
+    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 2026 15:20 dir\n"
+    "drwxr-xr-x 2 0 0 uarch 4 Dec 14 2026 15:20 gz\n"
+    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 2026 15:20 holes\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 03:04 random\n"
+    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 2026 15:20 text\n"
+    "drwxr-xr-x 3 0 0 uarch 6 Dec 14 2026 15:20 xdir\n"
     "\n"
     "./dir:\n"
-    "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
-    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 hard\n"
-    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
-    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
-    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
-    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
+    "prw-r--r-- 1 0 0 uarch 0 Dec 14 2026 15:20 fifo\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 03:04 hard\n"
+    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 2026 15:20 inherited\n"
+    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 2026 15:20 inheriteddir\n"
+    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 2026 15:20 link -> ../random\n"
+    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 2026 15:20 sub\n"
     "\n"
     "./dir/inheriteddir:\n"
     "\n"
     "./dir/sub:\n"
     "\n"
     "./gz:\n"
-    "-rw-r--r-- 1 0 0 uarch 262144 Dec 14 15:20 random\n"
-    "-rw-r--r-- 1 0 0 uarch 1200000 Dec 14 15:20 text\n"
+    "-rw-r--r-- 1 0 0 uarch 262144 Dec 14 2026 15:20 random\n"
+    "-rw-r--r-- 1 0 0 uarch 1200000 Dec 14 2026 15:20 text\n"
     "\n"
     "./xdir:\n"
-    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 15:20 dir\n"
-    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
-    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 random\n"
-    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
+    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 2026 15:20 dir\n"
+    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 2026 15:20 holes\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 03:04 random\n"
+    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 2026 15:20 text\n"
     "\n"
     "./xdir/dir:\n"
-    "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
-    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 hard\n"
-    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
-    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
-    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
-    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
+    "prw-r--r-- 1 0 0 uarch 0 Dec 14 2026 15:20 fifo\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 03:04 hard\n"
+    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 2026 15:20 inherited\n"
+    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 2026 15:20 inheriteddir\n"
+    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 2026 15:20 link -> ../random\n"
+    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 2026 15:20 sub\n"
     "\n"
     "./xdir/dir/inheriteddir:\n"
     "\n"
@@ -2231,7 +2231,9 @@ zfs_listing(void)
 	    "./xdir/random: user color=green system acl-free=yes\n"
 	    "./xdir/text: user empty=\n";
 	static char out[16384];
+	/* `ls` alone shows a year or a time of day by today's date. */
 	char *ls[] = { __DECONST(char *, "/rescue/ls"), __DECONST(char *, "-loR"),
+	    __DECONST(char *, "-D"), __DECONST(char *, "%b %e %Y %H:%M"),
 	    __DECONST(char *, "."), NULL };
 	int status;
 

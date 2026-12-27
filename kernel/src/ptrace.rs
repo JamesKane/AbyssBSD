@@ -953,11 +953,11 @@ fn request(
             Ok(0)
         }
         PT_CLEARSTEP => {
-            clear_step(td2);
+            clear_step(td2)?;
             Ok(0)
         }
         PT_SETSTEP => {
-            single_step(td2);
+            single_step(td2)?;
             Ok(0)
         }
         PT_SUSPEND => {
@@ -1088,7 +1088,7 @@ fn request(
                 .filter(|&d| d <= SIG_MAXSIG)
                 .ok_or(Errno::EINVAL)?;
             match req {
-                PT_STEP => single_step(td2),
+                PT_STEP => single_step(td2)?,
                 PT_DETACH => detach(p),
                 _ => {
                     if addr != 1 {
@@ -1631,23 +1631,26 @@ fn set_pc(t: &UserThread, pc: u64) {
     }
 }
 
-const _: () = assert!(
-    TrapFrame::CAN_STEP,
-    "PT_STEP, PT_SETSTEP and PT_CLEARSTEP have to fail with EOPNOTSUPP"
-);
-
-/// `ptrace_single_step`.
-fn single_step(t: &UserThread) {
+/// `ptrace_single_step`: `EOPNOTSUPP` where the CPU cannot.
+fn single_step(t: &UserThread) -> Result<(), Errno> {
+    if !TrapFrame::CAN_STEP {
+        return Err(Errno::EOPNOTSUPP);
+    }
     if with_frame(t, |f| f.set_step(true)) == Ok(true) {
         t.dbg.set(tdb::STEP);
         t.interrupt(crate::signal::AST_FULL_RESTORE);
     }
+    Ok(())
 }
 
 /// `ptrace_clear_single_step`.
-fn clear_step(t: &UserThread) {
+fn clear_step(t: &UserThread) -> Result<(), Errno> {
+    if !TrapFrame::CAN_STEP {
+        return Err(Errno::EOPNOTSUPP);
+    }
     let _ = with_frame(t, |f| f.set_step(false));
     t.dbg.clear(tdb::STEP);
+    Ok(())
 }
 
 /// A step trap came to thread `t` (the current one): a debugger's step
@@ -1736,6 +1739,7 @@ fn write_fpregs(t: &UserThread, r: &Fpreg) -> Result<(), Errno> {
 /// arm64's TPIDR_EL0; 1: amd64's GS base), as it stopped; the calling
 /// thread's (a core dump's own) as they are now: what it keeps is from
 /// when it last left a CPU, and user mode may have set them since.
+#[cfg(not(target_arch = "riscv64"))]
 fn user_tls(t: &UserThread, which: usize) -> u64 {
     if is_current(t) {
         // The CPU's registers are this thread's wherever it runs (a
@@ -1981,7 +1985,7 @@ mod machdep {
                 return Err(Errno::EINVAL);
             }
             // Only breakpoints on user addresses: one in the kernel would stop the kernel.
-            if dr7_enabled(dr7, i) && r.dr[i as usize] >= crate::mm::space::USER_END {
+            if dr7_enabled(dr7, i) && r.dr[i as usize] >= crate::mm::space::user_end() {
                 return Err(Errno::EINVAL);
             }
         }
@@ -2171,7 +2175,7 @@ mod machdep {
         let mut out = Dbreg::default();
         let mut any = false;
         for (i, b) in r.db_breakregs.iter().enumerate() {
-            if b.addr >= crate::mm::space::USER_END {
+            if b.addr >= crate::mm::space::user_end() {
                 return Err(Errno::EINVAL);
             }
             // The low two bits of the address are ignored; other control fields are too.
@@ -2187,7 +2191,7 @@ mod machdep {
             out.db_breakregs[i].ctrl = ctrl;
         }
         for (i, w) in r.db_watchregs.iter().enumerate() {
-            if w.addr >= crate::mm::space::USER_END {
+            if w.addr >= crate::mm::space::user_end() {
                 return Err(Errno::EINVAL);
             }
             let ctrl = w.ctrl & (WCR_EN | WCR_PAC | WCR_LSC | WCR_BAS | WCR_MASK);
@@ -2258,6 +2262,123 @@ mod machdep {
     }
 }
 
+#[cfg(target_arch = "riscv64")]
+mod machdep {
+    use alloc::boxed::Box;
+    use alloc::vec::Vec;
+
+    use abi::errno::Errno;
+    use abi::ptrace::*;
+
+    use crate::arch::fpu::{CONTROL_OFFSET, STRIDE, area_started, set_started};
+    use crate::arch::trap::TrapFrame;
+    use crate::uthread::UserThread;
+
+    pub(super) fn fill_regs(f: &TrapFrame) -> Reg {
+        Reg {
+            ra: f.ra,
+            sp: f.sp,
+            gp: f.gp,
+            tp: f.tp,
+            t: f.t,
+            s: f.s,
+            a: f.a,
+            sepc: f.sepc,
+            sstatus: f.sstatus,
+        }
+    }
+
+    /// `sstatus` stays as it is.
+    pub(super) fn set_regs(f: &mut TrapFrame, r: &Reg) -> Result<(), Errno> {
+        f.ra = r.ra;
+        f.sp = r.sp;
+        f.gp = r.gp;
+        f.tp = r.tp;
+        f.t = r.t;
+        f.s = r.s;
+        f.a = r.a;
+        f.sepc = r.sepc;
+        Ok(())
+    }
+
+    /// Zeros for a thread that has not started its floating-point unit.
+    pub(super) fn fill_fpregs(area: &[u8]) -> Fpreg {
+        let mut r = Fpreg::default();
+        if !area_started(area) {
+            return r;
+        }
+        let word = |at: usize| {
+            area.get(at..at + 8)
+                .map_or(0, |b| u64::from_ne_bytes(b.try_into().unwrap_or([0; 8])))
+        };
+        for (i, x) in r.fp_x.iter_mut().enumerate() {
+            *x = [word(i * STRIDE), word(i * STRIDE + 8)];
+        }
+        r.fp_fcsr = word(CONTROL_OFFSET);
+        r
+    }
+
+    /// The thread has started its unit after this.
+    pub(super) fn set_fpregs(area: &mut [u8], r: &Fpreg) {
+        for (i, x) in r.fp_x.as_flattened().iter().enumerate() {
+            if let Some(b) = area.get_mut(i * 8..i * 8 + 8) {
+                b.copy_from_slice(&x.to_ne_bytes());
+            }
+        }
+        if let Some(b) = area.get_mut(CONTROL_OFFSET..CONTROL_OFFSET + 8) {
+            b.copy_from_slice(&r.fp_fcsr.to_ne_bytes());
+        }
+        set_started(area, true);
+    }
+
+    /// There are none (FreeBSD's `fill_dbregs` panics).
+    pub(super) fn fill_dbregs(_: Option<[u64; hal::user::DEBUG_WORDS]>) -> Dbreg {
+        Dbreg::default()
+    }
+
+    /// None can be set (FreeBSD's `set_dbregs` panics).
+    pub(super) fn set_dbregs(
+        _: &Dbreg,
+    ) -> Result<Option<Box<[u64; hal::user::DEBUG_WORDS]>>, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    pub(super) fn regset_get(t: &UserThread, note: i32) -> Result<Vec<u8>, Errno> {
+        match note {
+            NT_PRSTATUS => super::prstatus(t, 0),
+            NT_FPREGSET => Ok(crate::uaccess::bytes_of(&super::read_fpregs(t)?).to_vec()),
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(super) fn regset_set(t: &UserThread, note: i32, b: &[u8]) -> Result<(), Errno> {
+        match note {
+            NT_PRSTATUS => {
+                let off = core::mem::offset_of!(Prstatus<Reg>, pr_reg);
+                let mut r = Reg::default();
+                crate::uaccess::bytes_of_mut(&mut r)
+                    .copy_from_slice(&b[off..off + size_of::<Reg>()]);
+                super::write_regs(t, &r)
+            }
+            NT_FPREGSET => {
+                let mut r = Fpreg::default();
+                crate::uaccess::bytes_of_mut(&mut r).copy_from_slice(b);
+                super::write_fpregs(t, &r)
+            }
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(super) fn request(
+        _t: &UserThread,
+        _req: i32,
+        _addr: u64,
+        _data: i32,
+    ) -> Result<u64, Errno> {
+        Err(Errno::EINVAL)
+    }
+}
+
 /// Thread `t`'s `struct ptrace_lwpinfo` in a core (`get_lwpinfo`): its
 /// name, masks, and the signal it took.
 pub(crate) fn core_lwpinfo(t: &UserThread) -> PtraceLwpinfo {
@@ -2285,6 +2406,7 @@ pub(crate) fn core_lwpinfo(t: &UserThread) -> PtraceLwpinfo {
 
 /// Thread `t`'s user thread registers as it stopped: amd64's FS and GS
 /// bases, arm64's TPIDR_EL0 (and 0).
+#[cfg(not(target_arch = "riscv64"))]
 pub(crate) fn user_bases(t: &UserThread) -> (u64, u64) {
     (user_tls(t, 0), user_tls(t, 1))
 }

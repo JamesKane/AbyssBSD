@@ -133,6 +133,14 @@ fn arch_flags(arch: Arch) -> &'static [&'static str] {
             "-mno-outline-atomics",
             "-mno-outline",
         ],
+        // As the Rust target: no floating point.
+        Arch::Riscv64 => &[
+            "--target=riscv64-unknown-none-elf",
+            "-march=rv64imac_zicsr_zifencei",
+            "-mabi=lp64",
+            "-mcmodel=medany",
+            "-mno-relax",
+        ],
     }
 }
 
@@ -316,6 +324,8 @@ fn uses_vector(arch: Arch, operands: &str) -> bool {
                 && chars.clone().next().is_some()
                 && chars.all(|c| c.is_ascii_digit())
         }),
+        // The compiler cannot: the target has neither.
+        Arch::Riscv64 => false,
     }
 }
 

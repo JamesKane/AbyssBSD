@@ -28,6 +28,8 @@ use crate::{Error, tracked};
 type Format = pt::x86_64::X86_64;
 #[cfg(target_arch = "aarch64")]
 type Format = pt::aarch64::Aarch64;
+#[cfg(target_arch = "riscv64")]
+type Format = pt::riscv64::Riscv64;
 
 /// Page-table frames from UEFI.
 struct Frames<'a> {
@@ -62,6 +64,8 @@ impl pt::Memory for Frames<'_> {
 #[derive(Debug)]
 pub(crate) struct Built {
     pub(crate) kernel_root: PhysAddr,
+    /// riscv64 needs none: its kernel root also holds the identity map.
+    #[cfg_attr(target_arch = "riscv64", expect(dead_code))]
     pub(crate) identity_root: PhysAddr,
     pub(crate) serial: Option<Serial>,
     pub(crate) framebuffer: Option<Framebuffer>,
@@ -118,6 +122,11 @@ pub(crate) fn build(
     fb: Option<devices::Framebuffer>,
 ) -> Result<Built, Error> {
     let mut mem = Frames { st };
+    if ram.iter().any(|&(_, end)| end > DMAP_SIZE) {
+        return Err(Error::Kernel("RAM beyond the DMAP"));
+    }
+    #[cfg(target_arch = "riscv64")]
+    choose_mode(st)?;
     let max = max_leaf();
     let mut upper = PageTable::<Format>::new(&mut mem, max).map_err(Error::Map)?;
     let mut lower = if cfg!(target_arch = "aarch64") {
@@ -127,9 +136,6 @@ pub(crate) fn build(
     };
 
     for &(start, end) in ram {
-        if end > DMAP_SIZE {
-            return Err(Error::Kernel("RAM beyond the DMAP"));
-        }
         let len = end - start;
         let identity = lower.as_mut().unwrap_or(&mut upper);
         identity
@@ -261,7 +267,23 @@ fn max_leaf() -> PageSize {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+/// Sv48 where the CPU has it, else Sv39.
+#[cfg(target_arch = "riscv64")]
+fn choose_mode(st: &SystemTable) -> Result<(), Error> {
+    let scratch = tracked::boot_data(st, 1).map_err(|s| Error::Efi("a page", s))?;
+    // SAFETY: a fresh page, whose address is its physical one, as every
+    // address the loader uses is. The memory is below 2^47: the caller has
+    // checked that all RAM is below `DMAP_SIZE`, which is less.
+    let sv48 = unsafe { arch_riscv64_loader::has_sv48(&mut *(scratch as *mut [u64; 512])) };
+    pt::riscv64::set_levels(if sv48 { 4 } else { 3 });
+    let _ = core::fmt::Write::write_fmt(
+        &mut st.console(),
+        format_args!("loader: paging mode Sv{}\n", if sv48 { 48 } else { 39 }),
+    );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "x86_64"))]
 fn max_leaf() -> PageSize {
     PageSize::Size1G
 }

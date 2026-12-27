@@ -198,6 +198,8 @@ fn dump(why: core::fmt::Arguments<'_>) {
 
 #[cfg(target_arch = "aarch64")]
 const ARCH: (&str, u32) = textdump::ARCH_AARCH64;
+#[cfg(target_arch = "riscv64")]
+const ARCH: (&str, u32) = textdump::ARCH_RISCV64;
 #[cfg(target_arch = "x86_64")]
 const ARCH: (&str, u32) = textdump::ARCH_AMD64;
 
@@ -270,7 +272,7 @@ pub(crate) static TEST_NMIS: core::sync::atomic::AtomicU32 = core::sync::atomic:
 
 /// An NMI (`bhyvectl --inject-nmi`, QEMU's `nmi`): where this CPU is,
 /// then back to it, so a hung machine can be asked CPU by CPU.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn nmi(report: &arch::TrapReport) {
     // A kernel test's own NMIs are counted and say nothing.
     #[cfg(feature = "ktest")]

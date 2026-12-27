@@ -13,7 +13,7 @@ says which interfaces it provides and how that is proven. Deliberate differences
 | Binary target | FreeBSD 15.x-RELEASE `base.txz` for amd64 and arm64 (the tree is pinned to 15.2) |
 | Reference source | `../freebsd-src` (16.0-CURRENT). 16-CURRENT syscalls and sysctls are adopted when cheap. The target moves to 16.x after 16.0-RELEASE |
 | Why 15.x | A release's ABI is fixed, and a real FreeBSD of the same version is the oracle |
-| ABIs | Native ELF64 only: `amd64`, `aarch64`, later `riscv64`. No 32-bit; no `COMPAT_FREEBSD*` calls older than what 15.x libc can make |
+| ABIs | Native ELF64 only: `amd64`, `aarch64`, `riscv64`. No 32-bit; no `COMPAT_FREEBSD*` calls older than what 15.x libc can make |
 | `kern.ostype` (`uname -s`) | `FreeBSD`. Build systems and scripts choose code paths by it (`bsd.compiler.mk`, autotools, CMake, ports' `OPSYS`), so it stays |
 | `kern.osrelease`, `kern.osreldate` | The targeted userland's |
 | Where AbyssBSD is named | `kern.version` (`uname -v`), the boot banner, `kern.abyss.version`, `kern.ident` (`uname -i`, `ABYSSBSD`), and the kernel file's `what(1)` string (`... ABYSSBSD (AbyssBSD x.y.z)`), so `freebsd-version -k` finds the release |

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The kernel virtual address layout, identical on every architecture.
+//! The kernel virtual address layout: one for x86_64 and aarch64, one for
+//! riscv64.
 //!
-//! Only the top 128 TiB is used, which is the whole upper half on x86_64
-//! (4-level paging) and the upper half of TTBR1's 256 TiB on aarch64 with a
-//! 48-bit VA.
+//! The first uses only the top 128 TiB, which is the whole upper half on
+//! x86_64 (4-level paging) and the upper half of TTBR1's 256 TiB on aarch64
+//! with a 48-bit VA.
 //!
 //! ```text
 //! 0xffff_8000_0000_0000  DMAP: all RAM at phys + DMAP_BASE (64 TiB)
@@ -11,23 +12,58 @@
 //! 0xffff_f000_0000_0000  device window: loader-made MMIO mappings (64 GiB)
 //! 0xffff_ffff_8000_0000  kernel image link address, + KASLR slide
 //! ```
+//!
+//! riscv64's is in the top 256 GiB, the whole upper half in Sv39, and the
+//! same in Sv48, whose upper half holds it too. One kernel image so runs in
+//! either mode with its addresses constants, as FreeBSD's does
+//! (`sys/riscv/include/vmparam.h`).
+//!
+//! ```text
+//! 0xffff_ffc0_0000_0000  DMAP (128 GiB)
+//! 0xffff_ffe0_0000_0000  kernel virtual memory (64 GiB)
+//! 0xffff_fff0_0000_0000  device window (16 GiB)
+//! 0xffff_ffff_8000_0000  kernel image link address, + KASLR slide
+//! ```
 
 use addr::{PhysAddr, VirtAddr};
 
-/// Base of the physical direct map.
-pub const DMAP_BASE: u64 = 0xffff_8000_0000_0000;
-/// Size of the DMAP window. RAM above this is not mapped.
-pub const DMAP_SIZE: u64 = 1 << 46;
+pub use windows::*;
 
-/// Base of the kernel virtual memory arena (kernel stacks, `kmem`).
-pub const KVA_BASE: u64 = 0xffff_c000_0000_0000;
-/// Size of the kernel virtual memory arena.
-pub const KVA_SIZE: u64 = 1 << 42;
+#[cfg(not(target_arch = "riscv64"))]
+mod windows {
+    /// Base of the physical direct map.
+    pub const DMAP_BASE: u64 = 0xffff_8000_0000_0000;
+    /// Size of the DMAP window. RAM above this is not mapped.
+    pub const DMAP_SIZE: u64 = 1 << 46;
 
-/// Base of the window the loader puts early device mappings in.
-pub const DEVICE_WINDOW_BASE: u64 = 0xffff_f000_0000_0000;
-/// Size of the device window.
-pub const DEVICE_WINDOW_SIZE: u64 = 1 << 36;
+    /// Base of the kernel virtual memory arena (kernel stacks, `kmem`).
+    pub const KVA_BASE: u64 = 0xffff_c000_0000_0000;
+    /// Size of the kernel virtual memory arena.
+    pub const KVA_SIZE: u64 = 1 << 42;
+
+    /// Base of the window the loader puts early device mappings in.
+    pub const DEVICE_WINDOW_BASE: u64 = 0xffff_f000_0000_0000;
+    /// Size of the device window.
+    pub const DEVICE_WINDOW_SIZE: u64 = 1 << 36;
+}
+
+#[cfg(target_arch = "riscv64")]
+mod windows {
+    /// Base of the physical direct map.
+    pub const DMAP_BASE: u64 = 0xffff_ffc0_0000_0000;
+    /// Size of the DMAP window. RAM above this is not mapped.
+    pub const DMAP_SIZE: u64 = 1 << 37;
+
+    /// Base of the kernel virtual memory arena (kernel stacks, `kmem`).
+    pub const KVA_BASE: u64 = 0xffff_ffe0_0000_0000;
+    /// Size of the kernel virtual memory arena.
+    pub const KVA_SIZE: u64 = 1 << 36;
+
+    /// Base of the window the loader puts early device mappings in.
+    pub const DEVICE_WINDOW_BASE: u64 = 0xffff_fff0_0000_0000;
+    /// Size of the device window.
+    pub const DEVICE_WINDOW_SIZE: u64 = 1 << 34;
+}
 
 /// The address the kernel ELF is linked at.
 pub const KERNEL_LINK_BASE: u64 = 0xffff_ffff_8000_0000;
@@ -59,9 +95,15 @@ pub const fn dmap_to_phys(v: VirtAddr) -> Option<PhysAddr> {
     }
 }
 
-// The windows must not overlap and must stay in the top 128 TiB.
+// The windows must not overlap, and must stay in the upper half: the top
+// 128 TiB, or Sv39's 256 GiB.
 const _: () = {
-    assert!(DMAP_BASE == 0xffff_8000_0000_0000);
+    let half = if cfg!(target_arch = "riscv64") {
+        1 << 38
+    } else {
+        1 << 47
+    };
+    assert!(DMAP_BASE == 0u64.wrapping_sub(half));
     assert!(DMAP_BASE + DMAP_SIZE <= KVA_BASE);
     assert!(KVA_BASE + KVA_SIZE <= DEVICE_WINDOW_BASE);
     assert!(DEVICE_WINDOW_BASE + DEVICE_WINDOW_SIZE <= KERNEL_LINK_BASE);
@@ -80,7 +122,7 @@ mod tests {
     fn dmap_round_trip() {
         let p = PhysAddr::new(0x1234_5000);
         let v = dmap(p).unwrap();
-        assert_eq!(v.get(), 0xffff_8000_1234_5000);
+        assert_eq!(v.get(), DMAP_BASE + 0x1234_5000);
         assert_eq!(dmap_to_phys(v), Some(p));
         assert_eq!(dmap(PhysAddr::new(DMAP_SIZE)), None);
         assert_eq!(dmap_to_phys(VirtAddr::new(KERNEL_LINK_BASE)), None);

@@ -63,16 +63,16 @@ impl acpi::Ops for KernelAcpi {
             // arm reads 8 bytes only when 8 were asked for.
             return Some(unsafe {
                 match bytes {
-                    2 => u64::from(p.cast::<u16>().read_volatile()),
-                    4 => u64::from(p.cast::<u32>().read_volatile()),
-                    _ => p.cast::<u64>().read_volatile(),
+                    2 => u64::from(hal::io::read(p.cast::<u16>())),
+                    4 => u64::from(hal::io::read(p.cast::<u32>())),
+                    _ => hal::io::read(p.cast::<u64>()),
                 }
             });
         }
         let mut v = 0u64;
         for i in 0..bytes {
             // SAFETY: as above; byte accesses avoid misaligned wider ones.
-            v |= u64::from(unsafe { p.add(usize::from(i)).read_volatile() }) << (8 * i);
+            v |= u64::from(unsafe { hal::io::read(p.add(usize::from(i))) }) << (8 * i);
         }
         Some(v)
     }
@@ -91,15 +91,15 @@ impl acpi::Ops for KernelAcpi {
             // trusted code, which FreeBSD lets write memory the same way.
             unsafe {
                 match bytes {
-                    2 => p.cast::<u16>().write_volatile(v as u16),
-                    4 => p.cast::<u32>().write_volatile(v as u32),
-                    _ => p.cast::<u64>().write_volatile(v),
+                    2 => hal::io::write(p.cast::<u16>(), v as u16),
+                    4 => hal::io::write(p.cast::<u32>(), v as u32),
+                    _ => hal::io::write(p.cast::<u64>(), v),
                 }
             }
         } else {
             for i in 0..bytes {
                 // SAFETY: as in `mem_read`.
-                unsafe { p.add(usize::from(i)).write_volatile((v >> (8 * i)) as u8) };
+                unsafe { hal::io::write(p.add(usize::from(i)), (v >> (8 * i)) as u8) };
             }
         }
         Some(())

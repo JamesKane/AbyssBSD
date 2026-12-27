@@ -715,7 +715,7 @@ fn oom_kill() {
     /// The last process killed, and when.
     static VICTIM: sync::SpinLock<Option<(alloc::sync::Weak<crate::proc::Process>, u64)>> =
         sync::SpinLock::new(None);
-    let range = addr::VirtAddr::new(0)..addr::VirtAddr::new(1 << 47);
+    let range = addr::VirtAddr::new(0)..addr::VirtAddr::new(super::space::user_end());
     let now = crate::time::now_ns();
     // One at a time: while the last one's memory is on its way back, the next largest is not
     // killed for it, nor just after, when a pass has yet to see what came (FreeBSD's passes without

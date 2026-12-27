@@ -69,7 +69,7 @@ fi
 "#;
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let version = match args.take_value("--version")? {
         Some(v) if version_ok(&v) => v,
         Some(v) => return Err(format!("`{v}` is no version: digits, letters and dots").into()),

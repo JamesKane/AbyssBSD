@@ -242,6 +242,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let iommu = args.take_flag("--iommu");
     let virtio_gpu = args.take_flag("--virtio-gpu") || run_igt;
     // Under emulation (arm64 on an x86 host) everything takes far longer.
+    arch.complete()?;
     let slow: u64 = if cfg!(target_arch = "x86_64") && arch == Arch::Aarch64 {
         6
     } else {

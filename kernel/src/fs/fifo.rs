@@ -146,7 +146,9 @@ impl FifoFile {
     ) -> Result<Self, Errno> {
         // Through nullfs, the FIFO below (`null_bypass` of `VOP_OPEN`).
         let fifo = Fifo::of(v.lowest());
-        let (rgen, wgen) = {
+        // Whether the other side is there is asked in the same hold that
+        // counts this one: it may see this one, and go, as soon as it ends.
+        let (rgen, wgen, has_reader, has_writer, pipegen) = {
             let mut st = fifo.state.lock(s);
             if write && !read && nonblock && st.readers == 0 {
                 return Err(Errno::ENXIO);
@@ -184,16 +186,14 @@ impl FifoFile {
                 }
             }
             *fifo.gens.lock() = (st.rgen, st.wgen);
-            (st.rgen, st.wgen)
+            // As FreeBSD counts it when the read side opens, before the write
+            // side of the same open.
+            let writers = u64::from(st.writers) - u64::from(write);
+            let pipegen = fifo.wgen.load(Ordering::Acquire).wrapping_sub(writers);
+            (st.rgen, st.wgen, st.readers > 0, st.writers > 0, pipegen)
         };
         fifo.opened.wake_all();
         fifo.notify.notify(0);
-        // As FreeBSD counts it when the read side opens, before the write
-        // side of the same open.
-        let pipegen = {
-            let writers = u64::from(fifo.state.lock(s).writers) - u64::from(write);
-            fifo.wgen.load(Ordering::Acquire).wrapping_sub(writers)
-        };
         // From here, dropping the file undoes the counts.
         let file = Self {
             vnode: v.use_ref(),
@@ -202,27 +202,15 @@ impl FifoFile {
             write,
             pipegen,
         };
-        if read && !write && !nonblock {
-            let has_writer = {
-                let st = file.fifo.state.lock(s);
-                st.writers > 0
-            };
-            if !has_writer {
-                let f = &file.fifo;
-                let _w = sched::wait_message("fifoor");
-                crate::signal::sleep(s, &f.opened, || f.gens.lock().1 != wgen, None)?;
-            }
+        if read && !write && !nonblock && !has_writer {
+            let f = &file.fifo;
+            let _w = sched::wait_message("fifoor");
+            crate::signal::sleep(s, &f.opened, || f.gens.lock().1 != wgen, None)?;
         }
-        if write && !read {
-            let has_reader = {
-                let st = file.fifo.state.lock(s);
-                st.readers > 0
-            };
-            if !has_reader {
-                let f = &file.fifo;
-                let _w = sched::wait_message("fifoow");
-                crate::signal::sleep(s, &f.opened, || f.gens.lock().0 != rgen, None)?;
-            }
+        if write && !read && !has_reader {
+            let f = &file.fifo;
+            let _w = sched::wait_message("fifoow");
+            crate::signal::sleep(s, &f.opened, || f.gens.lock().0 != rgen, None)?;
         }
         // `vop_open_post`.
         vfs::inotify::event(v, abi::inotify::IN_OPEN);

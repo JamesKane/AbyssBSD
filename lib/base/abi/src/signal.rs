@@ -54,12 +54,13 @@ pub const SA_SIGINFO: i32 = 0x40;
 /// `ss_flags`.
 pub const SS_ONSTACK: i32 = 0x1;
 pub const SS_DISABLE: i32 = 0x4;
-/// The smallest alternate stack (`MINSIGSTKSZ`) on amd64 and arm64.
+/// The smallest alternate stack (`MINSIGSTKSZ`) on amd64, and on arm64 and
+/// riscv64.
 pub const MINSIGSTKSZ_X86: u64 = 2048;
 pub const MINSIGSTKSZ_ARM: u64 = 4096;
 #[cfg(target_arch = "x86_64")]
 pub const MINSIGSTKSZ: u64 = MINSIGSTKSZ_X86;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub const MINSIGSTKSZ: u64 = MINSIGSTKSZ_ARM;
 
 /// `si_code`s: who sent the signal, or why the kernel did.
@@ -176,6 +177,12 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
         header: "signal.h",
         value: MINSIGSTKSZ_ARM as i64,
         arches: Arches::Arm64,
+    },
+    ConstValue {
+        c_name: "MINSIGSTKSZ",
+        header: "signal.h",
+        value: MINSIGSTKSZ_ARM as i64,
+        arches: Arches::Riscv64,
     },
     c("SI_NOINFO", code::SI_NOINFO as i64),
     c("SI_USER", code::SI_USER as i64),

@@ -19,7 +19,7 @@ use hal::uaccess::UserMemory as _;
 pub(crate) use plain::{Plain, bytes_of, bytes_of_mut};
 
 use crate::arch::user::Memory;
-use crate::mm::space::USER_END;
+use crate::mm::space::user_end;
 
 /// A user address that could not be read or written (`EFAULT`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ fn in_user(addr: u64, len: usize) -> bool {
     u64::try_from(len)
         .ok()
         .and_then(|l| Memory::address(addr).checked_add(l))
-        .is_some_and(|end| end <= USER_END)
+        .is_some_and(|end| end <= user_end())
 }
 
 /// What a copy of `len` bytes outside the user half is: an error, but for no

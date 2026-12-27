@@ -24,7 +24,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef __aarch64__
+#if defined(__aarch64__) || defined(__riscv)
 #define	DFLSSIZ	((rlim_t)128 << 20)
 #define	MAXSSIZ	((rlim_t)1 << 30)
 #else

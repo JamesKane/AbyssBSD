@@ -673,7 +673,7 @@ pub(crate) fn wait_interruptible(
 }
 
 /// Busy-waits `ns` nanoseconds on the counter.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 pub(crate) fn spin_ns(ns: u64) {
     let end = counter().saturating_add(ns_to_ticks(ns));
     while counter() < end {

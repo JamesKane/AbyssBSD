@@ -680,8 +680,8 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Mincore => mem::mincore(s, a0, a1, a2),
         #[cfg(target_arch = "x86_64")]
         Sysno::Break => mem::obreak(s, a0),
-        // Not on arm64 (`sys_break`), and no missing call either.
-        #[cfg(target_arch = "aarch64")]
+        // Not on arm64 or riscv64 (`sys_break`), and no missing call either.
+        #[cfg(not(target_arch = "x86_64"))]
         Sysno::Break => Err(Errno::ENOSYS),
         Sysno::CpusetGetdomain => misc::cpuset_getdomain(a0, a1, a2, a3, a4, a5),
         Sysno::CpusetSetdomain => misc::cpuset_setdomain(a0, a1, a2, a3, a4, a5),

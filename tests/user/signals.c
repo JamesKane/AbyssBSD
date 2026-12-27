@@ -518,6 +518,10 @@ contexts(void)
 #define	FP_SET(v) __asm__ volatile("fmov d16, %0" : : "r"((uint64_t)(v)) : "v16")
 #define	FP_GET(v) __asm__ volatile("fmov %0, d16" : "=r"(v))
 #define	FP_IN_HANDLER	0x2222
+#elif defined(__riscv)
+#define	FP_SET(v) __asm__ volatile("fmv.d.x ft5, %0" : : "r"((uint64_t)(v)) : "ft5")
+#define	FP_GET(v) __asm__ volatile("fmv.x.d %0, ft5" : "=r"(v))
+#define	FP_IN_HANDLER	0x2222
 #endif
 
 #ifdef FP_SET

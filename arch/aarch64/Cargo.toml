@@ -9,7 +9,7 @@ publish.workspace = true
 addr = { path = "../../lib/base/addr" }
 hal = { path = "../hal" }
 idregs = { path = "../../lib/cpu/idregs" }
-mem = { package = "arch-aarch64-mem", path = "mem" }
+mem = { package = "arch-mem", path = "../mem" }
 pt = { path = "../../lib/cpu/pt" }
 regs = { path = "../../lib/base/regs" }
 

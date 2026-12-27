@@ -5,8 +5,8 @@
 //! (`contrib/openzfs-abyss`'s `jmp_buf`), of which these use fewer. No floating-point register
 //! is among them: the C is built without any.
 //!
-//! Behavior reference: the C standard, and the System V and Arm 64-bit procedure call
-//! standards for which registers a call preserves.
+//! Behavior reference: the C standard, and the System V, Arm 64-bit and RISC-V procedure
+//! call standards for which registers a call preserves.
 
 #![no_std]
 
@@ -46,6 +46,52 @@ core::arch::global_asm!(
     "2:",
     "mov rsp, [rdi + 48]",
     "jmp qword ptr [rdi + 56]",
+    ".size longjmp, . - longjmp",
+);
+
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
+core::arch::global_asm!(
+    ".globl setjmp",
+    ".type setjmp, @function",
+    "setjmp:",
+    "sd ra, 0(a0)",
+    "sd sp, 8(a0)",
+    "sd s0, 16(a0)",
+    "sd s1, 24(a0)",
+    "sd s2, 32(a0)",
+    "sd s3, 40(a0)",
+    "sd s4, 48(a0)",
+    "sd s5, 56(a0)",
+    "sd s6, 64(a0)",
+    "sd s7, 72(a0)",
+    "sd s8, 80(a0)",
+    "sd s9, 88(a0)",
+    "sd s10, 96(a0)",
+    "sd s11, 104(a0)",
+    "li a0, 0",
+    "ret",
+    ".size setjmp, . - setjmp",
+    ".globl longjmp",
+    ".type longjmp, @function",
+    "longjmp:",
+    "ld ra, 0(a0)",
+    "ld sp, 8(a0)",
+    "ld s0, 16(a0)",
+    "ld s1, 24(a0)",
+    "ld s2, 32(a0)",
+    "ld s3, 40(a0)",
+    "ld s4, 48(a0)",
+    "ld s5, 56(a0)",
+    "ld s6, 64(a0)",
+    "ld s7, 72(a0)",
+    "ld s8, 80(a0)",
+    "ld s9, 88(a0)",
+    "ld s10, 96(a0)",
+    "ld s11, 104(a0)",
+    // `setjmp` returns the value given, and 1 for 0.
+    "seqz a0, a1",
+    "add a0, a0, a1",
+    "ret",
     ".size longjmp, . - longjmp",
 );
 

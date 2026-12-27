@@ -101,6 +101,9 @@ pub(crate) const STICK_HOST: &str = "abyss-stick";
 /// The guest's ssh port.
 const SSH: u16 = 22;
 
+/// What the step that needs FreeBSD's package repository checks.
+const PKG: &str = "pkg installs a package";
+
 /// What a test network gives a guest, as the script checks it.
 pub(crate) struct Lab {
     /// The guest's DHCP address, or the start of the pool's.
@@ -115,6 +118,8 @@ pub(crate) struct Lab {
     gateway6: &'static str,
     /// How the host reaches the guest's ssh.
     ssh: SshAt,
+    /// The guest's architecture: FreeBSD has no package repository for riscv64.
+    arch: Arch,
 }
 
 /// Where the host connects for ssh.
@@ -129,7 +134,7 @@ enum SshAt {
 impl Lab {
     /// QEMU's user-mode network ([`Net::User`]), the guest's ssh
     /// forwarded from `port`.
-    pub(crate) const fn qemu(port: u16) -> Self {
+    pub(crate) const fn qemu(port: u16, arch: Arch) -> Self {
         Self {
             v4: "10.0.2.15",
             router4: "10.0.2.2",
@@ -137,6 +142,7 @@ impl Lab {
             router6: "fec0::2",
             gateway6: "fe80::2",
             ssh: SshAt::Forwarded(port),
+            arch,
         }
     }
 
@@ -148,6 +154,7 @@ impl Lab {
         router6: "fd77:77:77::1",
         gateway6: "fe80::",
         ssh: SshAt::Direct,
+        arch: Arch::X86_64,
     };
 
     /// What the script checks once logged in on the serial console, after
@@ -155,6 +162,13 @@ impl Lab {
     /// `rtsol` once at boot, so the addresses are waited for. The first
     /// step prints the guest's address for [`SshAt::Direct`].
     fn steps(&self) -> Vec<Step> {
+        let mut steps = crate::multiuser::clock_steps(self.arch);
+        steps.extend(self.checks());
+        steps.retain(|s| self.arch != Arch::Riscv64 || s.what != PKG);
+        steps
+    }
+
+    fn checks(&self) -> Vec<Step> {
         // The steps live as long as the run; xtask exits after it.
         let s = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
         let Self {
@@ -226,7 +240,7 @@ impl Lab {
                 "env ASSUME_ALWAYS_YES=yes pkg bootstrap -f > /dev/null && pkg update -q \
                  && pkg install -qy tree > /dev/null && tree -d -L 1 /boot | head -1\n",
                 "\n/boot\r\n",
-                "pkg installs a package",
+                PKG,
             ),
             step(
                 "pgrep -qx sshd && echo sshd-$((6*7))\n",
@@ -512,7 +526,7 @@ pub(crate) fn networked(vm: Vm) -> Result<(Vm, Lab)> {
                 Net::User {
                     forwards: vec![(port, SSH)],
                 },
-                Lab::qemu(port),
+                Lab::qemu(port, vm.arch),
             )
         }
         Vmm::Bhyve => (Net::Bridge(Tap::new()?), Lab::BRIDGE),
@@ -532,7 +546,7 @@ pub(crate) fn networked(vm: Vm) -> Result<(Vm, Lab)> {
 /// network (bhyve: the test bridge; QEMU: user-mode networking), and runs
 /// the network script against it.
 pub(crate) fn cmd_freebsd_net(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let only = args
         .take_value("--vmm")?
         .map(|v| Vmm::parse(&v))

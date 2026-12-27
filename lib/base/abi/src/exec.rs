@@ -67,11 +67,9 @@ pub mod bsdf {
 }
 
 /// Page sizes in `AT_PAGESIZES` (`MAXPAGESIZES`).
-#[cfg(target_arch = "x86_64")]
-pub const MAXPAGESIZES: usize = 3;
 #[cfg(target_arch = "aarch64")]
 pub const MAXPAGESIZES: usize = 4;
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(not(target_arch = "aarch64"))]
 pub const MAXPAGESIZES: usize = 3;
 
 /// `struct ps_strings`: where `ps` finds a process's arguments.
@@ -149,6 +147,12 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
         header: "machine/param.h",
         value: 4,
         arches: Arches::Arm64,
+    },
+    ConstValue {
+        c_name: "MAXPAGESIZES",
+        header: "machine/param.h",
+        value: 3,
+        arches: Arches::Riscv64,
     },
 ];
 

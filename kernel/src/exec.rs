@@ -55,22 +55,24 @@ use vm::map::{ProcStack, Prot, SGROWSIZ};
 use hal::uaccess::UserMemory as _;
 
 use crate::arch::user::Memory;
-use crate::mm::space::{AddressSpace, AnonKind, SpaceError, USER_END, USER_START};
+use crate::mm::space::{AddressSpace, AnonKind, SpaceError, USER_START, user_end};
 
 /// The top of what a program may map (FreeBSD's `USRSTACK`, which is
 /// where the stack would end without randomization): the page above it is
 /// a guard.
-pub(crate) const USRSTACK: u64 = USER_END - PAGE_SIZE;
+pub(crate) fn usrstack() -> u64 {
+    user_end() - PAGE_SIZE
+}
 /// The room exec reserves for the stack, and `RLIMIT_STACK`'s largest
 /// value (FreeBSD's `MAXSSIZ`); the stack grows into it on demand.
 #[cfg(target_arch = "x86_64")]
 pub(crate) const MAXSSIZ: u64 = 512 << 20;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub(crate) const MAXSSIZ: u64 = 1 << 30;
 /// `RLIMIT_STACK`'s default (`DFLSSIZ`).
 #[cfg(target_arch = "x86_64")]
 pub(crate) const DFLSSIZ: u64 = 8 << 20;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub(crate) const DFLSSIZ: u64 = 128 << 20;
 /// Pages below every stack it never grows into
 /// (`security.bsd.stack_guard_page`).
@@ -91,7 +93,7 @@ pub(crate) const fn stack_guard(fctl0: u32, flag2: u32) -> u64 {
 /// randomized layout starts above it.
 #[cfg(target_arch = "x86_64")]
 pub(crate) const MAXDSIZ: u64 = 32 << 30;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub(crate) const MAXDSIZ: u64 = 1 << 30;
 /// Pages of random gap below a randomized stack or shared page (FreeBSD's
 /// `aslr_pages_rnd_64[0]`).
@@ -107,6 +109,8 @@ const CANARY_LEN: usize = 64;
 const MACHINE: Machine = Machine::X86_64;
 #[cfg(target_arch = "aarch64")]
 const MACHINE: Machine = Machine::Aarch64;
+#[cfg(target_arch = "riscv64")]
+const MACHINE: Machine = Machine::Riscv64;
 
 /// Where the new program starts.
 pub(crate) struct Image {
@@ -177,14 +181,14 @@ fn place(s: &Sleepable, space: &AddressSpace, from: u64, len: u64) -> Result<u64
     let gap = ASLR_GAP_PAGES * PAGE_SIZE;
     let at = space
         .find_space(s, len + gap, VirtAddr::new(from))
-        .filter(|a| a.get() >= from && a.get() + len + gap <= USRSTACK)
+        .filter(|a| a.get() >= from && a.get() + len + gap <= usrstack())
         .map(|a| a.get() + (random_u64() % ASLR_GAP_PAGES) * PAGE_SIZE)
         .or_else(|| {
             space
                 .find_space(s, len, VirtAddr::new(from))
                 .map(VirtAddr::get)
         })
-        .filter(|&a| a + len <= USRSTACK)
+        .filter(|&a| a + len <= usrstack())
         .ok_or(Errno::ENOMEM)?;
     Ok(at)
 }
@@ -280,9 +284,9 @@ pub(crate) fn load(
 
     let data_max = limits[rlimit::DATA as usize].rlim_max;
     let maxv = if aslr_stack {
-        USRSTACK
+        usrstack()
     } else {
-        USRSTACK.saturating_sub(limits[rlimit::STACK as usize].rlim_max)
+        usrstack().saturating_sub(limits[rlimit::STACK as usize].rlim_max)
     };
     if headers.mapsz >= maxv.saturating_sub(USER_START) {
         return Err(Errno::ENOEXEC);
@@ -334,7 +338,7 @@ pub(crate) fn load(
     let stack_base = if aslr_stack {
         place(s, space, addr, MAXSSIZ)?
     } else {
-        USRSTACK - MAXSSIZ
+        usrstack() - MAXSSIZ
     };
     let stack = crate::mm::space::Anon {
         fixed: Some(VirtAddr::new(stack_base)),
@@ -365,7 +369,7 @@ pub(crate) fn load(
     // otherwise it is the top page.
     let shared_page = if aslr_shared_page {
         let guard = crate::mm::space::Anon {
-            fixed: Some(VirtAddr::new(USRSTACK)),
+            fixed: Some(VirtAddr::new(usrstack())),
             exclusive: true,
             len: PAGE_SIZE,
             prot: Prot::NONE,
@@ -376,7 +380,7 @@ pub(crate) fn load(
         space.map_anon(s, &guard).map_err(space_error)?;
         place(s, space, addr, PAGE_SIZE)?
     } else {
-        USRSTACK
+        usrstack()
     };
     crate::shared_page::map(s, space, shared_page).map_err(space_error)?;
     let layout = Layout {
@@ -410,13 +414,13 @@ pub(crate) fn load(
 /// `ET_DYN_LOAD_ADDR`).
 #[cfg(target_arch = "x86_64")]
 const ET_DYN_LOAD_ADDR: u64 = 0x0102_1000;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 const ET_DYN_LOAD_ADDR: u64 = 0x10_0000;
 /// The stack's protection when the image has no `PT_GNU_STACK` (the
 /// sysvec's `sv_stackprot`).
 #[cfg(target_arch = "x86_64")]
 const DEFAULT_STACK_PROT: Prot = Prot::ALL;
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 const DEFAULT_STACK_PROT: Prot = Prot::RW;
 /// A program header's size (`e_phentsize`, which the parser checks).
 const PHENT: u64 = 56;
@@ -904,7 +908,7 @@ fn map_segment(
     let start = vaddr - vaddr % page;
     let file_end = vaddr + seg.file_size;
     let mem_end = vaddr.checked_add(seg.mem_size).ok_or(Errno::ENOEXEC)?;
-    if mem_end > USRSTACK || start < USER_START {
+    if mem_end > usrstack() || start < USER_START {
         return Err(Errno::ENOEXEC);
     }
     let up = |v: u64| v.next_multiple_of(page);
@@ -1071,6 +1075,9 @@ fn build_stack(
             (at::HWCAP4, 0),
         ]);
     }
+    // riscv64's sysvec has the one word (`sv_hwcap`).
+    #[cfg(target_arch = "riscv64")]
+    entries.push((at::HWCAP, crate::harts::hwcap()));
     entries.extend([
         (at::BSDFLAGS, bsdf::SIGFASTBLK),
         (at::ARGC, argv.len() as u64),
@@ -1120,7 +1127,7 @@ fn build_stack(
 fn registers(entry: u64, stack: u64, layout: Layout, interp: Option<crate::proc::Text>) -> Image {
     #[cfg(target_arch = "x86_64")]
     let sp = ((stack - 8) & !0xf) + 8;
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(not(target_arch = "x86_64"))]
     let sp = stack & !0xf;
     Image {
         entry,

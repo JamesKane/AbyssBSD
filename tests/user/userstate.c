@@ -117,7 +117,7 @@ words(void)
 		expect(what, _umtx_op(p, UMTX_OP_WAIT, 1, NULL, NULL), 0);
 		/* A compare and swap: arm64's may need it aligned. */
 		if (_umtx_op(p, UMTX_OP_MUTEX_TRYLOCK, 0, NULL, NULL) != 0) {
-#ifdef __aarch64__
+#if defined(__aarch64__) || defined(__riscv)
 			if (errno == EFAULT && off % 4 != 0)
 				continue;
 #endif
@@ -173,7 +173,11 @@ thread_fp(void)
 		abort();
 	pthread_join(t, NULL);
 	fesetround(FE_TONEAREST);
-#ifdef __amd64__
+#ifdef __riscv
+	/* FreeBSD gives it what the creator had when that was last saved. */
+	CHECK(got == FE_TONEAREST || got == FE_UPWARD, "a new thread rounds %#x",
+	    got);
+#elif defined(__amd64__)
 	CHECK(got == FE_UPWARD, "a new thread rounds %#x", got);
 #else
 	/*

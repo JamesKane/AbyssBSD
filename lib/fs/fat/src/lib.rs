@@ -3,7 +3,8 @@
 //! and reading files back.
 //!
 //! This is the image builder's FAT, used for EFI System Partitions. Names are
-//! 8.3 short names only (no VFAT long names yet), and files are laid out
+//! 8.3 short names, folded to upper case; one that does not fit (such as
+//! riscv64's `BOOTRISCV64.EFI`) also has a VFAT long name. Files are laid out
 //! contiguously. The kernel's msdosfs is a separate, full implementation.
 //!
 //! Reference: Microsoft "FAT: General Overview of On-Disk Format" 1.03.
@@ -19,6 +20,7 @@ mod read;
 
 use alloc::vec::Vec;
 
+use fs::conv;
 pub use name::{NameError, ShortName, VolumeLabel};
 pub use read::Volume;
 
@@ -122,7 +124,24 @@ pub enum Node<'a> {
 /// A directory: named children, kept in insertion order.
 #[derive(Debug, Default)]
 pub struct Dir<'a> {
-    entries: Vec<(ShortName, Node<'a>)>,
+    entries: Vec<(EntryName, Node<'a>)>,
+}
+
+/// A directory entry's short name, and the long one if the short one is not
+/// all of it.
+#[derive(Debug)]
+struct EntryName {
+    short: ShortName,
+    long: Option<Vec<u8>>,
+}
+
+impl EntryName {
+    fn matches(&self, name: &str) -> bool {
+        match &self.long {
+            Some(long) => conv::win_matches(long, name.as_bytes()),
+            None => ShortName::new(name).is_ok_and(|n| n == self.short),
+        }
+    }
 }
 
 impl<'a> Dir<'a> {
@@ -146,10 +165,10 @@ impl<'a> Dir<'a> {
             Some(p) => self.make_dirs(p)?,
             None => self,
         };
-        let name = ShortName::new(leaf)?;
-        if dir.entries.iter().any(|(n, _)| *n == name) {
+        if dir.position(leaf).is_some() {
             return Err(Error::Exists);
         }
+        let name = dir.new_name(leaf)?;
         dir.entries.push((name, Node::File(data)));
         Ok(())
     }
@@ -158,10 +177,10 @@ impl<'a> Dir<'a> {
     pub fn make_dirs(&mut self, path: &str) -> Result<&mut Self, Error> {
         let mut dir = self;
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            let name = ShortName::new(part)?;
-            let pos = match dir.entries.iter().position(|(n, _)| *n == name) {
+            let pos = match dir.position(part) {
                 Some(pos) => pos,
                 None => {
+                    let name = dir.new_name(part)?;
                     dir.entries.push((name, Node::Dir(Dir::new())));
                     dir.entries.len() - 1
                 }
@@ -174,9 +193,37 @@ impl<'a> Dir<'a> {
         Ok(dir)
     }
 
-    /// The directory's children.
+    /// The directory's children, by their short names.
     pub fn entries(&self) -> impl Iterator<Item = (&ShortName, &Node<'a>)> {
-        self.entries.iter().map(|(n, node)| (n, node))
+        self.entries.iter().map(|(n, node)| (&n.short, node))
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        self.entries.iter().position(|(n, _)| n.matches(name))
+    }
+
+    /// The entry name for `name`, which no child has. A name too long for a
+    /// short one gets a numbered one (`BOOTRI~1.EFI`) that no child has.
+    fn new_name(&self, name: &str) -> Result<EntryName, Error> {
+        let err = match ShortName::new(name) {
+            Ok(short) => return Ok(EntryName { short, long: None }),
+            Err(e @ (NameError::BaseTooLong | NameError::ExtensionTooLong)) => e,
+            Err(e) => return Err(e.into()),
+        };
+        let long = name.as_bytes();
+        // Every generation differs, so one more than there are children is enough.
+        for generation in (1..).take(self.entries.len() + 1) {
+            let (raw, how) = conv::unix2dosfn(long, generation);
+            if how == conv::Conv::Invalid || conv::win_slots(long) == 0 {
+                break;
+            }
+            let short = ShortName::from_raw(raw);
+            if self.entries.iter().all(|(n, _)| n.short != short) {
+                let long = Some(long.to_vec());
+                return Ok(EntryName { short, long });
+            }
+        }
+        Err(err.into())
     }
 }
 
@@ -335,7 +382,13 @@ impl Writer<'_> {
         label: Option<VolumeLabel>,
     ) -> Result<u32, Error> {
         let dots = if parent.is_some() { 2 } else { 0 };
-        let count = dir.entries.len() + dots + usize::from(label.is_some());
+        let slots: usize = dir
+            .entries
+            .iter()
+            .filter_map(|(n, _)| n.long.as_deref())
+            .map(conv::win_slots)
+            .sum();
+        let count = dir.entries.len() + slots + dots + usize::from(label.is_some());
         let first = self.allocate(count * DIR_ENTRY)?;
 
         let mut records: Vec<[u8; DIR_ENTRY]> = Vec::with_capacity(count);
@@ -349,6 +402,12 @@ impl Writer<'_> {
             records.push(self.entry(b"..         ", ATTR_DIRECTORY, up, 0));
         }
         for (name, node) in &dir.entries {
+            if let Some(long) = &name.long {
+                let sum = conv::win_chksum(name.short.as_bytes());
+                for slot in (1..=conv::win_slots(long)).rev() {
+                    records.push(conv::unix2winfn(long, slot, sum));
+                }
+            }
             let record = match node {
                 Node::File(data) => {
                     let size = u32::try_from(data.len()).map_err(|_| Error::FileTooLarge)?;
@@ -357,11 +416,11 @@ impl Writer<'_> {
                     } else {
                         self.write_file(data)?
                     };
-                    self.entry(name.as_bytes(), ATTR_ARCHIVE, cluster, size)
+                    self.entry(name.short.as_bytes(), ATTR_ARCHIVE, cluster, size)
                 }
                 Node::Dir(sub) => {
                     let cluster = self.write_dir(sub, Some(first), None)?;
-                    self.entry(name.as_bytes(), ATTR_DIRECTORY, cluster, 0)
+                    self.entry(name.short.as_bytes(), ATTR_DIRECTORY, cluster, 0)
                 }
             };
             records.push(record);
@@ -507,9 +566,30 @@ mod tests {
         root.insert_file("A", b"x").unwrap();
         assert_eq!(root.insert_file("A", b"y"), Err(Error::Exists));
         assert_eq!(root.insert_file("A/B", b"y"), Err(Error::NotADirectory));
+        root.insert_file("LONGFILENAME.TXT", b"y").unwrap();
         assert_eq!(
-            root.insert_file("LONGFILENAME.TXT", b"y"),
-            Err(Error::Name(NameError::BaseTooLong))
+            root.insert_file("longfilename.txt", b"y"),
+            Err(Error::Exists)
+        );
+    }
+
+    #[test]
+    fn long_names_read_back() {
+        let mut root = Dir::new();
+        root.insert_file("EFI/BOOT/BOOTRISCV64.EFI", b"one")
+            .unwrap();
+        root.insert_file("EFI/BOOT/BOOTRISCV128.EFI", b"two")
+            .unwrap();
+        root.insert_file("EFI/BOOT/BOOTX64.EFI", b"three").unwrap();
+        let mut vol = vec![0u8; 40 << 20];
+        format(&mut vol, &opts(), &root).unwrap();
+        let v = Volume::open(&vol).unwrap();
+        assert_eq!(v.read_file("EFI/BOOT/BOOTRISCV64.EFI").unwrap(), b"one");
+        assert_eq!(v.read_file("efi/boot/bootriscv128.efi").unwrap(), b"two");
+        assert_eq!(v.read_file("EFI/BOOT/BOOTX64.EFI").unwrap(), b"three");
+        assert_eq!(
+            v.read_file("EFI/BOOT/BOOTRISCV.EFI").unwrap_err(),
+            Error::NotFound
         );
     }
 }

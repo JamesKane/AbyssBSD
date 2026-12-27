@@ -1280,6 +1280,7 @@ fn stage_live(arch: Arch, dir: &std::path::Path, stage: &std::path::Path) -> Res
     let abi = match arch {
         Arch::X86_64 => "FreeBSD:15:amd64",
         Arch::Aarch64 => "FreeBSD:15:aarch64",
+        Arch::Riscv64 => "FreeBSD:15:riscv64",
     };
     let out = std::process::Command::new("pkg")
         .args(["-o", "INSTALL_AS_USER=yes", "-o", &format!("ABI={abi}")])

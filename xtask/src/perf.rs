@@ -492,6 +492,7 @@ fn freebsd_installed_image(
             dirs.dist.join("arm64").join(VM_IMAGE_ARM64),
             dirs.dist.join("arm64/CHECKSUM.SHA256"),
         ),
+        Arch::Riscv64 => return Err("no FreeBSD machine image for riscv64 is kept".into()),
     };
     let img = dirs
         .perf
@@ -974,7 +975,7 @@ pub(crate) fn cmd_soak(mut args: Args) -> Result<()> {
 }
 
 pub(crate) fn cmd_ubench(mut args: Args) -> Result<()> {
-    let arches = Arch::from_args(&mut args)?;
+    let arches = Arch::complete_from_args(&mut args)?;
     let runs: usize = args
         .take_value("--runs")?
         .map_or(Ok(1), |s| s.parse())

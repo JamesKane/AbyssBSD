@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `sysbeep`: a tone of a pitch for a time on the PC speaker, which
-//! the i8254's counter 2 drives on amd64; arm64 has no speaker.
+//! the i8254's counter 2 drives on amd64; the others have no speaker.
 //!
 //! Behavior reference: sys/kern/kern_cons.c (`sysbeep`,
 //! `sysbeepstop`), sys/x86/isa/clock.c (`timer_spkr_*`).
@@ -68,7 +68,7 @@ mod x86 {
 }
 
 /// No hardware, no sound.
-#[cfg(target_arch = "aarch64")]
+#[cfg(not(target_arch = "x86_64"))]
 pub(crate) fn sysbeep(_pitch: u32, _duration_ns: u64) -> Result<(), Errno> {
     Err(Errno::ENODEV)
 }
