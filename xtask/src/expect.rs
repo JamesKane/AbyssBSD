@@ -333,7 +333,12 @@ pub(crate) const SYSINFO: &[Step] = &[
         "\n0x\r\n",
         "hint.smbios.0.mem",
     ),
-    step("sysctl -n hw.model | grep -c .\n", "\n1\r\n", "hw.model"),
+    // FreeBSD has none on riscv.
+    step(
+        "m=$(sysctl -n hw.model 2>/dev/null | grep -c .); [ $(uname -m) = riscv ] && m=$((1 - m)); echo model-$m\n",
+        "\nmodel-1\r\n",
+        "hw.model",
+    ),
     step(
         "d=$(sysctl -n kern.disks | tr ' ' '\\n' | grep -E '^(nda|vtbd|ada)' | sort | head -1); \
          geom disk list $d | grep -c -e 'rotationrate: ' -e 'ident: [^( ]'\n",

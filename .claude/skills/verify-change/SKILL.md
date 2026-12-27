@@ -18,11 +18,12 @@ exit of a phase (a pushed `exit/<name>` tag runs them).
 ```sh
 export TMPDIR=$PWD/build/tmp; mkdir -p "$TMPDIR"   # /tmp is RAM. In a worktree: ~/.cache/claude-tmp/<name>, as QEMU needs it short
 cargo test -p <crate>                              # each crate touched
-cargo xtask check                                  # fmt, clippy for host and both targets, policy, unsafe review
+cargo xtask check                                  # fmt, clippy for host and every target, policy, unsafe review
 ```
 
-`check` covers both architectures, so one boot architecture is usually enough. Boot aarch64 too for
+`check` covers every architecture, so one boot architecture is usually enough. Boot aarch64 too for
 `arch/aarch64`, memory ordering, cache or page table work, and anything the change treats differently there.
+Boot riscv64 (Sv48) and riscv64-sv39 for `arch/riscv64` and the paging or address space code.
 
 | Changed | Run |
 |---|---|

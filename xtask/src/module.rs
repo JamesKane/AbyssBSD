@@ -630,9 +630,13 @@ fn link(
     Ok(path)
 }
 
-/// `name`, demangled, without crate hashes.
+/// `name`, demangled, without crate hashes. The compiler orders the bounds of a `dyn` type by a
+/// hash that depends on the target: here they have one order.
 fn demangled(name: &[u8]) -> String {
-    demangle::Demangled(name).to_string()
+    demangle::Demangled(name).to_string().replace(
+        "core::marker::Send + core::marker::Sync",
+        "core::marker::Sync + core::marker::Send",
+    )
 }
 
 const SYM_SIZE: usize = 24;

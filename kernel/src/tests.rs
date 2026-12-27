@@ -7109,8 +7109,14 @@ ktest! {
         let res: alloc::vec::Vec<u32> = clock::registered().iter().map(|r| r.1).collect();
         assert!(res.is_sorted(), "{res:?}");
         let now = crate::time::realtime_ns().expect("the time of day was set") / 1_000_000_000;
-        // After this was written, and before 2100.
-        assert!((1_790_000_000..4_102_444_800).contains(&now), "{now}");
+        // After this was written, and before 2100. QEMU's riscv64 firmware
+        // has no clock to read, and starts from the date it was built.
+        let earliest = if cfg!(target_arch = "riscv64") {
+            1_700_000_000
+        } else {
+            1_790_000_000
+        };
+        assert!((earliest..4_102_444_800).contains(&now), "{now}");
         // Every clock that answers agrees with it within a few seconds.
         for (name, t) in clocks {
             let Ok(t) = t else { continue };

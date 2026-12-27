@@ -153,7 +153,8 @@ pub(crate) const DEVMATCH_CARD: &[Step] = &[step(
 
 /// Sets the clock on `arch`'s QEMU machine, if it starts with a wrong one. riscv64's has no clock
 /// its ACPI tables describe, and its firmware starts from the date it was built: `cron` then takes
-/// a new crontab for an older one than the image's, and certificates are not valid yet.
+/// a new crontab for an older one than the image's, and certificates are not valid yet. `cron` starts
+/// again after it, as it sleeps through the change.
 pub(crate) fn clock_steps(arch: Arch) -> Vec<Step> {
     if arch != Arch::Riscv64 {
         return Vec::new();
@@ -163,7 +164,7 @@ pub(crate) fn clock_steps(arch: Arch) -> Vec<Step> {
         .map_or(0, |d| d.as_secs());
     // A step lives as long as the run; xtask exits after it.
     let set = Box::leak(
-        format!("date -u -f %s {now} > /dev/null && echo clock-$((6*7))\n").into_boxed_str(),
+        format!("date -u -f %s {now} > /dev/null && service cron onerestart > /dev/null && echo clock-$((6*7))\n").into_boxed_str(),
     );
     vec![step(set, "\nclock-42\r\n", "date sets the clock")]
 }
