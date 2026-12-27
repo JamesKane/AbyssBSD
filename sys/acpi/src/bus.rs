@@ -951,6 +951,20 @@ impl Driver for AcpiBus {
                 )
             })
             .collect();
+        for s in &iort.older {
+            cx.add_child(
+                Ident::AcpiChild {
+                    class: "smmuv2",
+                    desc: crate::iort::SMMU_V2_DESC,
+                },
+                Some(Arc::new(*s)),
+                alloc::vec![Resource::Memory {
+                    base: s.base,
+                    len: s.span,
+                    prefetchable: false,
+                }],
+            );
+        }
         if !error_device {
             cx.add_child(
                 Ident::AcpiChild {

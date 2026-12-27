@@ -3,7 +3,7 @@
 //! wrongly, or not at all, in the standard ACPI objects.
 //!
 //! - The IORT lists the PCIe `SMMUv3` as any other, but Qualcomm's hypervisor
-//!   below the OS owns it ([`KEPT_SMMUS`]).
+//!   below the OS owns it. The graphics processor's `SMMUv2` has no power ([`KEPT_SMMUS`]).
 //! - No device stands for the temperature sensors: they are the business of
 //!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
 //!   ([`EPSS`]).
@@ -26,8 +26,10 @@ pub const NAME: &str = "qcom-sc8280xp";
 /// The `SMMUv3` the hypervisor owns: the PCIe root complexes'. The
 /// devicetree of the same firmware marks it `reserved`, and the hypervisor
 /// resets the machine for IOMMU accesses it does not allow
-/// (docs/hardware/radxa-dragon-q8b/lessons.md §1).
-pub const KEPT_SMMUS: &[u64] = &[0x14f8_0000];
+/// (docs/hardware/radxa-dragon-q8b/lessons.md §1). And the graphics
+/// processor's `SMMUv2`, which is in a power domain that firmware leaves off:
+/// an access would reset the machine (docs/hardware/radxa-dragon-q8b/gpu-display.md §3.1).
+pub const KEPT_SMMUS: &[u64] = &[0x14f8_0000, 0x3da_0000];
 
 /// A temperature sensor controller: its sensors' registers, then its
 /// configuration's.

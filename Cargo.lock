@@ -493,6 +493,7 @@ dependencies = [
  "sky1-usbdp-phy",
  "smbus",
  "smmu",
+ "smmuv2",
  "snd-dummy",
  "tcx",
  "timers",
@@ -1891,6 +1892,17 @@ dependencies = [
  "sync",
  "sysctl",
  "vm",
+]
+
+[[package]]
+name = "smmuv2"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "acpi-tables",
+ "bus",
+ "regs",
+ "sysctl",
 ]
 
 [[package]]

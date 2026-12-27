@@ -923,7 +923,7 @@ impl acpi_platform::PlatformSource for Keeps {
     }
 
     fn kept_smmus(&self, _: &FirmwareIdentity) -> &'static [u64] {
-        &[0x14f8_0000]
+        &[0x14f8_0000, 0x3da_0000]
     }
 }
 
@@ -955,7 +955,13 @@ fn an_smmu_the_firmware_keeps_is_left_alone() {
     assert!(p.consumers.is_empty(), "{:?}", p.consumers);
     let note = "acpi0: the SMMUv3 at 0x14f80000 is the firmware's: left alone";
     assert!(p.notes.iter().any(|n| n == note), "{:?}", p.notes);
+    // The graphics processor's unit has no power until its driver turns it on.
+    let bases: Vec<u64> = p.older.iter().map(|s| s.base).collect();
+    assert_eq!(bases, [0x1500_0000]);
+    let note = "acpi0: the SMMUv2 at 0x3da0000 is left alone";
+    assert!(p.notes.iter().any(|n| n == note), "{:?}", p.notes);
     let p = walk(&[]);
+    assert_eq!(p.older.len(), 2);
     assert_eq!(p.smmus.len(), 1);
     assert_eq!(p.smmus[0].smmu.base, 0x14f8_0000);
     assert!(p.consumers.iter().any(|c| c.path == "\\_SB_.PCI2"));

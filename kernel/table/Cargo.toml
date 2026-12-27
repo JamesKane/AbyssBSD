@@ -85,6 +85,7 @@ sky1-reset = { path = "../../platform/cix/sky1/reset" }
 sky1-audss = { path = "../../platform/cix/sky1/audss" }
 sky1-syscon = { path = "../../platform/cix/sky1/syscon" }
 smmu = { path = "../../drivers/iommu/smmu" }
+smmuv2 = { path = "../../drivers/iommu/smmuv2" }
 
 [dev-dependencies]
 aml = { path = "../../lib/firmware/aml" }

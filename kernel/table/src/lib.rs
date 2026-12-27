@@ -149,6 +149,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     acpi::GENERIC_PCIB,
     sbsa_gwdt::DRIVER,
     smmu::DRIVER,
+    smmuv2::DRIVER,
     xhci_driver::ACPI,
     sky1_clk::DRIVER,
     sky1_clk::SCMI_DRIVER,
