@@ -560,7 +560,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `FixedWindow::map` maps one physically contiguous run wholly inside the window, checked without overflow; `new` is checked.
 - `DmaCoherent`: `n` elements in `bytes` of zeroed memory (size computed with checked arithmetic), page-aligned base, accesses index- or offset-checked and volatile; freed, after the IOMMU unmap, at drop.
 - `DmaBuf` (unsafe trait): each range is readable while the buffer lives and writable while mapped for the device to write; `Mapped` owns the buffer meanwhile.
-- `copy_to_slice`/`copy_from_slice` are plain copies through `&self`: callers serialize CPU access to a range, as the device hand-over requires.
+- `copy_to_slice`/`copy_from_slice` are plain copies through `&self`: callers serialize CPU access to a range, as the device hand-over requires. In uncached memory they are volatile copies by aligned words (`load_words`, `store_words`), within the range just checked.
 - Bounce pages hold `total()` bytes, copied range by range; for a device that does not snoop the buffer is copied in whatever the direction (it is readable by the `DmaBuf` contract). A buffer such a device writes is bounced when a range starts or ends inside a cache line (`DmaMemory::cache_line`). Pool buffers are disjoint pieces of chunks the pool frees at drop (`PoolBuf` borrows the pool).
 - `heap_range` cuts a mapped heap block at page boundaries wherever it starts; a range never crosses a page of mapped heap memory.
 - `copy_from_page` checks the range without overflow and copies a source that may change only with `hal::mem::copy_shared`.
@@ -780,6 +780,7 @@ None is known to be a memory error that current code can reach unless stated.
   size that is a multiple of the alignment, and the buddy
   allocator rejects a wrong order. Cache flushes take a mapped DMAP range. `cache_line` is the
   architecture's write-back granule.
+- `uncache` (`unsafe`: once at most for an allocation, before anyone else has it) retypes the block; `UNCACHED` remembers it, and `free` gives it to the buddy allocator only once it is write-back again on every CPU. Where the other CPUs cannot be waited for it stays in the table, marked idle, until a later call.
 - `alloc_within` takes a buddy block inside `[above rounded up to a page, min(below, top of RAM))` under the physical allocator's lock; `free` recomputes the same order from the size.
 
 ### kernel/src/mm/heap.rs

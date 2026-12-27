@@ -24,7 +24,7 @@ static BLOCKS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether this context may change a block's type: the shootdown interrupts
 /// the other CPUs and waits for them.
-fn may_retype() -> bool {
+pub(super) fn may_retype() -> bool {
     !hal::interrupt::active()
         && !sched::preemption_disabled()
         && crate::arch::cpu::interrupts_enabled()
