@@ -406,3 +406,21 @@ fn a_block_of_sound_is_named() {
     assert_eq!(played(gpr::RESULT, &[memory::PLAY, 0]), None);
     assert_eq!(played(0x0200_1006, &[memory::PLAY]), None);
 }
+
+/// A service that is still starting says that it is not ready, or refuses the question; both are
+/// asked again. The rest is final.
+#[test]
+fn a_starting_service_is_asked_again() {
+    let mut c = Calls::default();
+    let mut ask = |opcode, payload: &[u32]| {
+        let t = c.begin(1, gpr::GET_STATE, gpr::STATE).unwrap();
+        assert!(c.packet(&gpr::parse(&reply(1, t, opcode, payload)).unwrap()));
+        gpr::is_ready(&c.end(t))
+    };
+    assert_eq!(ask(gpr::RESULT, &[gpr::GET_STATE, 1]), Ok(false));
+    assert_eq!(ask(gpr::STATE, &[0]), Ok(false));
+    assert_eq!(ask(gpr::STATE, &[1]), Ok(true));
+    assert_eq!(ask(gpr::STATE, &[]), Err(Error::Malformed));
+    assert_eq!(gpr::is_ready(&Err(Error::Down)), Err(Error::Down));
+    assert_eq!(gpr::is_ready(&Err(Error::Timeout)), Err(Error::Timeout));
+}

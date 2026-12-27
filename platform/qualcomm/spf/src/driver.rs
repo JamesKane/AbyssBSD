@@ -369,19 +369,23 @@ impl Spf {
 
     /// Asks the service until it is ready.
     fn ask(&self, s: &Sleepable) -> Result<(), Error> {
-        for _ in 0..TRIES {
-            let answer = self.command(s, gpr::MANAGER, (gpr::GET_STATE, gpr::STATE), &[])?;
-            match word(&answer, 0) {
-                Some(gpr::READY) => return Ok(()),
-                Some(_) => {}
-                None => return Err(Error::Malformed),
+        let mut last = Error::Timeout;
+        for again in 0..TRIES {
+            let answer = self.command(s, gpr::MANAGER, (gpr::GET_STATE, gpr::STATE), &[]);
+            if gpr::is_ready(&answer)? {
+                if again > 0 {
+                    let n = again + 1;
+                    self.log(format_args!("asked {n} times; before that: {last:?}"));
+                }
+                return Ok(());
             }
+            last = answer.err().unwrap_or(Error::Timeout);
             let mut over = || self.stopping() || !self.domain_up();
             if bus::manager().wait_timeout(s, &self.wake, &mut over, SECOND) {
                 return Err(Error::Down);
             }
         }
-        Err(Error::Timeout)
+        Err(last)
     }
 
     fn describe(&self, out: &mut Vec<u8>) {
