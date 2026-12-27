@@ -41,7 +41,9 @@ pub(super) fn read(id: u64) -> Result<u64, Errno> {
         | clock::UPTIME_FAST => to_ns(uptime()),
         clock::SECOND => to_ns(realtime()) / NANOS * NANOS,
         clock::THREAD_CPUTIME_ID => crate::time::ticks_to_ns(sched::current_runtime()),
-        clock::PROCESS_CPUTIME_ID | clock::VIRTUAL | clock::PROF => crate::time::ticks_to_ns(
+        // The user part of the run time (`calcru`).
+        clock::VIRTUAL => crate::proc::Process::with_current(crate::usage::user_ns).unwrap_or(0),
+        clock::PROCESS_CPUTIME_ID | clock::PROF => crate::time::ticks_to_ns(
             crate::proc::Process::with_current(crate::proc::Process::runtime)
                 .unwrap_or_else(|| sched::current().runtime()),
         ),
@@ -85,8 +87,16 @@ pub(super) fn clock_gettime(id: u64, tp: u64) -> SysResult {
 pub(super) fn clock_getres(id: u64, tp: u64) -> SysResult {
     read(id)?;
     if tp != 0 {
-        let res = 1_000_000_000 / crate::time::frequency().clamp(1, NANOS);
-        UserPtr::<Timespec>::new(tp).write(&timespec(res.max(1)))?;
+        let res = match u32::try_from(id) {
+            // A tick (`howmany(NS_PER_SEC, hz)`).
+            Ok(clock::VIRTUAL | clock::PROF) => {
+                NANOS / u64::from(crate::statclock::HZ.unsigned_abs())
+            }
+            Ok(clock::SECOND) => NANOS,
+            // Rounded up by one, as `kern_clock_getres` does.
+            _ => NANOS / crate::time::frequency().max(1) + 1,
+        };
+        UserPtr::<Timespec>::new(tp).write(&timespec(res))?;
     }
     Ok(0)
 }

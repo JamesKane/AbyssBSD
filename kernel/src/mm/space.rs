@@ -45,6 +45,7 @@ use super::{
 const PAGE_BYTES: usize = 4096;
 const _: () = assert!(PAGE_BYTES as u64 == PAGE_SIZE);
 use crate::arch;
+use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
 use arch::user::Memory;
 use hal::mmu::{Paging as _, SpaceTag};
@@ -176,6 +177,13 @@ fn reservation_full(pfn: vm::Pfn) -> bool {
     reserv::enabled() && super::reservation_table().is_some_and(|t| t.full(pfn))
 }
 
+/// Counts a page copied for a write, for the system and the thread
+/// (`v_cow_faults`, `td_cow`).
+fn count_copied() {
+    COUNTS.add(Count::CowFaults as usize, 1);
+    sched::current().tally(sched::Tally::CowFault);
+}
+
 /// Pages `vm` objects hold (anonymous memory and file pages): what
 /// `vm.stats.vm.v_active_count` reports.
 pub(crate) static OBJECT_PAGES: sync::PerCpuCounter = sync::PerCpuCounter::new();
@@ -252,7 +260,7 @@ unsafe impl PageOps for KernelPages {
             -i64::try_from(reserv::PAGES).unwrap_or(0),
             core::sync::atomic::Ordering::Relaxed,
         );
-        free_pages(first.addr(), reservation_order());
+        super::free_pages_uncounted(first.addr(), reservation_order());
     }
 
     unsafe fn split_block(&self, first: Pfn) {
@@ -287,6 +295,7 @@ unsafe impl PageOps for KernelPages {
 
     fn free_combining(&self, pfn: Pfn) {
         OBJECT_PAGES.add(-1, core::sync::atomic::Ordering::Relaxed);
+        COUNTS.add(Count::Freed as usize, 1);
         super::mapped::freeing(pfn.addr());
         super::combining::give(pfn);
     }
@@ -337,6 +346,9 @@ unsafe impl PageOps for KernelPages {
             // contract), unmapped and out of its object; it is freed as the
             // answer says and not touched otherwise.
             .map_or(reserv::Unclaimed::Ordinary, |t| unsafe { t.unclaim(pfn) });
+        if !matches!(kept, reserv::Unclaimed::Ordinary) {
+            COUNTS.add(Count::Freed as usize, 1);
+        }
         match kept {
             reserv::Unclaimed::Ordinary => free_pages(pfn.addr(), Order::ZERO),
             reserv::Unclaimed::Kept => {
@@ -1664,16 +1676,28 @@ impl AddressSpace {
         let mut idle = 0;
         // Whether a page was read from its file or the swap device.
         let mut read = false;
+        COUNTS.add(Count::Faults as usize, 1);
         loop {
             let mut map = self.map.lock(s);
             let wait = match fault::resolve(&mut map, va, access) {
-                Ok(fault::Outcome::Map(r)) => return Ok((map, r, read)),
+                Ok(fault::Outcome::Map(r, source)) => {
+                    match source {
+                        fault::Source::Present => {}
+                        fault::Source::Zeroed => COUNTS.add(Count::ZeroFilled as usize, 1),
+                        fault::Source::Copied => count_copied(),
+                    }
+                    if read {
+                        COUNTS.add(Count::IoFaults as usize, 1);
+                    }
+                    return Ok((map, r, read));
+                }
                 // The page went into an object other mappings share: the
                 // older page's mappings through it go, everywhere (ours
                 // too, which the next turn maps anew), with no map locked.
                 // Rare: a shadow shared after `minherit(INHERIT_SHARE)`.
                 Ok(fault::Outcome::Shared(old)) => {
                     drop(map);
+                    count_copied();
                     Self::revoke_all(s, core::slice::from_ref(&old));
                     continue;
                 }
@@ -2420,6 +2444,15 @@ pub(crate) fn report_mappers(pa: u64) {
 /// The page-fault hook: resolves faults on user addresses from user mode,
 /// or from the kernel's copy routines, in the current thread's space.
 pub(crate) fn page_fault(f: &arch::PageFault) -> bool {
+    let resolved = resolve_fault(f);
+    // One from user mode that was not is counted by `syscall::user_trap`.
+    if resolved || !f.user {
+        COUNTS.count_masked(Count::Traps as usize);
+    }
+    resolved
+}
+
+fn resolve_fault(f: &arch::PageFault) -> bool {
     if !(f.user || f.in_copy) || Memory::address(f.address) >= USER_END {
         return false;
     }

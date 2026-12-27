@@ -20,9 +20,9 @@ use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use abi::event::{
-    EV_CLEAR, EV_ERROR, EV_ONESHOT, EVFILT_READ, Itimerspec, Kevent, NOTE_ABSTIME, NOTE_MSECONDS,
-    NOTE_NSECONDS, NOTE_SECONDS, NOTE_USECONDS, POLLIN, POLLRDNORM, SIGEV_NONE, SIGEV_SIGNAL,
-    SIGEV_THREAD_ID, TFD_TIMER_ABSTIME, TFD_TIMER_CANCEL_ON_SET,
+    EV_CLEAR, EV_ERROR, EV_ONESHOT, EVFILT_READ, ITIMER_PROF, ITIMER_VIRTUAL, Itimerspec, Kevent,
+    NOTE_ABSTIME, NOTE_MSECONDS, NOTE_NSECONDS, NOTE_SECONDS, NOTE_USECONDS, POLLIN, POLLRDNORM,
+    SIGEV_NONE, SIGEV_SIGNAL, SIGEV_THREAD_ID, TFD_TIMER_ABSTIME, TFD_TIMER_CANCEL_ON_SET,
 };
 use abi::stat::Stat;
 use abi::time::{Timespec, clock};
@@ -810,6 +810,17 @@ pub(crate) struct Timers {
     posix: SpinLock<[Option<Pin<Box<PosixTimer>>>; TIMER_MAX]>,
 }
 
+/// When a CPU-time timer that was due at `value` is due again, `used` having
+/// been used: a whole number of intervals on, so that seeing it late does not
+/// make the period longer (`itimerdecr`); 0 if it does not repeat.
+fn next_due(value: u64, interval: u64, used: u64) -> u64 {
+    if interval == 0 {
+        return 0;
+    }
+    let passed = used.saturating_sub(value) / interval;
+    value.saturating_add((passed + 1).saturating_mul(interval))
+}
+
 /// How often the CPU-time timers look at the time used, at most.
 const CPU_POLL: u64 = 10_000_000;
 
@@ -829,8 +840,22 @@ impl Timers {
         })
     }
 
-    fn cpu_now(p: &Process) -> u64 {
-        crate::time::ticks_to_ns(p.runtime())
+    /// What timer `which` counts: uptime, the time the process ran in user
+    /// mode, or all the time it ran.
+    fn time_of(&self, which: usize) -> u64 {
+        if which == 0 {
+            return now();
+        }
+        self.p.upgrade().map_or(0, |p| Self::cpu_time(&p, which))
+    }
+
+    /// [`Self::time_of`] one of the CPU-time timers.
+    fn cpu_time(p: &Process, which: usize) -> u64 {
+        if which == ITIMER_VIRTUAL as usize {
+            crate::usage::user_ns(p)
+        } else {
+            crate::time::ticks_to_ns(p.runtime())
+        }
     }
 
     /// `kern_getitimer`: the time left and the period.
@@ -839,24 +864,18 @@ impl Timers {
         if it.value == 0 {
             return (0, it.interval);
         }
-        let base = if which == 0 {
-            now()
-        } else {
-            self.p.upgrade().map_or(0, |p| Self::cpu_now(&p))
-        };
-        (it.value.saturating_sub(base), it.interval)
+        // One due but not yet seen by the poll has some time left: 0 would
+        // say it is not armed (`itimerdecr` never leaves it so).
+        let left = it.value.saturating_sub(self.time_of(which));
+        (left.max(if which == 0 { 0 } else { 1000 }), it.interval)
     }
 
     /// `kern_setitimer`: sets `which` to fire in `value` ns, then every
     /// `interval`; returns the old setting as [`Timers::getitimer`] does.
     pub(crate) fn setitimer(&self, which: usize, value: u64, interval: u64) -> (u64, u64) {
         let old = self.getitimer(which);
+        let base = self.time_of(which);
         let mut st = self.st.lock();
-        let base = if which == 0 {
-            now()
-        } else {
-            self.p.upgrade().map_or(0, |p| Self::cpu_now(&p))
-        };
         let (mut value, mut interval) = (value, interval);
         if which != 0 {
             // The CPU-time timers count in ticks.
@@ -935,15 +954,18 @@ impl Timers {
     }
 
     /// The CPU-time timers' poll: `SIGVTALRM` and `SIGPROF` once the
-    /// process has used their time (FreeBSD counts them down in the
-    /// statistics clock; these count all CPU time, not user time apart).
+    /// process has used their time. FreeBSD counts them down in the clock
+    /// interrupt (`hardclock_itimer`).
     fn cpu_expire(_s: &Sleepable, arg: usize) {
         // SAFETY: as for `real_expire`.
         let me = unsafe { &*core::ptr::with_exposed_provenance::<Self>(arg) };
         let Some(p) = me.p.upgrade() else {
             return;
         };
-        let used = Self::cpu_now(&p);
+        let used = [
+            Self::cpu_time(&p, ITIMER_VIRTUAL as usize),
+            Self::cpu_time(&p, ITIMER_PROF as usize),
+        ];
         let mut fire = [false; 2];
         let mut next = u64::MAX;
         {
@@ -953,13 +975,10 @@ impl Timers {
                 if it.value == 0 {
                     continue;
                 }
+                let used = used[i];
                 if used >= it.value {
                     *f = true;
-                    it.value = if it.interval == 0 {
-                        0
-                    } else {
-                        used.saturating_add(it.interval)
-                    };
+                    it.value = next_due(it.value, it.interval, used);
                 }
                 if it.value != 0 {
                     next = next.min(it.value - used.min(it.value));

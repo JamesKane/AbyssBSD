@@ -16,8 +16,9 @@ pub struct Usage {
     pub maxrss_kb: i64,
     pub nvcsw: u64,
     pub nivcsw: u64,
-    /// `ru_minflt`, `ru_majflt`, `ru_nsignals`.
-    pub tallies: [u64; 3],
+    /// `ru_minflt`, `ru_majflt`, `ru_nsignals`, and the pages copied for
+    /// writes, which no `rusage` shows.
+    pub tallies: [u64; 4],
     /// `ru_inblock`, `ru_oublock`, `ru_msgsnd`, `ru_msgrcv`.
     pub io: [u64; 4],
 }
@@ -42,7 +43,7 @@ impl Usage {
     #[must_use]
     pub fn rusage(&self) -> Rusage {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
-        let [minor, major, signals] = self.tallies.map(count);
+        let [minor, major, signals, _] = self.tallies.map(count);
         let [inblock, oublock, msgsnd, msgrcv] = self.io.map(count);
         Rusage {
             ru_minflt: minor,
@@ -73,7 +74,7 @@ mod tests {
             maxrss_kb: i64::try_from(100 * n).unwrap(),
             nvcsw: n,
             nivcsw: 2 * n,
-            tallies: [3 * n, 4 * n, 5 * n],
+            tallies: [3 * n, 4 * n, 5 * n, 10 * n],
             io: [6 * n, 7 * n, 8 * n, 9 * n],
         }
     }

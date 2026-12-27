@@ -43,6 +43,7 @@ use vm::vmem::{Span, Vmem, VmemError};
 use vm::{Order, Pfn};
 
 use crate::arch;
+use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
 use hal::mmu::Paging as _;
 
@@ -412,6 +413,13 @@ pub(crate) fn free_single_pages_run(pa: PhysAddr, count: u64) {
 
 /// Returns a block from [`alloc_pages`]. A bad free is a kernel bug.
 pub(crate) fn free_pages(pa: PhysAddr, order: Order) {
+    COUNTS.add(Count::Freed as usize, order.pages());
+    free_pages_uncounted(pa, order);
+}
+
+/// [`free_pages`] of a block whose pages were counted as each was freed (a
+/// reservation).
+fn free_pages_uncounted(pa: PhysAddr, order: Order) {
     let pfn = Pfn::containing(pa);
     // An object's page in a reservation goes back to it (`KernelPages::free`),
     // never straight here.

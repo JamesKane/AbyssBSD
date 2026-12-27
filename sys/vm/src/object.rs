@@ -586,6 +586,9 @@ pub static PAGER_COUNTS: SwapCounts = SwapCounts {
     pages_written: AtomicU64::new(0),
 };
 
+/// Pages freed with the object that held them (`v_pfree`).
+pub static PAGES_ENDED: sync::PerCpuCounter = sync::PerCpuCounter::new();
+
 /// Counts a transfer of `pages` pages (statistics: nothing orders by it).
 fn count_transfer(transfers: &AtomicU64, carried: &AtomicU64, pages: usize) {
     transfers.fetch_add(1, Ordering::Relaxed);
@@ -4107,12 +4110,21 @@ impl Object {
         self.try_free_range(start, end);
     }
 
-    /// [`Self::free_range`], saying whether it did: not while a transfer
-    /// is under way.
-    fn try_free_range(&self, start: PageIndex, end: PageIndex) -> bool {
+    /// [`Self::free_range`] of what the last mapping of the object showed: the
+    /// object ends with it, so that its pages count as freed with it
+    /// (`v_pfree`), as the rest will be when it drops.
+    pub(crate) fn free_last_range(&self, start: PageIndex, end: PageIndex) {
+        if let Some(n) = self.try_free_range(start, end) {
+            PAGES_ENDED.add(i64::try_from(n).unwrap_or(0), Ordering::Relaxed);
+        }
+    }
+
+    /// [`Self::free_range`], saying how many pages went, or `None` if it
+    /// did nothing: not while a transfer is under way.
+    fn try_free_range(&self, start: PageIndex, end: PageIndex) -> Option<usize> {
         // Pages lent to a transfer stay; they go with the object.
         if self.transfers() != 0 {
-            return false;
+            return None;
         }
         self.drop_swapped(start, end);
         let mut inner = self.inner.lock();
@@ -4121,7 +4133,7 @@ impl Object {
         // lock, so one that began since the test above is seen here, and a
         // later one finds the pages gone.
         if self.transfers() != 0 {
-            return false;
+            return None;
         }
         let tail = inner.pages.split_off(&start);
         let mut keep = tail;
@@ -4155,10 +4167,11 @@ impl Object {
         drop(inner);
         // One the page daemon finished writing out meanwhile.
         self.drop_swapped(start, end);
+        let freed = doomed.len();
         for page in doomed.into_values() {
             self.free_frame(page.pfn);
         }
-        true
+        Some(freed)
     }
 
     /// Page `index` of this object, read from its pager if need be (may
@@ -4922,7 +4935,7 @@ impl Object {
     /// zeros from now.
     pub fn deallocate(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) {
         // A transfer may begin between any two looks.
-        if Arc::strong_count(self) != 1 || !self.try_free_range(start, end) {
+        if Arc::strong_count(self) != 1 || self.try_free_range(start, end).is_none() {
             self.cut(s, start, end, false);
         }
     }
@@ -5414,6 +5427,10 @@ impl Drop for Object {
         };
         let inner = self.inner.get_mut();
         dirty_sub(inner.dirty_n);
+        if !inner.pages.is_empty() {
+            let n = i64::try_from(inner.pages.len()).unwrap_or(0);
+            PAGES_ENDED.add(n, Ordering::Relaxed);
+        }
         for page in core::mem::take(&mut inner.pages).into_values() {
             free(page.pfn);
         }

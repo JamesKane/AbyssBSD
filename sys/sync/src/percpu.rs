@@ -59,6 +59,7 @@ pub(crate) fn unpin() {
 
 /// One CPU's statistics, starting on a cache line of their own.
 #[repr(C, align(64))]
+#[derive(Debug)]
 struct Row<const N: usize>([AtomicU64; N]);
 
 /// A statistics structure of `N` words kept per CPU (`counter(9)`'s
@@ -236,6 +237,79 @@ impl PerCpuU64 {
     }
 }
 
+/// `N` system-wide statistics kept per CPU in a `static`, from before there
+/// is a heap (FreeBSD's `vm_cnt`, which counts in `pcpu` from the start).
+/// For what is counted on every system call, fault and switch: an update is
+/// a plain load and store to a line only this CPU writes.
+#[derive(Debug)]
+pub struct CpuWords<const N: usize> {
+    rows: [CpuRows<N>; MAX_CPUS],
+}
+
+/// One CPU's: what its threads count, and what its interrupt handlers do,
+/// which could come between a thread's load and store.
+#[derive(Debug)]
+struct CpuRows<const N: usize> {
+    threads: Row<N>,
+    interrupts: Row<N>,
+}
+
+impl<const N: usize> CpuWords<N> {
+    /// All zero.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rows: [const {
+                CpuRows {
+                    threads: Row([const { AtomicU64::new(0) }; N]),
+                    interrupts: Row([const { AtomicU64::new(0) }; N]),
+                }
+            }; MAX_CPUS],
+        }
+    }
+
+    /// Adds `n` to word `i` (`VM_CNT_ADD`), from any context but an NMI.
+    #[inline]
+    pub fn add(&self, i: usize, n: u64) {
+        if let Some(cpu) = pin() {
+            // Relaxed: a statistic only this CPU's threads write, and none
+            // of them can run until the store is done.
+            let c = &self.rows[cpu].threads.0[i];
+            c.store(c.load(Ordering::Relaxed).wrapping_add(n), Ordering::Relaxed);
+            unpin();
+        } else {
+            // Relaxed: a statistic.
+            self.rows[hal::cpu_id().index()].interrupts.0[i].fetch_add(n, Ordering::Relaxed);
+        }
+    }
+
+    /// Adds one to word `i` with interrupts masked, outside interrupt
+    /// handlers: with no critical section to enter. Called elsewhere, it
+    /// may lose counts, no more.
+    #[inline]
+    pub fn count_masked(&self, i: usize) {
+        // Relaxed: as in `add`; masked interrupts keep other threads away.
+        let c = &self.rows[hal::cpu_id().index()].threads.0[i];
+        c.store(c.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+    }
+
+    /// Word `i` summed over the CPUs.
+    #[must_use]
+    pub fn get(&self, i: usize) -> u64 {
+        // Relaxed: a statistic.
+        self.rows.iter().fold(0u64, |a, r| {
+            a.wrapping_add(r.threads.0[i].load(Ordering::Relaxed))
+                .wrapping_add(r.interrupts.0[i].load(Ordering::Relaxed))
+        })
+    }
+}
+
+impl<const N: usize> Default for CpuWords<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One CPU's count, alone on its cache line.
 #[repr(align(64))]
 #[derive(Debug)]
@@ -315,6 +389,17 @@ mod tests {
             "slots go negative"
         );
         assert_eq!(align_of::<Slot>(), 64);
+    }
+
+    #[test]
+    fn words_sum_threads_and_interrupts() {
+        static W: CpuWords<3> = CpuWords::new();
+        W.add(1, 4);
+        W.count_masked(1);
+        W.rows[3].interrupts.0[1].store(10, Ordering::Relaxed);
+        W.count_masked(2);
+        assert_eq!([W.get(0), W.get(1), W.get(2)], [0, 15, 1]);
+        assert_eq!(align_of::<CpuRows<3>>(), 64, "no line shared by two CPUs");
     }
 
     #[test]

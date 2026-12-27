@@ -22,7 +22,7 @@ extern crate alloc;
 pub mod meter;
 mod percpu;
 
-pub use percpu::{PerCpuCounter, PerCpuStats, PerCpuU64, set_possible};
+pub use percpu::{CpuWords, PerCpuCounter, PerCpuStats, PerCpuU64, set_possible};
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;

@@ -968,6 +968,8 @@ pub(crate) fn user_return(frame: &mut TrapFrame) -> bool {
 /// [`user_return`] with work pending.
 #[inline(never)]
 fn user_return_work(frame: &mut TrapFrame) -> bool {
+    // `ast_prep` counts a trap.
+    crate::vmmeter::COUNTS.count_masked(crate::vmmeter::Count::Traps as usize);
     let t = sched::current();
     let mut rewritten = false;
     // Where a debugger finds this thread's registers if it stops on the

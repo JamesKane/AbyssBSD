@@ -1568,6 +1568,15 @@ pub fn preempt_point() {
     hal::irq::restore(irq);
 }
 
+/// Context switches on each CPU (`v_swtch`).
+static SWITCHES: sync::CpuWords<1> = sync::CpuWords::new();
+
+/// Context switches since boot, those of threads that are gone included.
+#[must_use]
+pub fn switches() -> u64 {
+    SWITCHES.get(0)
+}
+
 /// Switches to the best runnable thread. Interrupts must be masked. The
 /// current thread's state says what happens to it (see the crate docs).
 pub(crate) fn switch_away() {
@@ -1575,6 +1584,8 @@ pub(crate) fn switch_away() {
     // its own while it runs (FreeBSD's `td_critnest`), and every switch
     // happens with it zero.
     debug_assert_eq!(hal::critical::depth(), 0, "a switch in a critical section");
+    // `mi_switch` counts one that finds the same thread the best, too.
+    SWITCHES.count_masked(0);
     let c = this_cpu();
     c.need_resched.store(false, Ordering::Relaxed);
     // SAFETY: we own `current`'s reference until we hand it on below.

@@ -67,6 +67,7 @@ use sched::Sleepable;
 use crate::arch;
 use crate::arch::trap::TrapFrame;
 use crate::proc::Process;
+use crate::vmmeter::{COUNTS, Count};
 
 /// What a system call returns.
 pub(crate) type SysResult = Result<u64, Errno>;
@@ -222,6 +223,7 @@ fn decode_again(f: &TrapFrame, fetched: &mut Result<(), Errno>) -> Call {
 /// The `kernel_hooks!` system-call hook (`syscallenter`, `syscallret`).
 /// Entered with interrupts masked; returns with them masked.
 pub(crate) fn entry(frame: &mut TrapFrame) {
+    COUNTS.count_masked(Count::Syscalls as usize);
     hal::irq::enable();
     // SAFETY: a system call runs in its thread, which may sleep; it holds
     // nothing (it came from user mode).
@@ -871,6 +873,7 @@ fn exit(s: &Sleepable, rval: u64) -> SysResult {
 /// The `kernel_hooks!` hook for a trap from user mode the VM did not
 /// resolve: it becomes a signal. Interrupts masked on entry and exit.
 pub(crate) fn user_trap(report: &arch::TrapReport, frame: &mut TrapFrame) {
+    COUNTS.count_masked(Count::Traps as usize);
     hal::irq::enable();
     // SAFETY: as for a system call: the thread came from user mode.
     let s = unsafe { Sleepable::assume() };
