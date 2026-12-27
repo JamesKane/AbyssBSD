@@ -70,7 +70,8 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
   registers can be reached only once the DSP has granted the power and all four clocks. It lets the chip out of reset,
   starts both links and reads the chip's identity, `0x230217010d00` on the TX link and `0x240217010d00` on the RX link;
   `dev.qcom_lpass.0.state` says how far it got. On the board both answer at boot.
-- Playback (`pcmN` on `qcom_lpass0`) has not run on the board yet. The driver makes the chip's settings over the TX link
+- Playback (`pcmN` on `qcom_lpass0`) works on the board, heard on headphones: tones at four volumes, 30 s without the
+  DSP running out of sound, and ten streams cut off after 0.3 s with one that plays after them. The driver makes the chip's settings over the TX link
   and reads two back, then adds the sound device. While a program plays, it keeps eight blocks of 5 ms with the DSP, and
   for a second more. The `vol` control is the DSP's volume, 0.6 dB a step. `dev.qcom_lpass.0.playback` says what plays,
   how often the DSP ran out of sound, and why a stream failed. The links run on when nothing plays, and the jack is not
