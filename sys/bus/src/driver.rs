@@ -19,8 +19,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use abi::errno::Errno;
 use irq::{Filter, Installed};
 use regs::{Bytes, Mmio, RegisterBlock};
 use sched::lock::{LockClass, Mutex};
@@ -40,7 +41,7 @@ use crate::provider::{
 use crate::space::{AddressSpace, Range, Sharing};
 use crate::types::{
     Announce, AttachError, Busy, Concurrency, DeviceId, Ident, Ids, Line, LineDetail, LineKind,
-    Resource, ResourceError, StopReason,
+    Resource, ResourceError, StopReason, SuspendBy,
 };
 
 /// A device driver.
@@ -59,6 +60,8 @@ pub trait Driver: Sized + Send + Sync + 'static {
     /// at a hint's I/O port takes its unit, and the others skip the
     /// hinted units (`acpi_hint_device_unit`, `devclass_alloc_unit`).
     const HINTS: &'static [Hint] = &[];
+    /// How its devices are suspended.
+    const SUSPEND: SuspendBy = SuspendBy::Asking;
     /// When its devices take their units.
     const UNIT_ORDER: crate::types::UnitOrder = crate::types::UnitOrder::Discovery;
 
@@ -93,6 +96,58 @@ pub trait Driver: Sized + Send + Sync + 'static {
         Ok(())
     }
 
+    /// For a bus: looks for devices that came or went since `start`, adds
+    /// and removes children accordingly, and leaves the others alone
+    /// (`BUS_RESCAN`). What it adds attaches once this returns.
+    ///
+    /// # Errors
+    ///
+    /// `ENODEV` from a driver that has no such operation.
+    fn rescan(&self, cx: &mut StartCx<'_, Self>) -> Result<(), Errno> {
+        let _ = cx;
+        Err(Errno::ENODEV)
+    }
+
+    /// Has the device lose its registers and its power, until
+    /// [`Driver::resume`] (`DEVICE_SUSPEND`): what it holds for others is
+    /// finished or can be started again, work that comes meanwhile waits or
+    /// is refused, and the device does no DMA. Its children and consumers
+    /// have suspended. Once this returns, the driver touches no register
+    /// before `resume`, whoever calls it; the framework keeps its interrupt
+    /// handlers from running.
+    ///
+    /// # Errors
+    ///
+    /// Why not; the device goes on as before. `EOPNOTSUPP` from a driver
+    /// that does not suspend. (FreeBSD's default is to succeed and do
+    /// nothing, after which the device is powered down under its driver.)
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        let _ = s;
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    /// Sets the device up again after [`Driver::suspend`]
+    /// (`DEVICE_RESUME`). It has power, its bus has put its registers back,
+    /// its state is that after a reset or the one it was suspended in, and
+    /// its interrupt handlers run again. What came while they did not is
+    /// lost.
+    ///
+    /// # Errors
+    ///
+    /// The device did not come back: the driver has failed what waits for it
+    /// and touches no register again. It is attached still, its interrupt
+    /// handlers do not run, and only a detach follows.
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let _ = s;
+        Ok(())
+    }
+
+    /// Instead of [`Driver::resume`], if the device, or what it is below, did
+    /// not come back: fails what waits for it, and touches no register.
+    fn lost(&self, s: &Sleepable) {
+        let _ = s;
+    }
+
     /// Stops the hardware: no more DMA, interrupts masked at the device.
     /// Must not fail; a device that does not answer is reported with
     /// [`StopCx::still_running`]. The bus then makes sure of it if it can
@@ -117,6 +172,7 @@ pub struct DriverDecl {
     /// Its hinted units ([`Driver::HINTS`]).
     pub hints: &'static [Hint],
     pub(crate) announce: Announce,
+    pub(crate) suspend: SuspendBy,
     pub(crate) unit_order: crate::types::UnitOrder,
     pub(crate) describe: fn(&Ident, Option<&(dyn Any + Send + Sync)>) -> String,
     pub(crate) unit: fn(&Ident, Option<&(dyn Any + Send + Sync)>) -> Option<u32>,
@@ -148,6 +204,7 @@ impl DriverDecl {
             yields: D::YIELDS,
             hints: D::HINTS,
             announce: D::ANNOUNCE,
+            suspend: D::SUSPEND,
             unit_order: D::UNIT_ORDER,
             describe: D::describe_with,
             unit: D::unit,
@@ -164,6 +221,7 @@ fn attach_erased<D: Driver>(cx: &mut AttachCx<'_>) -> Result<Box<dyn Bound>, Att
     Ok(Box::new(Binding::<D> {
         driver: Some(NonNull::from(Box::leak(Box::new(d)))),
         serializer: Mutex::new(&SERIALIZER, ()),
+        calls: Calls::default(),
         sources: Vec::new(),
         ledger: Arc::clone(&cx.ledger),
         dma: Arc::clone(&cx.dma),
@@ -1104,6 +1162,16 @@ struct IrqShim<D> {
     filter: Option<fn(&D, usize, &IrqCx) -> Filter>,
     thread: Option<fn(&D, usize, &Sleepable)>,
     arg: usize,
+    /// The binding's.
+    calls: *const Calls,
+}
+
+/// Whether a device's handlers may run, and how many of its interrupt
+/// threads do.
+#[derive(Debug, Default)]
+struct Calls {
+    asleep: AtomicBool,
+    threads: AtomicU32,
 }
 
 fn filter_shim<D: Driver>(p: usize, cx: &IrqCx) -> Filter {
@@ -1111,6 +1179,12 @@ fn filter_shim<D: Driver>(p: usize, cx: &IrqCx) -> Filter {
     // (as does the instance it points to) until detach has removed the
     // handler synchronously.
     let shim = unsafe { &*core::ptr::with_exposed_provenance::<IrqShim<D>>(p) };
+    // SAFETY: the gate lives in the binding, as the serializer does.
+    // Relaxed: `quiet_handlers` waits for this dispatch if it did not see
+    // the flag.
+    if unsafe { &*shim.calls }.asleep.load(Ordering::Relaxed) {
+        return Filter::Stray;
+    }
     match shim.filter {
         // SAFETY: as above.
         Some(f) => f(unsafe { &*shim.driver }, shim.arg, cx),
@@ -1123,6 +1197,15 @@ fn thread_shim<D: Driver>(p: usize, s: &Sleepable) {
     // the shim is freed.
     let shim = unsafe { &*core::ptr::with_exposed_provenance::<IrqShim<D>>(p) };
     if let Some(f) = shim.thread {
+        // SAFETY: as in `filter_shim`.
+        let calls = unsafe { &*shim.calls };
+        // Counted first, then looked: either `quiet_handlers` sees the count
+        // or this sees its flag.
+        calls.threads.fetch_add(1, Ordering::SeqCst);
+        let _done = Leave(&calls.threads);
+        if calls.asleep.load(Ordering::SeqCst) {
+            return;
+        }
         // SAFETY: as above.
         let d = unsafe { &*shim.driver };
         if D::CONCURRENCY == Concurrency::Serialized {
@@ -1132,6 +1215,15 @@ fn thread_shim<D: Driver>(p: usize, s: &Sleepable) {
         } else {
             f(d, shim.arg, s);
         }
+    }
+}
+
+/// Counts a call out when dropped.
+struct Leave<'a>(&'a AtomicU32);
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -1217,6 +1309,7 @@ impl<D: Driver> StartCx<'_, D> {
         let shim = Box::new(IrqShim {
             driver,
             serializer: &raw const self.binding.serializer,
+            calls: &raw const self.binding.calls,
             filter,
             thread,
             arg,
@@ -1229,13 +1322,13 @@ impl<D: Driver> StartCx<'_, D> {
             thread: thread.map(|_| thread_shim::<D> as irq::ThreadFn),
             arg,
         };
-        let on = cpu
-            .filter(|c| *c != hal::CpuId::BOOT)
-            .and_then(|c| irq::install(domain, hw, trigger, polarity, c, handler()).ok());
+        let on = cpu.and_then(|c| irq::install(domain, hw, trigger, polarity, c, handler()).ok());
         let installed = match on {
             Some(i) => {
-                // Its thread with it (`intr_event_bind_ithread`).
-                let _ = irq::bind_ithread(i.number(), cpu);
+                // Its thread with it, and both bound. (A line shared with a
+                // driver that chose another CPU moves here, as
+                // `bus_bind_intr` has it.)
+                let _ = irq::bind(self.s, i.number(), cpu, irq::Bind::Both);
                 i
             }
             None => irq::install(domain, hw, trigger, polarity, hal::CpuId::BOOT, handler())
@@ -1327,6 +1420,37 @@ impl<D: Driver> StartCx<'_, D> {
 }
 
 impl<D: Driver> StartCx<'_, D> {
+    /// The children this driver added that are still in the tree, with
+    /// their identities, in the order it added them.
+    #[must_use]
+    pub fn children(&self) -> Vec<(DeviceId, Ident)> {
+        let ids = self.binding.sources.iter().filter_map(|s| match s {
+            Source::Child(id) => Some(*id),
+            Source::Irq(..) | Source::Dev(_) => None,
+        });
+        ids.filter_map(|id| Some((id, self.mgr.ident(id, self.s)?)))
+            .collect()
+    }
+
+    /// Detaches child `id`, whose device has gone, and takes it out of the
+    /// tree.
+    pub fn remove_child(&mut self, id: DeviceId) {
+        if self.children_contains(id) {
+            self.mgr
+                .delete_child(id, crate::types::DetachReason::Gone, self.s);
+            self.binding
+                .sources
+                .retain(|s| !matches!(s, Source::Child(c) if *c == id));
+        }
+    }
+
+    /// Records what else this bus does for a child ([`crate::ChildOps`]).
+    pub fn set_child_ops(&mut self, child: DeviceId, ops: Arc<dyn crate::ChildOps>) {
+        if self.children_contains(child) {
+            self.mgr.set_child_ops(self.s, child, ops);
+        }
+    }
+
     /// Makes child `consumer` depend on `supplier` (another node), for a
     /// firmware dependency that names a sibling added after it, with the
     /// edge's kind and where firmware said so. Children do not attach
@@ -1710,6 +1834,7 @@ pub(crate) fn publish_source(
 pub(crate) struct Binding<D: Driver> {
     driver: Option<NonNull<D>>,
     serializer: Mutex<()>,
+    calls: Calls,
     sources: Vec<Source>,
     ledger: Arc<Ledger>,
     dma: Arc<DmaOwner>,
@@ -1734,6 +1859,13 @@ pub struct DetachReport {
 /// A binding, type-erased.
 pub(crate) trait Bound: Send + Sync {
     fn start(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), AttachError>;
+    fn rescan(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), Errno>;
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno>;
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno>;
+    fn lost(&self, s: &Sleepable);
+    /// Keeps the driver's interrupt handlers from running from now on, and
+    /// waits for those that are; or lets them run again.
+    fn quiet_handlers(&self, quiet: bool);
     fn may_detach(&self) -> Result<(), Busy>;
     /// Children created by `start` (detached first).
     fn children(&self) -> Vec<DeviceId>;
@@ -1769,6 +1901,49 @@ impl<D: Driver> Bound for Binding<D> {
         // shared reference while the context holds the binding's other
         // fields mutably (sources, ledger), which do not contain it.
         unsafe { &*d }.start(&mut cx)
+    }
+
+    fn rescan(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), Errno> {
+        let d: *const D = self.driver.expect("instance").as_ptr();
+        let mut cx = StartCx {
+            binding: self,
+            mgr,
+            s,
+        };
+        // SAFETY: as in `start`: the instance lives until detach, which
+        // needs the binding this borrows, and the context's fields do not
+        // contain it.
+        unsafe { &*d }.rescan(&mut cx)
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        // SAFETY: the instance lives until detach, which needs the binding.
+        unsafe { self.driver.expect("instance").as_ref() }.suspend(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        // SAFETY: as in `suspend`.
+        unsafe { self.driver.expect("instance").as_ref() }.resume(s)
+    }
+
+    fn lost(&self, s: &Sleepable) {
+        // SAFETY: as in `suspend`.
+        unsafe { self.driver.expect("instance").as_ref() }.lost(s);
+    }
+
+    fn quiet_handlers(&self, quiet: bool) {
+        self.calls.asleep.store(quiet, Ordering::SeqCst);
+        if !quiet {
+            return;
+        }
+        for src in &self.sources {
+            if let Source::Irq(installed, ..) = src {
+                installed.drain();
+            }
+        }
+        while self.calls.threads.load(Ordering::SeqCst) != 0 {
+            sched::yield_now();
+        }
     }
 
     fn may_detach(&self) -> Result<(), Busy> {

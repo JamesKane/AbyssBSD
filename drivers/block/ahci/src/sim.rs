@@ -31,7 +31,7 @@ use sync::SpinLock;
 use vm::object::IoBuf;
 
 use crate::{
-    CAP_SNCQ, Data, Drive, InFlight, MAX_TRANSFER, PRDS, PX_CI, PX_SACT, PX_SSTS, Port, Req,
+    CAP_SNCQ, Data, Drive, InFlight, MAX_TRANSFER, PRDS, PX_CI, PX_SACT, PX_SSTS, Port, Power, Req,
     TFD_ERR, sleep_ms,
 };
 
@@ -141,13 +141,14 @@ impl Port {
         // Alone on the port: once what is outstanding has drained.
         loop {
             let mut st = self.state.lock(s);
-            if st.drive.is_none() {
+            if st.drive.is_none() || st.power == Power::Lost {
                 if let Some(f) = f.take() {
                     io.data = f.data.unmap().into_vec();
                 }
                 return status::DEV_NOT_THERE;
             }
-            if st.issued == 0
+            if st.power == Power::On
+                && st.issued == 0
                 && st.slots.iter().all(Option::is_none)
                 && let Some(inflight) = f.take()
             {
@@ -233,10 +234,7 @@ impl Port {
             }
         };
         // What waited behind it goes now.
-        let disk = self.disk.lock().clone();
-        if let Some(d) = disk {
-            d.resume(s, 0);
-        }
+        self.kick(s);
         st
     }
 }

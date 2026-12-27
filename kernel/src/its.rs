@@ -239,6 +239,21 @@ impl Its {
         Ok((self.translater, event, lpi))
     }
 
+    /// Moves `lpi` to `cpu`'s collection (`its_cmd_movi`), pending or not,
+    /// and waits for both redistributors to have seen it. (If the ITS stops
+    /// taking commands on the way, where the LPI goes is unknown, and no
+    /// other message works either.)
+    fn move_to(&mut self, from: CpuId, lpi: u32, cpu: CpuId) -> Result<(), ItsError> {
+        let (id, event) = *self.routes.get(&lpi).ok_or(ItsError::NoIts)?;
+        let icid = cpu.index();
+        if icid >= self.targets.len() {
+            return Err(ItsError::NoIts);
+        }
+        self.command([0x01 | u64::from(id) << 32, u64::from(event), icid as u64, 0])?;
+        self.sync(from.index())?;
+        self.sync(icid)
+    }
+
     fn release(&mut self, cpu: CpuId, lpi: u32) {
         let Some((id, event)) = self.routes.remove(&lpi) else {
             return;
@@ -493,6 +508,22 @@ unsafe impl pci::msi::MsiPlatform for ItsMsi {
     fn release(&self, _: pci::PciAddress, cpu: CpuId, root: u32) {
         if let Some(its) = ITS.lock().as_mut() {
             its.release(cpu, root);
+        }
+    }
+
+    /// The ITS moves the event; the message stays as it is.
+    fn move_to(
+        &self,
+        _: pci::PciAddress,
+        from: ::irq::Place,
+        cpu: CpuId,
+    ) -> Option<pci::msi::Moved> {
+        match ITS.lock().as_mut()?.move_to(from.cpu, from.root, cpu) {
+            Ok(()) => Some(pci::msi::Moved::Behind),
+            Err(e) => {
+                kprintln!("its: cannot move LPI {}: {e:?}", from.root);
+                None
+            }
         }
     }
 

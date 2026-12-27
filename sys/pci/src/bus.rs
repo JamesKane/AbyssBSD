@@ -11,10 +11,12 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
 use devtree::strings::PciAddress;
+use sched::Sleepable;
 
 use crate::bar::BarKind;
 use crate::config::ConfigSpace;
@@ -96,6 +98,13 @@ pub struct PciChild {
     pub(crate) bus: Arc<PciBusData>,
     /// Its VPD, once read (`/dev/pci`).
     pub(crate) vpd: sync::Once<Option<crate::vpd::Vpd>>,
+    /// Its registers as they were when last kept ([`crate::power`]).
+    pub(crate) saved: sync::SpinLock<Option<crate::power::Saved>>,
+    /// Its registers may be lost, and are to be put back from `saved`.
+    pub(crate) away: core::sync::atomic::AtomicBool,
+    /// It is being reset, or the link it is behind did not come back from
+    /// that: it is not to be asked for anything.
+    pub(crate) unlinked: core::sync::atomic::AtomicBool,
 }
 
 impl core::fmt::Debug for PciChild {
@@ -284,24 +293,32 @@ impl PciChild {
         }
     }
 
-    /// Has the resizable base address registers their saved sizes: after a
-    /// reset they are the chip's own, and a register takes no address that is
-    /// not a multiple of its size (`pci_restore_bar_sizes`).
-    fn restore_bar_sizes(&self, saved: &ConfigState) {
+    /// The control registers of the resizable base address registers.
+    pub(crate) fn bar_size_registers(&self) -> Vec<u16> {
         /// The first control register, and how far it is to the next.
         const CONTROL: u16 = 8;
         const STRIDE: u16 = 8;
-        const SIZE: u32 = 0x3f << 8;
-        let a = self.function.addr;
         let sizes = |c: &&crate::ExtCapability| c.id == crate::caps::id::RESIZABLE_BAR;
         let Some(cap) = self.function.ext_caps.iter().find(sizes) else {
-            return;
+            return Vec::new();
         };
-        let first = saved.dword(cap.offset + CONTROL).unwrap_or(0);
+        // How many there are is fixed: the same after a reset.
+        let first = self.read32(cap.offset + CONTROL);
         let count = u16::try_from((first >> 5) & 7).unwrap_or(0).min(6);
-        for at in (0..count).map(|i| cap.offset + CONTROL + STRIDE * i) {
+        (0..count)
+            .map(|i| cap.offset + CONTROL + STRIDE * i)
+            .collect()
+    }
+
+    /// Has the resizable base address registers their saved sizes: after a
+    /// reset they are the chip's own, and a register takes no address that is
+    /// not a multiple of its size (`pci_restore_bar_sizes`).
+    pub(crate) fn restore_bar_sizes(&self, saved: &dyn Fn(u16) -> Option<u32>) {
+        const SIZE: u32 = 0x3f << 8;
+        let a = self.function.addr;
+        for at in self.bar_size_registers() {
             let now = self.cfg.read32(a, at);
-            let Some(was) = saved.dword(at).filter(|was| (was ^ now) & SIZE != 0) else {
+            let Some(was) = saved(at).filter(|was| (was ^ now) & SIZE != 0) else {
                 continue;
             };
             // Not while it decodes.
@@ -322,7 +339,7 @@ impl PciChild {
     pub fn restore_state(&self, saved: &ConfigState) {
         let a = self.function.addr;
         let at = |i: usize| u16::try_from(i * 4).unwrap_or(0);
-        self.restore_bar_sizes(saved);
+        self.restore_bar_sizes(&|r| saved.dword(r));
         // Everything after the header.
         let vpd = crate::caps::find(&self.function.caps, crate::vpd::CAP_ID)
             .map(|c| usize::from(c.offset) / 4);
@@ -512,7 +529,8 @@ const RELAXED_ORD_ENABLE: u16 = 1 << 4;
 /// data, and the buffer be unmapped on the completion with the data
 /// still in flight (the board port's `db2f0538c8b`, docs/drivers/iommu.md §4.4).
 /// `hw.iommu.relaxed_ordering=1` keeps it. The bit is cleared in the
-/// function itself; nothing restores a saved configuration over it yet.
+/// function itself, before anything keeps its registers over a reset
+/// ([`crate::power`]).
 impl bus::iommu::RequesterHook for PciChild {
     fn translated(&self) -> bool {
         if iommu_framework::relaxed_ordering() {
@@ -601,6 +619,51 @@ fn acpi_path(data: &PciBusData, a: PciAddress) -> Option<String> {
         .map(|(_, p)| p.clone())
 }
 
+impl PciBus {
+    /// The highest slot to look at.
+    fn last_slot(&self) -> u8 {
+        let port = self.data.port.as_ref();
+        port.map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot())
+    }
+
+    /// Adds function `f` as a child.
+    fn add(&self, cx: &mut StartCx<'_, Self>, mut f: Function) {
+        // From here on a memory BAR is at its CPU address.
+        f.bars.retain_mut(|b| {
+            if b.kind == BarKind::Io {
+                return true;
+            }
+            let cpu = cpu_address(&self.data.apertures, b.base, b.size);
+            b.base = cpu.unwrap_or(0);
+            cpu.is_some()
+        });
+        let res = resources(&f, &self.data);
+        let path = acpi_path(&self.data, f.addr);
+        let ident = Ident::Pci(f.header.ident, f.addr, path);
+        let express = crate::requester::express_type(self.data.cfg, f.addr, &f.caps);
+        let rid = self.data.upstream.requester(f.addr, express.is_some());
+        let child = Arc::new(PciChild {
+            cfg: self.data.cfg,
+            function: f,
+            bus: Arc::clone(&self.data),
+            vpd: sync::Once::new(),
+            saved: sync::SpinLock::new(None),
+            away: false.into(),
+            unlinked: false.into(),
+        });
+        // For one that is reset because it no longer answers.
+        child.save();
+        let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
+        crate::user::add(id, Arc::clone(&child));
+        cx.set_quiesce_hook(id, Arc::clone(&child) as _);
+        cx.set_child_ops(id, Arc::clone(&child) as _);
+        if let Some(rid) = rid {
+            cx.set_requester_id(id, rid);
+            cx.set_requester_hook(id, child);
+        }
+    }
+}
+
 impl Driver for PciBus {
     const NAME: &'static str = "pci";
     const IDS: Ids = Ids::PciBus;
@@ -638,40 +701,52 @@ impl Driver for PciBus {
         );
         let n = u64::from(self.bus);
         cx.hold(kind, (n, n), None);
-        let slots = self
-            .data
-            .port
-            .as_ref()
-            .map_or(crate::enumerate::SLOT_MAX, |p| p.last_slot());
-        for mut f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
-            // From here on a memory BAR is at its CPU address.
-            f.bars.retain_mut(|b| {
-                if b.kind == BarKind::Io {
-                    return true;
-                }
-                let cpu = cpu_address(&self.data.apertures, b.base, b.size);
-                b.base = cpu.unwrap_or(0);
-                cpu.is_some()
-            });
-            let res = resources(&f, &self.data);
-            let path = acpi_path(&self.data, f.addr);
-            let ident = Ident::Pci(f.header.ident, f.addr, path);
-            let express = crate::requester::express_type(self.data.cfg, f.addr, &f.caps);
-            let rid = self.data.upstream.requester(f.addr, express.is_some());
-            let child = Arc::new(PciChild {
-                cfg: self.data.cfg,
-                function: f,
-                bus: Arc::clone(&self.data),
-                vpd: sync::Once::new(),
-            });
-            let id = cx.add_child(ident, Some(Arc::clone(&child) as _), res);
-            crate::user::add(id, Arc::clone(&child));
-            cx.set_quiesce_hook(id, Arc::clone(&child) as _);
-            if let Some(rid) = rid {
-                cx.set_requester_id(id, rid);
-                cx.set_requester_hook(id, child);
+        let slots = self.last_slot();
+        for f in scan(self.data.cfg, self.domain, self.bus, slots, self.data.depth) {
+            self.add(cx, f);
+        }
+        Ok(())
+    }
+
+    /// `pci_rescan_method`: a function at an address the bus has a child
+    /// for is that child, whatever it is now.
+    fn rescan(&self, cx: &mut StartCx<'_, Self>) -> Result<(), Errno> {
+        let children: Vec<_> = cx
+            .children()
+            .into_iter()
+            .filter_map(|(id, ident)| match ident {
+                Ident::Pci(_, a, _) => Some((id, a)),
+                _ => None,
+            })
+            .collect();
+        let known: Vec<_> = children.iter().map(|&(_, a)| a).collect();
+        let (data, slots) = (&self.data, self.last_slot());
+        let found =
+            crate::enumerate::rescan(data.cfg, self.domain, self.bus, slots, data.depth, &known);
+        for (id, a) in children {
+            if !found.kept.contains(&a) {
+                cx.remove_child(id);
             }
         }
+        for f in found.new {
+            if f.lacks_addresses() {
+                let a = f.addr;
+                bus::manager().log(format_args!(
+                    "pci{}: {}:{} has no addresses from the firmware and cannot be used",
+                    cx.unit(),
+                    a.slot,
+                    a.function
+                ));
+                continue;
+            }
+            self.add(cx, f);
+        }
+        Ok(())
+    }
+
+    /// It only passes its children's accesses on, and its bus keeps its
+    /// registers.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 

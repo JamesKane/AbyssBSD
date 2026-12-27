@@ -30,6 +30,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, StartCx, StopCx, StopReason,
 };
@@ -240,6 +241,20 @@ impl Shared {
         Ok(())
     }
 
+    /// The controller starts empty; its bus, which attaches again, finds the
+    /// devices.
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let r = self.hc.resume(s, || {
+            if let Some(f) = &self.function {
+                f.set_bus_master(true);
+            }
+        });
+        r.map_err(|e| {
+            bus::manager().log(format_args!("xhci{}: {e:?}", self.unit));
+            Errno::EIO
+        })
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>) {
         let halted = self.hc.halt(cx.sleepable());
         let stopped = cx.has_stopped(halted, "the controller did not halt");
@@ -359,6 +374,14 @@ impl Driver for XhciPci {
         self.shared.start(cx, pci_filter, pci_events)
     }
 
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.hc.suspend(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.resume(s)
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         self.shared.stop(cx);
     }
@@ -422,6 +445,14 @@ impl Driver for XhciAcpi {
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         self.shared.start(cx, acpi_filter, acpi_events)
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.hc.suspend(s)
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.resume(s)
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

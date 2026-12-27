@@ -172,6 +172,36 @@ fn chains_go_round_and_come_back() {
 }
 
 #[test]
+fn a_cleared_ring_starts_over() {
+    let t = tag();
+    let mut r = Ring::new(&t, 4).unwrap();
+    let new: Vec<u8> = (0..r.memory().len()).map(|i| r.memory().read(i)).collect();
+    let mut d = Device { seen: 0, used: 0 };
+    // Some done, one done but not looked at, one still the device's.
+    for i in 0..5u64 {
+        let id = r.push(&[(i, 1)], &[]).unwrap();
+        d.take(&r);
+        d.complete(&r, id.into(), 0);
+        assert!(r.pop().unwrap().is_some());
+    }
+    let id = r.push(&[(9, 1)], &[]).unwrap();
+    r.push(&[(10, 1)], &[(11, 1)]).unwrap();
+    d.take(&r);
+    d.complete(&r, id.into(), 0);
+
+    r.clear();
+    let now: Vec<u8> = (0..r.memory().len()).map(|i| r.memory().read(i)).collect();
+    assert_eq!(now, new);
+    let mut d = Device { seen: 0, used: 0 };
+    assert_eq!(r.pop(), Ok(None));
+    // All four descriptors are free, and go round as at first.
+    let id = r.push(&[(1, 1), (2, 1)], &[(3, 1), (4, 1)]).unwrap();
+    assert_eq!(d.take(&r).len(), 1);
+    d.complete(&r, id.into(), 2);
+    assert_eq!(r.pop().unwrap().map(|u| u.len), Some(2));
+}
+
+#[test]
 fn out_of_order_completion_and_full() {
     let mut r = Ring::new(&tag(), 4).unwrap();
     let mut dev = Device { seen: 0, used: 0 };

@@ -17,6 +17,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use abi::errno::Errno;
 use aml::resource::{AddressKind, Resource as AmlResource};
 use aml::{PrtSource, Value};
 use bus::{
@@ -26,6 +27,7 @@ use bus::{
 use devtree::ids::{AcpiId, PciId};
 use devtree::matching::Rank;
 use pci::bus::{PciBusData, PciChild};
+use sched::Sleepable;
 
 use crate::bus::AcpiDevice;
 use crate::service;
@@ -521,7 +523,7 @@ impl Driver for AcpiPciBridge {
             (self.bus, self.subordinate),
             &self.windows,
         );
-        cx.add_child(
+        let id = cx.add_child(
             Ident::PciBus {
                 domain: self.domain,
                 bus: self.bus,
@@ -530,6 +532,14 @@ impl Driver for AcpiPciBridge {
             Some(Arc::clone(&self.data) as Arc<dyn core::any::Any + Send + Sync>),
             Vec::new(),
         );
+        let link = pci::power::Link::new(&self.data, self.domain, (self.bus, self.subordinate));
+        cx.set_child_ops(id, Arc::new(link));
+        Ok(())
+    }
+
+    /// It only passes its children's accesses on, and its bus keeps its
+    /// registers.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
         Ok(())
     }
 

@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 export = { path = "../../lib/base/export" }
 abi = { path = "../../lib/base/abi" }
+sched = { path = "../sched" }
 bus = { path = "../bus" }
 devtree = { path = "../../lib/firmware/devtree" }
 hal = { path = "../../arch/hal" }

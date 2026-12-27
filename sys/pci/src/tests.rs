@@ -510,6 +510,9 @@ fn drivers_write_only_device_registers() {
     };
     let child = PciChild {
         vpd: sync::Once::new(),
+        saved: sync::SpinLock::new(None),
+        away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -693,6 +696,17 @@ unsafe impl msi::MsiPlatform for FakeIts {
         Some((TRANSLATER, 7, 8192))
     }
     fn release(&self, _: PciAddress, _: hal::CpuId, _: u32) {}
+    /// As an ITS from CPU 0 to 1, and with a message for each CPU beyond.
+    fn move_to(&self, _: PciAddress, _: irq::Place, cpu: hal::CpuId) -> Option<msi::Moved> {
+        Some(match cpu.0 {
+            0 | 1 => msi::Moved::Behind,
+            n => msi::Moved::Message {
+                addr: TRANSLATER + 4,
+                data: 7 + n,
+                root: 8192 + n,
+            },
+        })
+    }
     fn doorbell(&self, _: PciAddress) -> Option<u64> {
         Some(TRANSLATER)
     }
@@ -705,6 +719,17 @@ unsafe impl msi::MsiPlatform for FakeIts {
 }
 
 static FAKE_ITS: FakeIts = FakeIts;
+
+/// Held by each test with inputs in [`msi::PCI_MSI`]: their functions have one
+/// address, and one put to sleep takes the others along.
+static MSI_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn msi_test() -> std::sync::MutexGuard<'static, ()> {
+    msi::set_platform(&FAKE_ITS);
+    MSI_TEST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// An IOMMU domain that maps one doorbell page, as `sys/iommu`'s does
 /// (the real one is tested against the SMMU model in `drivers/iommu/smmu`).
@@ -805,6 +830,9 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
     };
     PciChild {
         vpd: sync::Once::new(),
+        saved: sync::SpinLock::new(None),
+        away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -832,7 +860,7 @@ fn messages_go_through_the_functions_domain() {
     use core::sync::atomic::Ordering::Relaxed;
     use irq::IrqDomain;
 
-    msi::set_platform(&FAKE_ITS);
+    let _one = msi_test();
     let child = msi_function();
     let cpu = hal::CpuId::BOOT;
     let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
@@ -902,6 +930,80 @@ fn messages_go_through_the_functions_domain() {
         before
     );
     assert_eq!(Arc::strong_count(&broken), 2);
+}
+
+/// Moving a message's interrupt to another CPU (`pci_remap_intr_method`): the
+/// function gets the new message, through its domain, once its root id is
+/// published; or keeps the one it has if the platform moved what is behind
+/// it, or if publishing failed.
+#[test]
+fn a_moved_message_is_rewritten_when_it_changes() {
+    use ::bus::iommu::Context;
+    use alloc::sync::Arc;
+    use irq::{IrqDomain, IrqError, Place};
+
+    let _one = msi_test();
+    let child = msi_function();
+    let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
+    let at = Place {
+        cpu: hal::CpuId::BOOT,
+        root: 8192,
+    };
+    let domain = Arc::new(FakeDomain::default());
+    let ctx = Context::Translated(Arc::clone(&domain) as _);
+
+    let hws = msi::enable_msix(&child, 1, Some(&ctx)).unwrap();
+    let table = msi::PCI_MSI.table_of(hws[0]).expect("an MSI-X input");
+    let msix = || {
+        [0, 1, 2, 3].map(|dword| {
+            // SAFETY: the fake platform's table, 64 dwords, leaked.
+            unsafe { core::ptr::with_exposed_provenance::<u32>(table + dword * 4).read() }
+        })
+    };
+    let msi_child = msi_function();
+    let hw = msi::enable_msi(&msi_child, None).unwrap();
+    let msi_regs = || {
+        (
+            msi_child.read16(0x62) & 1,
+            msi_child.read32(0x64),
+            msi_child.read16(0x6c),
+        )
+    };
+    for hw in [hws[0], hw] {
+        assert_eq!(
+            msi::PCI_MSI.connect(hw, edge, high, hal::CpuId::BOOT),
+            Ok(8192)
+        );
+    }
+    let before = (msix(), msi_regs());
+    for hw in [hws[0], hw] {
+        let mut unused = |_| panic!("the root id stays");
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(1), &mut unused);
+        assert_eq!(moved, Ok(8192));
+        let mut fails = |_| Err(IrqError::Busy);
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(2), &mut fails);
+        assert_eq!(moved, Err(IrqError::Busy));
+    }
+    assert_eq!((msix(), msi_regs()), before);
+    for hw in [hws[0], hw] {
+        let mut published = None;
+        let moved = msi::PCI_MSI.retarget(hw, at, hal::CpuId(2), &mut |root| {
+            assert_eq!(msi_regs(), before.1, "written before it is published");
+            published = Some(root);
+            Ok(())
+        });
+        assert_eq!((moved, published), (Ok(8194), Some(8194)));
+        if hw == hws[0] {
+            // Still masked, and at the doorbell's mapping.
+            assert_eq!(msix(), [(DOORBELL_IOVA + 0x44) as u32, 0, 9, 1]);
+        }
+    }
+    // Off, having no mask, until it is unmasked.
+    assert_eq!(msi_regs(), (0, (TRANSLATER + 4) as u32, 9));
+    msi::PCI_MSI.unmask(hw);
+    assert_eq!(msi_regs(), (1, (TRANSLATER + 4) as u32, 9));
+    msi::PCI_MSI.remove(&hws);
+    msi::PCI_MSI.remove(&[hw]);
 }
 
 /// The MSI-X table is in the BAR whose register the capability names, not
@@ -1056,6 +1158,9 @@ fn child_on(
     };
     PciChild {
         vpd: sync::Once::new(),
+        saved: sync::SpinLock::new(None),
+        away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -1161,4 +1266,243 @@ fn a_reset_that_resizes_a_window_leaves_it_where_it_was() {
     assert_eq!((c[4], c[5]), (0x5000_000c, 0));
     assert_eq!(c[0x208 / 4], 0x0000_0820);
     assert_eq!(c[1], 0x0000_0006);
+}
+
+#[test]
+fn a_rescan_reads_only_the_header_of_what_is_known() {
+    let fake = Fake::default();
+    let with_bar = |d: u16, header: u8, base: u32| {
+        let mut f = device(0x1af4, d, 0x01_00_00, header);
+        f.regs.insert(0x10, base);
+        f.bar_masks.insert(0x10, 0xffff_c000);
+        f
+    };
+    fake.add(0, 3, 0, with_bar(0x1042, 0x80, 0xfe00_0000));
+    fake.add(0, 3, 2, with_bar(0x1043, 0, 0xfe00_4000));
+    fake.add(0, 5, 0, with_bar(0x1044, 0, 0));
+    // Known: one that is still there, and one that has gone.
+    let known = [addr(0, 3, 0), addr(0, 4, 0)];
+    let r = crate::enumerate::rescan(&fake, 0, 0, 31, 0, &known);
+    assert_eq!(r.kept, [addr(0, 3, 0)]);
+    let new: Vec<_> = r
+        .new
+        .iter()
+        .map(|f| (f.addr, f.lacks_addresses()))
+        .collect();
+    assert_eq!(new, [(addr(0, 3, 2), false), (addr(0, 5, 0), true)]);
+    // Sizing a function turns its decoding off: not of one in use.
+    let writes = |s, f| fake.fns.borrow()[&(0, s, f)].command_writes;
+    assert_eq!((writes(3, 0), writes(3, 2)), (0, 2));
+}
+
+/// A function with capabilities at 0x40 (PCI Express, an endpoint with a
+/// function level reset or not) and 0x80 (power management), whose registers
+/// a reset puts back as after power on.
+struct Resets {
+    regs: std::sync::Mutex<[u32; 1024]>,
+    fresh: [u32; 1024],
+    /// Resets so far.
+    count: core::sync::atomic::AtomicU32,
+    /// Reads of the vendor to answer with all ones after one.
+    silent: core::sync::atomic::AtomicU32,
+}
+
+impl Resets {
+    fn new(flr: bool, keeps_in_d3: bool) -> &'static Self {
+        let mut r = [0; 1024];
+        r[0] = 0x1042_1af4;
+        r[0x40 / 4] = 0x0002_8010;
+        r[0x44 / 4] = u32::from(flr) << 28;
+        r[0x80 / 4] = 0x0003_0001;
+        r[0x84 / 4] = u32::from(keeps_in_d3) << 3;
+        alloc::boxed::Box::leak(alloc::boxed::Box::new(Self {
+            regs: std::sync::Mutex::new(r),
+            fresh: r,
+            count: 0.into(),
+            silent: 0.into(),
+        }))
+    }
+
+    fn child(&'static self) -> crate::bus::PciChild {
+        let mut c = child_on(self, Vec::new());
+        c.function.caps = vec![
+            Capability {
+                id: caps::id::PCIE,
+                offset: 0x40,
+            },
+            Capability {
+                id: caps::id::PM,
+                offset: 0x80,
+            },
+        ];
+        c
+    }
+}
+
+impl ConfigSpace for Resets {
+    fn read32(&self, _: PciAddress, offset: u16) -> u32 {
+        use core::sync::atomic::Ordering::Relaxed;
+        if offset == 0 && self.silent.load(Relaxed) > 0 {
+            self.silent.fetch_sub(1, Relaxed);
+            return u32::MAX;
+        }
+        self.regs.lock().unwrap()[usize::from(offset) / 4]
+    }
+
+    fn write32(&self, _: PciAddress, offset: u16, v: u32) {
+        use core::sync::atomic::Ordering::Relaxed;
+        let mut r = self.regs.lock().unwrap();
+        let i = usize::from(offset) / 4;
+        let flr = offset == 0x48 && v & 1 << 15 != 0 && r[0x44 / 4] & 1 << 28 != 0;
+        let wakes = offset == 0x84 && r[i] & 3 == 3 && v & 3 == 0 && v & 8 == 0;
+        if flr || wakes {
+            *r = self.fresh;
+            self.count.fetch_add(1, Relaxed);
+            self.silent.fetch_max(3, Relaxed);
+        } else if offset != 0 {
+            r[i] = v;
+        }
+    }
+}
+
+#[test]
+fn a_reset_function_gets_its_registers_back() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let pause = |_| {};
+    for (flr, keeps, resets) in [
+        (true, true, true),
+        (false, false, true),
+        (true, false, true),
+        (false, true, false),
+    ] {
+        let cfg = Resets::new(flr, keeps);
+        let child = cfg.child();
+        let a = child.function.addr;
+        assert_eq!(child.can_reset(), resets);
+        cfg.write32(a, 0x10, 0xfe00_0000);
+        cfg.write32(a, 0x3c, 0x0000_000b);
+        cfg.write32(a, 0x48, 0x2810);
+        cfg.write16(a, COMMAND, 0x0406);
+        let before = *cfg.regs.lock().unwrap();
+        child.save();
+        let done = child.reset_alone(&pause);
+        if !resets {
+            assert_eq!(done, Err(abi::errno::Errno::EOPNOTSUPP));
+            assert_eq!(
+                (cfg.count.load(Relaxed), *cfg.regs.lock().unwrap()),
+                (0, before)
+            );
+            continue;
+        }
+        assert_eq!((done, cfg.count.load(Relaxed)), (Ok(()), 1));
+        assert_eq!(*cfg.regs.lock().unwrap(), cfg.fresh);
+        child.restore();
+        assert_eq!(*cfg.regs.lock().unwrap(), before, "flr {flr}");
+        // One that never answers again.
+        cfg.silent.store(u32::MAX, Relaxed);
+        assert_eq!(child.reset_alone(&pause), Err(abi::errno::Errno::ETIMEDOUT));
+    }
+}
+
+/// A function asleep comes out of a reset, its own or one of what is above
+/// it, awake and as it was; and is left alone if that did not end.
+#[test]
+fn a_sleeping_function_is_reset() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let pause = |_| {};
+    for (flr, keeps) in [(true, true), (true, false), (false, false), (false, true)] {
+        let cfg = Resets::new(flr, keeps);
+        let child = alloc::sync::Arc::new(cfg.child());
+        let a = child.function.addr;
+        cfg.write32(a, 0x10, 0xfe00_0000);
+        cfg.write16(a, COMMAND, 0x0406);
+        let before = *cfg.regs.lock().unwrap();
+        let sleep = || {
+            child.save();
+            child.put_to_sleep(&pause);
+            assert_eq!(child.read16(0x84) & 3, 3);
+        };
+        if child.can_reset() {
+            sleep();
+            assert_eq!(child.reset_alone(&pause), Ok(()));
+            child.restore();
+            assert_eq!(*cfg.regs.lock().unwrap(), before);
+            // Nothing is left to do for its resume.
+            cfg.write16(a, COMMAND, 0x0400);
+            assert_eq!(child.wake_up(&pause), Ok(()));
+            assert_eq!(child.read16(COMMAND), 0x0400);
+            cfg.write16(a, COMMAND, 0x0406);
+        }
+        // What is above it is reset, and it only wakes.
+        let below = [alloc::sync::Arc::clone(&child)];
+        sleep();
+        assert_eq!(crate::power::around(&below, &pause, || Ok(())), Ok(()));
+        assert_eq!(*cfg.regs.lock().unwrap(), before);
+        // The link did not come back.
+        sleep();
+        let asleep = *cfg.regs.lock().unwrap();
+        let resets = cfg.count.load(Relaxed);
+        let lost = Err(abi::errno::Errno::ETIMEDOUT);
+        assert_eq!(crate::power::around(&below, &pause, || lost), lost);
+        assert_eq!(child.wake_up(&pause), Err(abi::errno::Errno::ENXIO));
+        assert_eq!(*cfg.regs.lock().unwrap(), asleep);
+        assert_eq!(cfg.count.load(Relaxed), resets);
+        // A later one brings it.
+        assert_eq!(crate::power::around(&below, &pause, || Ok(())), Ok(()));
+        assert_eq!(*cfg.regs.lock().unwrap(), before);
+    }
+}
+
+/// An interrupt moved, masked or unmasked while its function sleeps changes
+/// nothing there, and is right once the function is back.
+#[test]
+fn messages_changed_in_a_functions_sleep_are_written_after_it() {
+    use irq::{IrqDomain, Place};
+
+    let _one = msi_test();
+    let child = msi_function();
+    let (edge, high) = (irq::Trigger::Edge, irq::Polarity::High);
+    let boot = hal::CpuId::BOOT;
+    let hws = msi::enable_msix(&child, 2, None).unwrap();
+    let table = msi::PCI_MSI.table_of(hws[0]).expect("an MSI-X input");
+    let at = |entry: usize, dword: usize| {
+        core::ptr::with_exposed_provenance_mut::<u32>(table + entry * 16 + dword * 4)
+    };
+    let read = |entry| {
+        [0, 2, 3].map(|dword| {
+            // SAFETY: the fake platform's table, 64 dwords, leaked.
+            unsafe { at(entry, dword).read() }
+        })
+    };
+    for &hw in &hws {
+        msi::PCI_MSI.connect(hw, edge, high, boot).unwrap();
+        msi::PCI_MSI.unmask(hw);
+    }
+    let control = child.read16(0x42);
+    msi::sleep(child.function.addr);
+    child.save();
+    // It loses its table, and its message control.
+    for entry in 0..2 {
+        for (dword, v) in [(0, 0), (2, 0), (3, 1)] {
+            // SAFETY: as in `read`.
+            unsafe { at(entry, dword).write(v) }
+        }
+    }
+    child.cfg.write16(child.function.addr, 0x42, 3);
+    msi::PCI_MSI.mask(hws[0]);
+    let from = Place {
+        cpu: boot,
+        root: 8192,
+    };
+    let moved = msi::PCI_MSI.retarget(hws[1], from, hal::CpuId(2), &mut |_| Ok(()));
+    assert_eq!(moved, Ok(8194));
+    assert_eq!((read(0), read(1)), ([0, 0, 1], [0, 0, 1]), "asleep");
+    child.restore();
+    assert_eq!(read(0), [TRANSLATER as u32, 7, 1]);
+    assert_eq!(read(1), [(TRANSLATER + 4) as u32, 9, 0]);
+    assert_eq!(child.read16(0x42), control);
+    // Awake, changes reach it again.
+    msi::PCI_MSI.unmask(hws[0]);
+    assert_eq!(read(0)[2], 0);
+    msi::PCI_MSI.remove(&hws);
 }

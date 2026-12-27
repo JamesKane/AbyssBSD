@@ -134,7 +134,8 @@ fn the_list_is_by_priority_and_counts_and_frees() {
     let at = nda.slot;
     drop(nda);
     assert_eq!(read(at), Devstat::default());
-    assert_eq!(num_devs(), before.0 + 1);
+    // One still held is not counted either.
+    assert_eq!(num_devs(), before.0);
     drop(vt);
     assert_eq!(num_devs(), before.0);
 }

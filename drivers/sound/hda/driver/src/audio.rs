@@ -22,6 +22,7 @@ use core::any::Any;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use abi::errno::Errno;
 use bus::{AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason};
 use hda::stream;
 use pcm::format::{Format, SampleFormat};
@@ -552,6 +553,28 @@ fn pin_list(pins: impl Iterator<Item = u8>) -> String {
     v.join(",")
 }
 
+impl HdaPcm {
+    /// Starts the cycle's thread, which opens the streams programs want.
+    fn run_cycle(&self) -> Result<(), Errno> {
+        self.dev.quit.store(false, Ordering::Release);
+        let d = Arc::clone(&self.dev);
+        let t = sched::spawn("hda-pcm", sched::Priority::KERNEL, move |s| run(s, &d))
+            .map_err(|_| Errno::EAGAIN)?;
+        *self.thread.lock() = Some(t);
+        Ok(())
+    }
+
+    /// Ends it. It does so within a period, and its streams with it.
+    fn end_cycle(&self, s: &Sleepable) {
+        self.dev.quit.store(true, Ordering::Release);
+        self.dev.signal.wake.wake_all();
+        let t = self.thread.lock().take();
+        if let Some(t) = t {
+            t.join(s);
+        }
+    }
+}
+
 impl Driver for HdaPcm {
     const NAME: &'static str = "pcm";
     const IDS: Ids = Ids::Nexus(&["hdapcm"]);
@@ -684,23 +707,26 @@ impl Driver for HdaPcm {
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
-        let d = Arc::clone(&self.dev);
-        let t = sched::spawn("hda-pcm", sched::Priority::KERNEL, move |s| run(s, &d))
+        self.run_cycle()
             .map_err(|_| AttachError::Device("no thread for the cycle"))?;
-        *self.thread.lock() = Some(t);
         sound::registry::add(cx.sleepable(), Arc::clone(&self.dev.pcm));
         Ok(())
     }
 
+    /// The streams stop; programs wait for the sound to go on
+    /// (`hdaa_suspend`'s `hdaa_channel_stop`).
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.end_cycle(s);
+        Ok(())
+    }
+
+    fn resume(&self, _: &Sleepable) -> Result<(), Errno> {
+        self.run_cycle()
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         sound::registry::remove(cx.sleepable(), &self.dev.pcm);
-        self.dev.quit.store(true, Ordering::Release);
-        self.dev.signal.wake.wake_all();
-        // It ends within a period, and its streams with it.
-        let t = self.thread.lock().take();
-        if let Some(t) = t {
-            t.join(cx.sleepable());
-        }
+        self.end_cycle(cx.sleepable());
     }
 }
 

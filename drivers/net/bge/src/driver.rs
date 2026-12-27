@@ -33,6 +33,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU8, Ordering};
 
+use abi::errno::Errno;
 use abi::net::{ifcap, iff};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
@@ -540,6 +541,23 @@ impl Shared {
         }
     }
 
+    /// Stops the chip for its power to go (`bge_suspend`); it stays off
+    /// until [`Self::wake_up`], and nothing touches it meanwhile.
+    fn sleep(&self, s: &Sleepable) {
+        let mut g = self.core.lock(s);
+        self.updown.sleep();
+        self.halt(&mut g);
+        // Whoever sets the filter looks at the state under this lock.
+        drop(self.filter.lock());
+    }
+
+    /// Starts the chip afresh if the interface is up (`bge_resume`).
+    fn wake_up(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.updown.wake();
+        self.follow(s);
+        Ok(())
+    }
+
     /// The once-a-second tick (`bge_tick`).
     fn tick(&self, s: &Sleepable) {
         let mut g = self.core.lock(s);
@@ -924,6 +942,15 @@ impl Driver for Bge {
             .map_err(|_| AttachError::NoMemory)?;
         *self.ticker.lock() = Some(t);
         Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.sleep(s);
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.shared.wake_up(s)
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

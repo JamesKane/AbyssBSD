@@ -25,6 +25,7 @@
 
 extern crate alloc;
 
+mod child;
 mod confighook;
 pub mod devnode;
 pub mod driver;
@@ -46,6 +47,7 @@ pub mod space;
 mod sysctl;
 pub mod types;
 
+pub use child::ChildOps;
 pub use devnode::DevNode;
 pub use driver::{
     AttachCx, DetachReport, Driver, DriverDecl, Hint, IoGrant, IrqLine, Ledger, MmioGrant, StartCx,
@@ -81,8 +83,8 @@ pub use space::{AddressSpace, Range, Sharing};
 pub use sysctl::device_node;
 pub use types::{
     Announce, AttachError, Busy, Concurrency, DetachReason, DeviceId, Ident, Ids, IicIdent, Line,
-    LineDetail, LineKind, Need, NodeState, Resource, ResourceError, StopReason, TestId, TestIdent,
-    UnitOrder, WaitReason,
+    LineDetail, LineKind, Need, NodeState, Resource, ResourceError, StopReason, SuspendBy, TestId,
+    TestIdent, UnitOrder, WaitReason,
 };
 
 /// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).

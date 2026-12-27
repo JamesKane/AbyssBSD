@@ -12,6 +12,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
@@ -113,6 +114,11 @@ impl Driver for Hdacc {
         Ok(())
     }
 
+    /// The function groups' drivers have done what there is to do.
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
+        Ok(())
+    }
+
     fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
 }
 
@@ -155,6 +161,7 @@ pub fn tone_test(s: &Sleepable, seconds: u32) -> Option<crate::tone::Report> {
 /// `hdaaN`.
 pub(crate) struct Hdaa {
     group: Arc<Group>,
+    unit: u32,
     /// The jack thread, from start.
     jacks: sync::SpinLock<Option<Arc<sched::Thread>>>,
 }
@@ -164,6 +171,34 @@ impl core::fmt::Debug for Hdaa {
         f.debug_struct("Hdaa")
             .field("group", &self.group)
             .finish_non_exhaustive()
+    }
+}
+
+impl Hdaa {
+    /// Starts the jack thread.
+    fn watch_jacks(&self) -> Result<(), Errno> {
+        self.group
+            .quit
+            .store(false, core::sync::atomic::Ordering::Release);
+        let (group, unit) = (Arc::clone(&self.group), self.unit);
+        let watch = sched::spawn("hda-jack", sched::Priority::KERNEL, move |s| {
+            crate::jack::run(s, &group, unit);
+        })
+        .map_err(|_| Errno::EAGAIN)?;
+        *self.jacks.lock() = Some(watch);
+        Ok(())
+    }
+
+    /// Ends it: `hdaa_sense_deinit`, by the thread as it ends.
+    fn leave_jacks(&self, s: &Sleepable) {
+        self.group
+            .quit
+            .store(true, core::sync::atomic::Ordering::Release);
+        self.group.ear.wake.wake_all();
+        let jacks = self.jacks.lock().take();
+        if let Some(t) = jacks {
+            t.join(s);
+        }
     }
 }
 
@@ -216,6 +251,7 @@ impl Driver for Hdaa {
         GROUPS.lock().push(Arc::downgrade(&group));
         Ok(Self {
             group,
+            unit: cx.unit(),
             jacks: sync::SpinLock::new(None),
         })
     }
@@ -252,11 +288,7 @@ impl Driver for Hdaa {
             cx.add_child(ident, Some(Arc::new(seed) as _), Vec::<Resource>::new());
         }
         // `hdaa_sense_init`: the jacks are looked at, and watched.
-        let jacks = Arc::clone(&self.group);
-        let watch = sched::spawn("hda-jack", sched::Priority::KERNEL, move |s| {
-            crate::jack::run(s, &jacks, unit);
-        });
-        *self.jacks.lock() = watch.ok();
+        let _ = self.watch_jacks();
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
                 return;
@@ -285,7 +317,7 @@ impl Driver for Hdaa {
                         log(format_args!("tone: finished: {r:?}"));
                     })
                     .map(|_| ())
-                    .map_err(|_| abi::errno::Errno::EAGAIN)
+                    .map_err(|_| Errno::EAGAIN)
                 }),
             );
             crate::tree::add(t, node, &group);
@@ -293,16 +325,26 @@ impl Driver for Hdaa {
         Ok(())
     }
 
+    /// `hdaa_suspend`: the jacks are no longer watched, and the group is
+    /// powered down.
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.leave_jacks(s);
+        let g = &self.group;
+        let _ = g
+            .link
+            .command(s, verb::set_power_state(g.link.cad, g.nid, verb::POWER_D3));
+        Ok(())
+    }
+
+    /// `hdaa_resume`: the codec is told everything again.
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        *self.group.sent.lock(s) = crate::commit::Sent::default();
+        self.group.flush(s);
+        self.watch_jacks()
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
-        // `hdaa_sense_deinit`, by the thread as it ends.
-        self.group
-            .quit
-            .store(true, core::sync::atomic::Ordering::Release);
-        self.group.ear.wake.wake_all();
-        let jacks = self.jacks.lock().take();
-        if let Some(t) = jacks {
-            t.join(cx.sleepable());
-        }
+        self.leave_jacks(cx.sleepable());
     }
 }
 

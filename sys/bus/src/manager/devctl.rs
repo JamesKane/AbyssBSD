@@ -8,9 +8,7 @@
 //!   oldest go first); setting it to 0 turns the queue off for good and
 //!   drops what it held. A device's nomatch event goes out once.
 //! - Each request answers with the error FreeBSD's `devctl2_ioctl` gives,
-//!   in its order. What the driver model has no operation for (suspend,
-//!   resume, rescan, reset) is answered as FreeBSD's bus methods answer
-//!   for a bus without one.
+//!   in its order.
 //!
 //! Behavior reference: sys/kern/kern_devctl.c (the queue,
 //! `sysctl_devctl_queue`), sys/kern/subr_bus.c (`devctl2_ioctl`,
@@ -20,6 +18,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
@@ -386,29 +385,37 @@ impl Manager {
         Ok(())
     }
 
-    /// `DEV_SUSPEND`: the driver model has no suspend, which is answered
-    /// as a bus method that is not there answers.
+    /// `DEV_SUSPEND`: suspends the device, after what depends on it.
     ///
     /// # Errors
     ///
-    /// `EINVAL` for the root, else `ENXIO`.
-    pub fn devctl_suspend(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+    /// `EINVAL` for the root, `EBUSY` if it is suspended, `ENXIO` if it has
+    /// no driver, and what a driver gives that does not suspend.
+    pub fn devctl_suspend(&'static self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+        let _one = self.changing.lock(s);
         match self.devctl_view(id, s) {
             None => Err(Errno::ENOENT),
+            Some(_) if self.is_suspended(id, s) => Err(Errno::EBUSY),
             Some(_) if id == self.root() => Err(Errno::EINVAL),
+            Some((NodeState::Attached, ..)) => self.suspend(id, s).map(drop),
             Some(_) => Err(Errno::ENXIO),
         }
     }
 
-    /// `DEV_RESUME`: nothing is ever suspended.
+    /// `DEV_RESUME`: resumes the device, then what depends on it.
     ///
     /// # Errors
     ///
-    /// `EINVAL`.
-    pub fn devctl_resume(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+    /// `EINVAL` if it is not suspended, `EBUSY` if what it is below is
+    /// suspended too, and what a driver gives whose device
+    /// did not come back (FreeBSD does not report that).
+    pub fn devctl_resume(&'static self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+        let _one = self.changing.lock(s);
         match self.devctl_view(id, s) {
             None => Err(Errno::ENOENT),
-            Some(_) => Err(Errno::EINVAL),
+            Some(_) if !self.is_suspended(id, s) => Err(Errno::EINVAL),
+            Some(_) if self.below_suspended(id, s) => Err(Errno::EBUSY),
+            Some(_) => self.resume(id, s),
         }
     }
 
@@ -521,26 +528,37 @@ impl Manager {
         Ok(())
     }
 
-    /// `DEV_RESCAN`: no bus here rescans (`bus_null_rescan`).
+    /// `DEV_RESCAN`: the bus `id` looks for devices that came or went
+    /// ([`crate::Driver::rescan`]); returns once the new ones have attached
+    /// or failed to.
     ///
     /// # Errors
     ///
-    /// `ENXIO` if not attached, else `ENODEV`.
-    pub fn devctl_rescan(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
-        match self.state(id, s) {
-            Some(NodeState::Attached) => Err(Errno::ENODEV),
-            _ => Err(Errno::ENXIO),
+    /// `ENXIO` if not attached, `EBUSY` if suspended, `ENODEV` from a driver
+    /// that does not rescan (`bus_null_rescan`), else what the bus reports.
+    pub fn devctl_rescan(&'static self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+        if self.state(id, s) != Some(NodeState::Attached) {
+            return Err(Errno::ENXIO);
         }
+        {
+            let _one = self.changing.lock(s);
+            if self.is_suspended(id, s) {
+                return Err(Errno::EBUSY);
+            }
+            self.with_binding(id, s, |b| b.rescan(self, s))
+                .unwrap_or(Err(Errno::ENODEV))?;
+        }
+        self.wait_settled(id, s);
+        Ok(())
     }
 
     /// `DEV_DELETE`: takes the device (detached first) out of the tree.
-    /// Every bus here reports its children present (`root_child_present`),
-    /// so only a forced delete goes ahead.
+    /// Without `force`, only one its bus says has gone.
     ///
     /// # Errors
     ///
-    /// `EINVAL` for the root, `EBUSY` without `force` or while it attaches
-    /// or detaches, `ENXIO` for a device the kernel owns.
+    /// `EINVAL` for the root, `EBUSY` if it is there and not `force`, or while
+    /// it attaches or detaches, `ENXIO` for a device the kernel owns.
     pub fn devctl_delete(&self, id: DeviceId, force: bool, s: &Sleepable) -> Result<(), Errno> {
         let Some((state, ..)) = self.devctl_view(id, s) else {
             return Err(Errno::ENOENT);
@@ -548,7 +566,7 @@ impl Manager {
         if id == self.root() {
             return Err(Errno::EINVAL);
         }
-        if !force {
+        if !force && self.child_present(id, s) {
             return Err(Errno::EBUSY);
         }
         match state {
@@ -587,12 +605,16 @@ impl Manager {
         Ok(())
     }
 
-    /// `DEV_RESET`: no bus here resets a child (`BUS_RESET_CHILD` has no
-    /// default).
+    /// `DEV_RESET`: the bus of `id` resets it ([`crate::ChildOps::reset`]),
+    /// its driver, and those of all below it, suspended meanwhile, or
+    /// detached (`DEVF_RESET_DETACH`).
     ///
     /// # Errors
     ///
-    /// `EINVAL` for unknown flags or the root, else `ENXIO`.
+    /// `EINVAL` for unknown flags or the root, `EBUSY` if a driver does not
+    /// let go, the device waits for another, or it is suspended, what the
+    /// bus or a driver that does not suspend reports, and an error if the
+    /// driver does not attach again or resume (FreeBSD does not report that).
     pub fn devctl_reset(&self, id: DeviceId, flags: i32, s: &Sleepable) -> Result<(), Errno> {
         if self.devctl_view(id, s).is_none() {
             return Err(Errno::ENOENT);
@@ -600,7 +622,73 @@ impl Manager {
         if flags & !abi::bus::DEVF_RESET_DETACH != 0 || id == self.root() {
             return Err(Errno::EINVAL);
         }
-        Err(Errno::ENXIO)
+        let ops = self.child_ops(id, s).ok_or(Errno::ENXIO)?;
+        if flags & abi::bus::DEVF_RESET_DETACH == 0
+            && self.state(id, s) == Some(NodeState::Attached)
+        {
+            return self.reset_suspended(id, &*ops, s);
+        }
+        let mut held = None;
+        let reset = {
+            let _one = self.changing.lock(s);
+            ops.reset(s, &mut || {
+                let had = self
+                    .hold_detached(id, DetachReason::Reset, s)
+                    .map_err(|e| match e {
+                        super::DetachError::Busy => Errno::EBUSY,
+                        _ => Errno::ENXIO,
+                    })?;
+                held = Some(had);
+                Ok(())
+            })
+        };
+        let Some(had) = held else {
+            return reset;
+        };
+        self.let_attach(id, s);
+        // One that did not come back stays without its driver, which would
+        // look for it, or for what is below it.
+        if reset == Err(Errno::ETIMEDOUT) {
+            return reset;
+        }
+        let attached = self.probe_and_attach_now(id, s);
+        reset.and(if had { attached } else { Ok(()) })
+    }
+
+    /// Resets `id` with its driver, and those of all below it, suspended.
+    fn reset_suspended(
+        &self,
+        id: DeviceId,
+        ops: &dyn crate::ChildOps,
+        s: &Sleepable,
+    ) -> Result<(), Errno> {
+        let _one = self.changing.lock(s);
+        if self.is_suspended(id, s) || self.below_suspended(id, s) {
+            return Err(Errno::EBUSY);
+        }
+        // A detach meanwhile, which would resume what it is about, waits.
+        let _resting = self.resetting.lock(s);
+        let mut suspended = None;
+        let reset = ops.reset(s, &mut || {
+            suspended = Some(self.suspend(id, s)?);
+            Ok(())
+        });
+        // What was suspended before stays so.
+        let Some(suspended) = suspended else {
+            return reset;
+        };
+        // One that did not come back too: its driver has work to fail.
+        let resumed = self.resume_all(&suspended, s);
+        reset.and(resumed)
+    }
+
+    /// What `id`'s bus does for it.
+    pub(super) fn child_ops(
+        &self,
+        id: DeviceId,
+        s: &Sleepable,
+    ) -> Option<Arc<dyn crate::ChildOps>> {
+        self.topo.read(s).node(id)?.child_ops.clone()
     }
 
     /// `DEV_GET_PATH`'s path for `id` by `locator` (`device_get_path`):

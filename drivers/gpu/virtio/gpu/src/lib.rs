@@ -621,7 +621,7 @@ impl Driver for VtGpu {
         // does not say so, its transport tells the framework (docs/drivers/model.md
         // §8.4), and the queues keep what it has.
         self.dev.reset();
-        let stopped = self.dev.status() == 0;
+        let stopped = self.dev.has_reset();
         self.host.shut(stopped);
         if let Some(c) = &self.cursor {
             c.shut(stopped);

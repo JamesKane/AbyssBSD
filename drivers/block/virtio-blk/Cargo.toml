@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+abi = { path = "../../../lib/base/abi" }
 bus = { path = "../../../sys/bus" }
 devtree = { path = "../../../lib/firmware/devtree" }
 irq = { path = "../../../sys/irq" }

@@ -1090,6 +1090,7 @@ impl File {
                     put(arg, p.readable());
                     Ok(0)
                 }
+                FIONBIO => Ok(0),
                 _ => Err(Errno::ENOTTY),
             },
             FileKind::Pts(m) => m.ioctl(s, req, arg, self.flags()),

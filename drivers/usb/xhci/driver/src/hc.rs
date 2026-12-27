@@ -5,8 +5,9 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use abi::errno::Errno;
 use bus::{AttachError, MmioGrant};
 use irq::Filter;
 use regs::Bytes;
@@ -329,10 +330,18 @@ pub(crate) struct Hc {
     slots: Vec<SpinLock<Option<Slot>>>,
     explorer: SpinLock<Option<Arc<Explorer>>>,
     stopping: AtomicBool,
+    /// Suspended: no new command is taken.
+    refusing: AtomicBool,
+    /// Commands under way, which a suspend waits for.
+    commands: AtomicU32,
+    /// No register is touched. Set with the event ring's lock held.
+    dark: AtomicBool,
+    /// Where the firmware's ownership register is.
+    legacy: Option<usize>,
     /// Stop Endpoint commands this driver has issued and not yet seen
     /// complete: the Stopped events meanwhile are the answer to them, so
     /// only a stop nobody asked for is logged.
-    stops_asked: core::sync::atomic::AtomicU32,
+    stops_asked: AtomicU32,
     /// Watchdog ticks since start: a coarse clock for the diagnostics.
     ticks: core::sync::atomic::AtomicU64,
 }
@@ -466,6 +475,10 @@ impl Hc {
         let mut protocols = Vec::new();
         let caps: Vec<(usize, u8)> =
             r::ext_caps(params.xecp, len, |at| regs.mmio.read32(at)).collect();
+        let legacy = caps
+            .iter()
+            .find(|&&(_, id)| id == xcap::LEGACY)
+            .map(|&(at, _)| at);
         let xecp = caps.iter().map(|&(_, id)| id).collect();
         for (at, id) in caps {
             match id {
@@ -528,7 +541,11 @@ impl Hc {
             slots: (0..=slots).map(|_| SpinLock::new(None)).collect(),
             explorer: SpinLock::new(None),
             stopping: AtomicBool::new(false),
-            stops_asked: core::sync::atomic::AtomicU32::new(0),
+            refusing: AtomicBool::new(false),
+            commands: AtomicU32::new(0),
+            dark: AtomicBool::new(false),
+            legacy,
+            stops_asked: AtomicU32::new(0),
             ticks: core::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -594,6 +611,10 @@ impl Hc {
     /// sends only for this interrupter, clearing `IMAN.IP` itself (xHCI 1.2
     /// §5.5.2.1); on a shared INTx line, `IP` says whether it is ours.
     pub(crate) fn filter(&self, message: bool) -> Filter {
+        // Asleep, or in the reset that ends it: another's on the line.
+        if self.dark.load(Ordering::Acquire) {
+            return Filter::Stray;
+        }
         let at = self.regs.interrupter(rt::IMAN);
         let iman = self.regs.mmio.read32(at);
         if iman == u32::MAX || (!message && iman & rt::IMAN_IP == 0) {
@@ -610,6 +631,9 @@ impl Hc {
     /// endpoint complete in the order the controller finished them.
     pub(crate) fn process_events(&self) {
         let mut ev = self.events.lock();
+        if self.dark.load(Ordering::Acquire) {
+            return;
+        }
         loop {
             let mut batch = Vec::new();
             while batch.len() < EVENT_BATCH {
@@ -743,6 +767,19 @@ impl Hc {
     /// Runs a command and waits for its completion: the code and the
     /// slot field.
     fn exec(&self, s: &Sleepable, t: Trb) -> Result<(CompletionCode, u8), UsbError> {
+        // Counted before the look, as `suspend` looks at the count once it
+        // refuses.
+        self.commands.fetch_add(1, Ordering::SeqCst);
+        let r = if self.refusing.load(Ordering::SeqCst) {
+            Err(UsbError::Gone)
+        } else {
+            self.exec_awake(s, t)
+        };
+        self.commands.fetch_sub(1, Ordering::SeqCst);
+        r
+    }
+
+    fn exec_awake(&self, s: &Sleepable, t: Trb) -> Result<(CompletionCode, u8), UsbError> {
         let w = CmdWait::new();
         self.cmd
             .lock()
@@ -765,8 +802,12 @@ impl Hc {
                 finished(&w)
             });
             if !finished(&w) {
-                let _ = self.cmd.lock().drain().count();
-                let (deq, cycle) = self.cmd.lock().dequeue();
+                // Everyone's: the controller has stopped at none.
+                let mut ring = self.cmd.lock();
+                for w in ring.restart() {
+                    w.done.store(true, Ordering::Release);
+                }
+                let (deq, cycle) = ring.dequeue();
                 self.regs.write64(crcr, deq | u64::from(cycle));
                 return Err(UsbError::TimedOut);
             }
@@ -1123,6 +1164,67 @@ impl Hc {
     #[must_use]
     pub(crate) fn halt(&self, s: &Sleepable) -> bool {
         self.stopping.store(true, Ordering::Release);
+        self.halt_engine(s)
+    }
+
+    /// Halts the controller, whose devices have all gone
+    /// ([`usbus::bus::Usbus`] was detached), until [`Self::resume`].
+    pub(crate) fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        self.refusing.store(true, Ordering::SeqCst);
+        // Each ends by its own time limit.
+        let quiet = poll(s, 2 * COMMAND_TIMEOUT_MS + 2000, || {
+            self.commands.load(Ordering::SeqCst) == 0
+        });
+        if !quiet || self.slots.iter().any(|c| c.lock().is_some()) {
+            self.refusing.store(false, Ordering::SeqCst);
+            return Err(Errno::EBUSY);
+        }
+        if !self.halt_engine(s) {
+            self.refusing.store(false, Ordering::SeqCst);
+            let cmd = self.regs.op32(op::USBCMD);
+            self.regs
+                .mmio
+                .write32(self.regs.interrupter(rt::IMAN), rt::IMAN_IP | rt::IMAN_IE);
+            self.regs
+                .set_op32(op::USBCMD, cmd | op::cmd::RUN | op::cmd::INTE);
+            return Err(Errno::EIO);
+        }
+        let _ring = self.events.lock();
+        self.dark.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Takes the controller from firmware again, resets and starts it, with
+    /// no device. One that does not start stays suspended to its users.
+    pub(crate) fn resume(
+        &self,
+        s: &Sleepable,
+        was_reset: impl FnOnce(),
+    ) -> Result<(), AttachError> {
+        if let Some(at) = self.legacy {
+            handoff(s, &self.regs, at);
+        }
+        for slot in 1..self.slots.len() {
+            self.dcbaa.write(slot, 0);
+        }
+        // No command is under way, and nobody waits for one.
+        let _ = self.cmd.lock().restart();
+        self.events.lock().restart();
+        let started = self.start_controller(s, || {
+            was_reset();
+            // Its registers may be read again.
+            self.dark.store(false, Ordering::Release);
+        });
+        if let Err(e) = started {
+            let _ring = self.events.lock();
+            self.dark.store(true, Ordering::Release);
+            return Err(e);
+        }
+        self.refusing.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn halt_engine(&self, s: &Sleepable) -> bool {
         let cmd = self.regs.op32(op::USBCMD);
         self.regs
             .set_op32(op::USBCMD, cmd & !(op::cmd::RUN | op::cmd::INTE));

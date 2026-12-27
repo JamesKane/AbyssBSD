@@ -35,8 +35,9 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU32, Ordering};
 
+use abi::errno::Errno;
 use abi::net::{ifcap, iff};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, StartCx, StopCx, StopReason,
@@ -49,7 +50,7 @@ use net::netif::{Ether, Port};
 use net::{Family, Vnet};
 use sched::{IrqCx, Sleepable};
 use sync::SpinLock;
-use virtio::{InterruptMask, VirtioDevice, Virtqueue, device_type};
+use virtio::{InterruptMask, QueueError, VirtioDevice, Virtqueue, device_type};
 use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
 
 /// Feature bits (virtio 1.2 §5.1.3).
@@ -181,6 +182,14 @@ impl RxQ {
         self.chunks[s / SLOTS_PER_CHUNK].copy_to_slice((s % SLOTS_PER_CHUNK) * SLOT + off, dst);
     }
 
+    /// Posts every slot the ring has room for.
+    fn fill(&mut self, hdr_len: usize, separate: bool) {
+        let size = self.slot_of.len();
+        for s in 0..if separate { size / 2 } else { size } {
+            self.post(u32::try_from(s).unwrap_or(0), hdr_len, separate);
+        }
+    }
+
     /// Posts `slot` to the device.
     fn post(&mut self, slot: u32, hdr_len: usize, separate: bool) -> bool {
         let b = self.slot_bus(slot);
@@ -280,10 +289,16 @@ pub struct Shared {
     port: Arc<Port>,
     /// The receive filter last set: promiscuous, all-multicast.
     filter: SpinLock<(bool, bool)>,
+    /// The interface's flags it was last asked for by.
+    asked: AtomicU32,
+    /// The multicast groups last set, for a resume.
+    groups: SpinLock<Vec<[u8; 6]>>,
+    /// The features as negotiated: `features` leaves out what is not used.
+    negotiated: u64,
     /// The CPU delivering a receive batch, `u32::MAX` if none: what it
     /// sends meanwhile (the batch's ACKs) is kicked every
     /// [`KICK_EVERY`] frames and at the batch's end, not frame by frame.
-    batch_cpu: core::sync::atomic::AtomicU32,
+    batch_cpu: AtomicU32,
 }
 
 /// Received frames delivered between a batch's kicks of what it sent.
@@ -336,9 +351,90 @@ impl Shared {
         false
     }
 
+    /// Has the device use every queue pair (`vtnet_set_active_vq_pairs`).
+    fn set_pairs(&self) {
+        if self.rx.len() > 1 {
+            let n = u16::try_from(self.rx.len()).unwrap_or(1);
+            let _ = self.ctrl(CTRL_MQ, CTRL_MQ_VQ_PAIRS_SET, &n.to_le_bytes());
+        }
+    }
+
+    /// Resets the device; frames to send are refused from here on.
+    fn suspend(&self) {
+        for q in &self.rx {
+            q.lock().vq.suspend();
+        }
+        for q in &self.tx {
+            q.lock().vq.suspend();
+        }
+        if let Some(c) = &self.ctrl {
+            c.lock().vq.suspend();
+        }
+        self.dev.suspend();
+        // What it was sending is lost.
+        for t in &self.tx {
+            let mut t = t.lock();
+            for i in 0..t.sent.len() {
+                if let Some(s) = t.sent[i].take() {
+                    t.done(s);
+                }
+            }
+        }
+    }
+
+    /// Sets the device up as it was: its queues, and the receive filter.
+    fn resume(&self) -> Result<(), QueueError> {
+        self.dev
+            .resume(self.negotiated)
+            .map_err(|_| QueueError::NoQueue)?;
+        for q in &self.rx {
+            q.lock().vq.restart()?;
+        }
+        for q in &self.tx {
+            let mut q = q.lock();
+            q.vq.restart()?;
+            q.vq.set_interrupts(false);
+        }
+        if let Some(c) = &self.ctrl {
+            let mut c = c.lock();
+            c.vq.restart()?;
+            c.vq.set_interrupts(false);
+        }
+        self.dev.ready();
+        if let Some(c) = &self.ctrl {
+            c.lock().vq.wake();
+        }
+        self.set_pairs();
+        *self.filter.lock() = (false, false);
+        let groups = self.groups.lock().clone();
+        self.mac_filter(&groups);
+        // Asked for while it was suspended, too; and all multicast frames if
+        // the groups need it.
+        let over = self.filter.lock().1;
+        self.set_filter(self.asked.load(Ordering::SeqCst) | if over { iff::ALLMULTI } else { 0 });
+        for q in &self.rx {
+            let mut q = q.lock();
+            q.vq.wake();
+            q.partial = None;
+            q.partial_hdr = None;
+            q.slot_of.fill(None);
+            q.fill(self.hdr_len, self.separate);
+            q.vq.kick();
+        }
+        for q in &self.tx {
+            q.lock().vq.wake();
+        }
+        Ok(())
+    }
+
     /// `vtnet_rx_filter`: promiscuous and all-multicast reception as the
     /// interface's flags ask.
     fn rx_filter(&self, flags: u32) {
+        self.asked.store(flags, Ordering::SeqCst);
+        self.set_filter(flags);
+    }
+
+    fn set_filter(&self, flags: u32) {
         if !self.has(f::CTRL_RX) {
             return;
         }
@@ -359,6 +455,7 @@ impl Shared {
         if !self.has(f::CTRL_RX) {
             return;
         }
+        *self.groups.lock() = groups.to_vec();
         let over = groups.len() > MAC_FILTER_MAX;
         let list: &[[u8; 6]] = if over { &[] } else { groups };
         let mut t = Vec::with_capacity(8 + 6 * list.len());
@@ -735,6 +832,7 @@ impl Driver for VtNet {
         let mut features = dev
             .negotiate(wanted)
             .map_err(|_| AttachError::Device("feature negotiation failed"))?;
+        let negotiated = features;
         // A device's bad MTU or pair count turns the feature off
         // (`vtnet_negotiate_features` renegotiates; the values are
         // ignored here instead).
@@ -786,10 +884,7 @@ impl Driver for VtNet {
                     partial: None,
                     partial_hdr: None,
                 };
-                let posts = if separate { size / 2 } else { size };
-                for s in 0..posts {
-                    q.post(u32::try_from(s).unwrap_or(0), hdr_len, separate);
-                }
+                q.fill(hdr_len, separate);
                 rx.push(SpinLock::new(q));
                 let tvq = dev
                     .queue(&tag, i + 1, QUEUE)
@@ -929,7 +1024,10 @@ impl Driver for VtNet {
                 ctrl,
                 port: Port::new(),
                 filter: SpinLock::new((false, false)),
-                batch_cpu: core::sync::atomic::AtomicU32::new(u32::MAX),
+                asked: AtomicU32::new(0),
+                groups: SpinLock::new(Vec::new()),
+                negotiated,
+                batch_cpu: AtomicU32::new(u32::MAX),
             };
             Ok((shared, lines, routes, masks, info))
         })();
@@ -954,10 +1052,7 @@ impl Driver for VtNet {
         }
         self.shared.dev.ready();
         let sh = &self.shared;
-        if sh.rx.len() > 1 {
-            let n = u16::try_from(sh.rx.len()).unwrap_or(1);
-            let _ = sh.ctrl(CTRL_MQ, CTRL_MQ_VQ_PAIRS_SET, &n.to_le_bytes());
-        }
+        sh.set_pairs();
         sh.mac_filter(&[]);
         for q in &sh.rx {
             q.lock().vq.kick();
@@ -972,10 +1067,21 @@ impl Driver for VtNet {
         Ok(())
     }
 
+    fn suspend(&self, _: &Sleepable) -> Result<(), Errno> {
+        self.shared.suspend();
+        Ok(())
+    }
+
+    fn resume(&self, _: &Sleepable) -> Result<(), Errno> {
+        self.shared.resume().map_err(|_| Errno::EIO)?;
+        self.shared.port.link_state(self.shared.link_up());
+        Ok(())
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         net::netif::detach(&self.shared.port);
         self.shared.dev.reset();
-        let stopped = cx.has_stopped(self.shared.dev.status() == 0, "its reset did not finish");
+        let stopped = cx.has_stopped(self.shared.dev.has_reset(), "its reset did not finish");
         for t in &self.shared.tx {
             let mut t = t.lock();
             for i in 0..t.sent.len() {

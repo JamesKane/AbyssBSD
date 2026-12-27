@@ -215,6 +215,25 @@ fn drain_returns_outstanding_tags_and_dequeue_points_past_them() {
 }
 
 #[test]
+fn a_restarted_ring_is_as_a_new_one() {
+    let (m, fresh) = (Mem::new(8), Mem::new(8));
+    let mut r: ProducerRing<&Mem, u8> = ProducerRing::new(&m);
+    let _ = ProducerRing::<&Mem, u8>::new(&fresh);
+    // Past the link, so that the cycle state has turned.
+    for i in 0..9u8 {
+        let at = r.push(&[normal(i.into(), false)], i).unwrap().first;
+        if i < 7 {
+            assert_eq!(r.complete(at).unwrap().tag, i);
+        }
+    }
+    assert_eq!(r.dequeue(), (m.base + 32, false));
+    assert_eq!(r.restart(), [7, 8]);
+    assert_eq!(r.dequeue(), (m.base, true));
+    assert_eq!(r.free(), 7);
+    assert_eq!(*m.slots.borrow(), *fresh.slots.borrow());
+}
+
+#[test]
 fn event_ring_follows_the_cycle_bit() {
     let m = Mem::new(4);
     let mut e = EventRing::new(&m);
@@ -242,6 +261,15 @@ fn event_ring_follows_the_cycle_bit() {
         Event::PortStatusChange { port: 9 }
     );
     assert_eq!(e.erdp(), m.base + 16);
+    // The controller was reset: it writes from the start, with cycle 1.
+    e.restart();
+    assert_eq!(e.erdp(), m.base);
+    assert!(e.pop().is_none());
+    produce(0, true, 5);
+    assert_eq!(
+        Event::decode(&e.pop().unwrap()),
+        Event::PortStatusChange { port: 5 }
+    );
 }
 
 #[test]

@@ -254,9 +254,14 @@ pub(super) fn cpuset_getaffinity(
     }
     check_capabilities(level, which, id)?;
     let allowed = if level == CPU_LEVEL_WHICH && is_irq(which) {
-        // `intr_getaffinity`: where the interrupt's threads are bound.
+        // `intr_getaffinity`: where the interrupt, or its threads, are bound.
         let n = u32::try_from(id).map_err(|_| Errno::ESRCH)?;
-        match ::irq::ithread_cpu(n).ok_or(Errno::ESRCH)? {
+        let bound = if which == u64::from(CPU_WHICH_ITHREAD) {
+            ::irq::ithread_cpu(n)
+        } else {
+            ::irq::bound_cpu(n)
+        };
+        match bound.ok_or(Errno::ESRCH)? {
             Some(cpu) => 1 << cpu.index(),
             None => all_cpus(),
         }
@@ -353,8 +358,7 @@ pub(super) fn cpuset_setaffinity(
         return Err(Errno::EINVAL);
     }
     // An interrupt (`intr_setaffinity`): one CPU, or all of them to
-    // unbind it. Its threads are bound; the interrupt stays where it was
-    // connected (docs/overview/deviations.md).
+    // unbind it.
     if level == CPU_LEVEL_WHICH && is_irq(which) {
         process()?.priv_check(crate::cred::Priv::SchedCpusetIntr)?;
         let n = u32::try_from(id).map_err(|_| Errno::ESRCH)?;
@@ -365,13 +369,20 @@ pub(super) fn cpuset_setaffinity(
         } else {
             return Err(Errno::EINVAL);
         };
-        if which != u64::from(CPU_WHICH_INTRHANDLER) && !::irq::bind_ithread(n, cpu) {
-            return Err(Errno::ESRCH);
-        }
-        if which == u64::from(CPU_WHICH_INTRHANDLER) && ::irq::ithread_cpu(n).is_none() {
-            return Err(Errno::ESRCH);
-        }
-        return Ok(0);
+        let what = if which == u64::from(CPU_WHICH_INTRHANDLER) {
+            ::irq::Bind::Interrupt
+        } else if which == u64::from(CPU_WHICH_ITHREAD) {
+            ::irq::Bind::Threads
+        } else {
+            ::irq::Bind::Both
+        };
+        return match ::irq::bind(s, n, cpu, what) {
+            Ok(()) => Ok(0),
+            Err(::irq::IrqError::NoSuchInput) => Err(Errno::ESRCH),
+            Err(::irq::IrqError::NoVector) => Err(Errno::ENOSPC),
+            Err(::irq::IrqError::Busy) => Err(Errno::EBUSY),
+            Err(_) => Err(Errno::EOPNOTSUPP),
+        };
     }
     // A numbered set (`cpuset_modify`), or a thread's or process's own
     // CPUs within its set.

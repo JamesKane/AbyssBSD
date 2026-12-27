@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * irqaffinity: checks `cpuset -x`'s calls on an interrupt that
- * hw.intrnames lists: bound to CPU 0 it reads back as CPU 0, a set of
+ * hw.intrnames lists: bound to each CPU in turn it reads back as that
+ * CPU, with its thread or alone; binding its thread leaves it; a set of
  * two CPUs is refused (EINVAL), every CPU unbinds it, and an interrupt
  * that does not exist is ESRCH. Where no source is named "irqN:" (arm64's
  * INTRNG names them by controller), there is nothing to check.
@@ -74,6 +75,28 @@ main(void)
 	CHECK(cpuset_getaffinity(CPU_LEVEL_WHICH, CPU_WHICH_IRQ, irq,
 	    sizeof(got), &got) == 0 && CPU_CMP(&got, &one) == 0,
 	    "irq%d does not read back as CPU 0", irq);
+	for (long i = ncpu - 1; i >= 0; i--) {
+		int which = i % 2 ? CPU_WHICH_INTRHANDLER : CPU_WHICH_IRQ;
+
+		CPU_ZERO(&two);
+		CPU_SET(i, &two);
+		CHECK(cpuset_setaffinity(CPU_LEVEL_WHICH, which, irq,
+		    sizeof(two), &two) == 0, "moving irq%d to CPU %ld: %d", irq, i,
+		    errno);
+		CPU_ZERO(&got);
+		CHECK(cpuset_getaffinity(CPU_LEVEL_WHICH, which, irq,
+		    sizeof(got), &got) == 0 && CPU_CMP(&got, &two) == 0,
+		    "irq%d does not read back as CPU %ld", irq, i);
+	}
+	/* It is on CPU 0 now; its thread alone goes elsewhere. */
+	CPU_ZERO(&two);
+	CPU_SET(ncpu - 1, &two);
+	CHECK(cpuset_setaffinity(CPU_LEVEL_WHICH, CPU_WHICH_ITHREAD, irq,
+	    sizeof(two), &two) == 0, "binding irq%d's thread: %d", irq, errno);
+	CPU_ZERO(&got);
+	CHECK(cpuset_getaffinity(CPU_LEVEL_WHICH, CPU_WHICH_IRQ, irq,
+	    sizeof(got), &got) == 0 && CPU_CMP(&got, &one) == 0,
+	    "irq%d moved with its thread", irq);
 	if (ncpu > 1) {
 		two = one;
 		CPU_SET(1, &two);

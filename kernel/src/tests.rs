@@ -1941,6 +1941,312 @@ ktest! {
     }
 }
 
+/// Lines' bindings, put back when dropped: an unbound one goes to the boot
+/// CPU first, where the others are.
+struct Bindings<'a>(
+    &'a sched::Sleepable,
+    alloc::vec::Vec<(u32, Option<hal::CpuId>)>,
+);
+
+impl<'a> Bindings<'a> {
+    /// Of the lines whose handlers' names contain `name`.
+    fn of(s: &'a sched::Sleepable, name: &str) -> Self {
+        let lines = ::irq::sources()
+            .into_iter()
+            .filter(|(_, names, _)| names.contains(name))
+            .filter_map(|(n, _, _)| Some((n, ::irq::bound_cpu(n)?)))
+            .collect();
+        Self(s, lines)
+    }
+
+    fn bind(&self, cpu: hal::CpuId) {
+        for &(n, _) in &self.1 {
+            ::irq::bind(self.0, n, Some(cpu), ::irq::Bind::Both)
+                .unwrap_or_else(|e| panic!("irq{n} to {cpu:?}: {e:?}"));
+            assert_eq!(::irq::bound_cpu(n), Some(Some(cpu)));
+            assert_eq!(::irq::ithread_cpu(n), Some(Some(cpu)));
+        }
+    }
+}
+
+impl Drop for Bindings<'_> {
+    fn drop(&mut self) {
+        for &(n, was) in &self.1 {
+            let _ = ::irq::bind(self.0, n, was.or(Some(hal::CpuId::BOOT)), ::irq::Bind::Both);
+            let _ = ::irq::bind(self.0, n, was, ::irq::Bind::Both);
+        }
+    }
+}
+
+fn each_cpu() -> impl DoubleEndedIterator<Item = hal::CpuId> {
+    (0..u32::try_from(sched::online_cpus()).unwrap()).map(hal::CpuId)
+}
+
+ktest! {
+    fn irq_every_line_moves_to_every_cpu() {
+        // `cpuset -x` on whatever this machine has: pins and messages, idle
+        // and in use. A pin of a GPIO controller stays with its parent.
+        let s = cx();
+        for (n, names, _) in ::irq::sources() {
+            let Some(was) = ::irq::bound_cpu(n) else { continue };
+            let back = Bindings(&s, alloc::vec![(n, was)]);
+            for cpu in each_cpu().rev() {
+                match ::irq::bind(&s, n, Some(cpu), ::irq::Bind::Interrupt) {
+                    Ok(()) => assert_eq!(::irq::bound_cpu(n), Some(Some(cpu)), "irq{n}: {names}"),
+                    Err(::irq::IrqError::Unsupported) => {
+                        assert_eq!(::irq::bound_cpu(n), Some(was), "irq{n}: {names}");
+                    }
+                    Err(e) => panic!("irq{n}: {names}: to {cpu:?}: {e:?}"),
+                }
+            }
+            drop(back);
+        }
+        assert_eq!(
+            ::irq::bind(&s, 9999, None, ::irq::Bind::Both),
+            Err(::irq::IrqError::NoSuchInput)
+        );
+    }
+}
+
+ktest! {
+    fn irq_moved_uart_interrupts_its_new_cpu() {
+        // The console's uart (a pin, an edge on amd64) interrupts each CPU
+        // it is moved to.
+        let s = cx();
+        let tty = crate::tty::console().expect("the console's uart took its interrupt");
+        let uart = Bindings::of(&s, "uart");
+        for cpu in each_cpu().rev() {
+            uart.bind(cpu);
+            // Its own interrupt for the move first, if it had one.
+            crate::time::sleep_ns(&s, 5_000_000);
+            let before = tty.received();
+            crate::console::loop_back(b'Z');
+            let t0 = crate::time::now_ns();
+            while tty.received() < before + 2 && crate::time::now_ns() - t0 < 500_000_000 {
+                crate::time::sleep_ns(&s, 1_000_000);
+            }
+            assert!(tty.received() >= before + 2, "no input from the UART on {cpu:?}");
+            assert!(uart.1.iter().any(|&(n, _)| ::irq::last_cpu(n) == Some(cpu)));
+            tty.flush_input(&s);
+        }
+    }
+}
+
+ktest! {
+    fn irq_nvme_loses_nothing_while_its_interrupts_move() {
+        // Its lines go round the CPUs while it transfers: a lost interrupt
+        // shows as a command that ends at the one-second timeout.
+        use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        static STOP: AtomicBool = AtomicBool::new(false);
+        static MOVES: AtomicU32 = AtomicU32::new(0);
+        let s = cx();
+        assert!(find_named(bus::manager(), &s, crate::devices::nexus(), "nvme0").is_some());
+        let lines = Bindings::of(&s, "nvme");
+        assert!(!lines.1.is_empty());
+        let _faults = Nvme0Faults::new();
+        let numbers: alloc::vec::Vec<u32> = lines.1.iter().map(|&(n, _)| n).collect();
+        let mover = sched::spawn("ktest-mover", sched::Priority::KERNEL, move |s| {
+            while !STOP.load(SeqCst) {
+                for cpu in each_cpu() {
+                    for &n in &numbers {
+                        ::irq::bind(s, n, Some(cpu), ::irq::Bind::Both).expect("moved");
+                        MOVES.fetch_add(1, SeqCst);
+                    }
+                }
+            }
+        })
+        .expect("spawn");
+        let (mut slowest, mut trips) = (0, 0u32);
+        while (MOVES.load(SeqCst) < 400 || trips < 200) && slowest < 1000 {
+            slowest = slowest.max(nvme0_round_trip(&s, 6 << 20, trips.to_le_bytes()[0]));
+            slowest = slowest.max(nvme0_admin_command(&s).1);
+            trips += 1;
+        }
+        STOP.store(true, SeqCst);
+        mover.join(&s);
+        assert!(slowest < 1000, "{slowest} ms: an interrupt was lost");
+        for cpu in each_cpu().rev() {
+            lines.bind(cpu);
+            assert!(nvme0_round_trip(&s, 6 << 20, 0x11) < 1000);
+            assert!(nvme0_admin_command(&s).1 < 1000);
+            assert!(lines.1.iter().any(|&(n, _)| ::irq::last_cpu(n) == Some(cpu)));
+        }
+        kprintln!(
+            "nvme0: {} moves of its interrupts in {trips} round trips, the slowest {slowest} ms",
+            MOVES.load(SeqCst)
+        );
+    }
+}
+
+ktest! {
+    fn irq_move_leaves_a_held_line_masked() {
+        // A level line moved while its thread runs: it arrives at the new
+        // CPU's root id, and is unmasked once, when the thread is done. A
+        // move its domain refuses changes nothing.
+        use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        static UNMASKS: AtomicU32 = AtomicU32::new(0);
+        static RAN: AtomicU32 = AtomicU32::new(0);
+        static RELEASE: AtomicBool = AtomicBool::new(false);
+        static REFUSE: AtomicBool = AtomicBool::new(false);
+        static RETIRED: AtomicU32 = AtomicU32::new(0);
+        static DISCONNECTED: AtomicBool = AtomicBool::new(false);
+        struct Fake;
+        impl ::irq::IrqDomain for Fake {
+            fn name(&self) -> &'static str {
+                "ktest-fake-move"
+            }
+            fn connect(
+                &self,
+                _: u32,
+                _: ::irq::Trigger,
+                _: ::irq::Polarity,
+                cpu: hal::CpuId,
+            ) -> Result<u32, ::irq::IrqError> {
+                #[cfg(not(target_arch = "aarch64"))]
+                return ::irq::alloc_vector(cpu).ok_or(::irq::IrqError::NoVector);
+                #[cfg(target_arch = "aarch64")]
+                {
+                    let _ = cpu;
+                    Ok(284)
+                }
+            }
+            fn disconnect(&self, _: u32, cpu: hal::CpuId, root: u32) {
+                #[cfg(not(target_arch = "aarch64"))]
+                ::irq::free_vector(cpu, root);
+                let _ = (cpu, root);
+                DISCONNECTED.store(true, SeqCst);
+            }
+            fn mask(&self, _: u32) {}
+            fn unmask(&self, _: u32) {
+                UNMASKS.fetch_add(1, SeqCst);
+            }
+            fn retarget(
+                &self,
+                _: u32,
+                from: ::irq::Place,
+                cpu: hal::CpuId,
+                publish: &mut dyn FnMut(u32) -> Result<(), ::irq::IrqError>,
+            ) -> Result<u32, ::irq::IrqError> {
+                if REFUSE.load(SeqCst) {
+                    return Err(::irq::IrqError::NoVector);
+                }
+                #[cfg(target_arch = "aarch64")]
+                {
+                    let _ = (cpu, publish);
+                    Ok(from.root)
+                }
+                #[cfg(not(target_arch = "aarch64"))]
+                {
+                    let _ = from;
+                    let v = ::irq::alloc_vector(cpu).ok_or(::irq::IrqError::NoVector)?;
+                    publish(v)?;
+                    Ok(v)
+                }
+            }
+            fn retire(&self, _: u32, old: ::irq::Place) {
+                #[cfg(not(target_arch = "aarch64"))]
+                ::irq::free_vector(old.cpu, old.root);
+                let _ = old;
+                RETIRED.fetch_add(1, SeqCst);
+            }
+        }
+        static FAKE: Fake = Fake;
+        fn thread(_: usize, _: &sched::Sleepable) {
+            RAN.fetch_add(1, SeqCst);
+            while !RELEASE.load(SeqCst) {
+                sched::yield_now();
+            }
+        }
+        if sched::online_cpus() < 2 {
+            return;
+        }
+        let s = cx();
+        let (first, second) = (hal::CpuId::BOOT, hal::CpuId(1));
+        let h = ::irq::install(
+            &FAKE,
+            0,
+            ::irq::Trigger::Level,
+            ::irq::Polarity::High,
+            first,
+            ::irq::Handler { name: "ktest-move", filter: None, thread: Some(thread), arg: 0 },
+        )
+        .expect("install");
+        let n = h.number();
+        let fire = |cpu, root| {
+            sched::spawn_on("ktest-fire", sched::Priority::KERNEL, Some(cpu), move |_| {
+                let irq = hal::irq::disable();
+                // SAFETY: interrupts are masked for as long as the token is
+                // used, as in the dispatcher.
+                let cx = unsafe { sched::IrqCx::assume() };
+                assert!(::irq::dispatch(root, &cx), "fake interrupt dispatched");
+                hal::irq::restore(irq);
+            })
+            .expect("spawn")
+            .join(&s);
+        };
+        let wait = |c: &AtomicU32, v: u32| {
+            let t0 = crate::time::now_ns();
+            while c.load(SeqCst) < v && crate::time::now_ns() - t0 < 1_000_000_000 {
+                crate::time::sleep_ns(&s, 1_000_000);
+            }
+            assert_eq!(c.load(SeqCst), v);
+        };
+        fire(first, h.root());
+        wait(&RAN, 1);
+        let unmasks = UNMASKS.load(SeqCst);
+        ::irq::bind(&s, n, Some(second), ::irq::Bind::Interrupt).expect("moved");
+        assert_eq!(UNMASKS.load(SeqCst), unmasks, "the move unmasked a line a thread holds");
+        assert_eq!(RETIRED.load(SeqCst), u32::from(cfg!(not(target_arch = "aarch64"))));
+        assert_eq!(::irq::bound_cpu(n), Some(Some(second)));
+        assert_eq!(::irq::ithread_cpu(n), Some(None));
+        RELEASE.store(true, SeqCst);
+        wait(&UNMASKS, unmasks + 1);
+        fire(second, h.root());
+        wait(&RAN, 2);
+        assert_eq!(::irq::last_cpu(n), Some(second));
+        wait(&UNMASKS, unmasks + 2);
+
+        REFUSE.store(true, SeqCst);
+        let root = h.root();
+        assert_eq!(
+            ::irq::bind(&s, n, Some(first), ::irq::Bind::Both),
+            Err(::irq::IrqError::NoVector)
+        );
+        assert_eq!((h.root(), ::irq::bound_cpu(n)), (root, Some(Some(second))));
+        assert_eq!(::irq::ithread_cpu(n), Some(None));
+        wait(&UNMASKS, unmasks + 3);
+
+        // Both its handlers removed at once, one's thread still running: the
+        // other's removal, the last, waits for it before the line goes.
+        fn other(_: usize, _: &sched::Sleepable) {}
+        let h2 = ::irq::install(
+            &FAKE,
+            0,
+            ::irq::Trigger::Level,
+            ::irq::Polarity::High,
+            first,
+            ::irq::Handler { name: "ktest-other", filter: None, thread: Some(other), arg: 0 },
+        )
+        .expect("install");
+        RELEASE.store(false, SeqCst);
+        fire(second, root);
+        wait(&RAN, 3);
+        let remove = |h: ::irq::Installed| {
+            sched::spawn("ktest-remove", sched::Priority::KERNEL, move |s| h.remove(s))
+                .expect("spawn")
+        };
+        let a = remove(h);
+        crate::time::sleep_ns(&s, 10_000_000);
+        let b = remove(h2);
+        crate::time::sleep_ns(&s, 10_000_000);
+        assert!(!DISCONNECTED.load(SeqCst), "the line went under a handler's thread");
+        RELEASE.store(true, SeqCst);
+        a.join(&s);
+        b.join(&s);
+        assert!(DISCONNECTED.load(SeqCst));
+    }
+}
+
 ktest! {
     fn irq_cascaded_inputs_dispatch_from_their_parent() {
         // A GPIO-like device: one parent input whose filter runs the

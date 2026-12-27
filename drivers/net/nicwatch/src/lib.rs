@@ -138,6 +138,8 @@ pub struct UpDown {
     up: AtomicBool,
     /// It went down since the thread last looked.
     dropped: AtomicBool,
+    /// Suspended: the chip stays off whatever the interface is.
+    asleep: AtomicBool,
 }
 
 impl Default for UpDown {
@@ -153,6 +155,7 @@ impl UpDown {
         Self {
             up: AtomicBool::new(true),
             dropped: AtomicBool::new(false),
+            asleep: AtomicBool::new(false),
         }
     }
 
@@ -170,7 +173,8 @@ impl UpDown {
     /// interface. The link is not to be believed meanwhile: it is about to go.
     #[must_use]
     pub fn pending(&self, off: bool) -> bool {
-        self.dropped.load(Ordering::Acquire) || off && self.up.load(Ordering::Acquire)
+        !self.asleep.load(Ordering::Acquire)
+            && (self.dropped.load(Ordering::Acquire) || off && self.up.load(Ordering::Acquire))
     }
 
     /// Whether the chip is to be stopped; asked once per down.
@@ -181,7 +185,23 @@ impl UpDown {
     /// Whether a chip that is `off` is to be started again.
     #[must_use]
     pub fn start(&self, off: bool) -> bool {
-        off && self.up.load(Ordering::Acquire)
+        off && self.up.load(Ordering::Acquire) && !self.asleep.load(Ordering::Acquire)
+    }
+
+    /// The device is being suspended: the caller stops the chip, and nothing starts it before
+    /// [`UpDown::wake`].
+    pub fn sleep(&self) {
+        self.asleep.store(true, Ordering::Release);
+    }
+
+    /// Whether it is suspended.
+    pub fn asleep(&self) -> bool {
+        self.asleep.load(Ordering::Acquire)
+    }
+
+    /// The device resumes: a chip whose interface is up is to be started ([`UpDown::start`]).
+    pub fn wake(&self) {
+        self.asleep.store(false, Ordering::Release);
     }
 }
 
@@ -253,6 +273,26 @@ mod tests {
         u.set(false);
         assert_eq!(act(&u, true), (false, false, true));
         assert!(!u.pending(true));
+    }
+
+    #[test]
+    fn a_suspended_chip_starts_only_once_awake_and_up() {
+        let u = UpDown::new();
+        u.sleep();
+        // Stopped for the suspend, it stays so through a down and an up.
+        assert!(!u.pending(true));
+        u.set(false);
+        u.set(true);
+        assert!(!u.pending(true));
+        assert!(!u.start(true));
+        u.wake();
+        assert!(u.pending(true));
+        assert_eq!(act(&u, true), (false, true, false));
+        // Down when it resumes, it stays off.
+        u.sleep();
+        u.set(false);
+        u.wake();
+        assert_eq!(act(&u, true), (false, false, true));
     }
 
     #[test]

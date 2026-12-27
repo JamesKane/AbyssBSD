@@ -200,6 +200,17 @@ impl Lab {
                 "\n1 packets received\r\n",
                 "ping the router",
             ),
+            // Not on stock FreeBSD, which runs these steps too.
+            step(
+                s(format!(
+                    "ping -f {router4} >/dev/null & for i in $(jot 40); do if uname -v | grep -q \
+                     AbyssBSD; then devctl suspend vtnet0 && devctl resume vtnet0 || break; fi; \
+                     sleep 0.1; done; kill -INT $!; wait; \
+                     ping -c 3 {router4} | grep -q ' 0.0% packet loss' && echo slept-$((6*7))-$i\n"
+                )),
+                "\nslept-42-40\r\n",
+                "vtnet0 suspended under traffic",
+            ),
             step(
                 s(format!(
                     "for i in $(jot 90); do ifconfig vtnet0 inet6 | grep -q 'inet6 {v6}' && break; \

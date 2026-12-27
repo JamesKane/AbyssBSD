@@ -346,9 +346,9 @@ type Change = (DeviceId, Option<DeviceId>, Option<(Ident, Arc<HidChild>)>);
 
 /// Loads or unloads `hidraw` (`kldload hidraw`, `kldunload hidraw`): each
 /// bus, in unit order, gets its child attached or detached, and the call
-/// returns once they are (as the module's load and unload do). A child is
-/// kept, unattached, for the next load. Returns whether it was loaded
-/// before.
+/// returns once they are (as the module's load and unload do). A child
+/// left without its driver would get it back when any module's drivers are
+/// offered. Returns whether it was loaded before.
 pub fn set_hidraw(s: &Sleepable, on: bool) -> bool {
     let was = HIDRAW.swap(on, Ordering::AcqRel);
     if was == on {
@@ -374,10 +374,14 @@ pub fn set_hidraw(s: &Sleepable, on: bool) -> bool {
         match (on, child, add) {
             (false, Some(c), _) => {
                 let name = m.nameunit(c, s);
-                if m.detach(c, DetachReason::Requested, s).is_ok()
-                    && let Some(n) = name
-                {
-                    m.log(format_args!("{n}: detached"));
+                if m.detach(c, DetachReason::Requested, s).is_ok() {
+                    if let Some(n) = name {
+                        m.log(format_args!("{n}: detached"));
+                    }
+                    m.delete_child(c, DetachReason::Parent, s);
+                    if let Some(r) = BUSES.lock().iter_mut().find(|r| r.node == node) {
+                        r.child = None;
+                    }
                 }
             }
             (true, Some(c), _) => {

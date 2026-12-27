@@ -182,7 +182,7 @@ impl Controller {
     fn admin_pass(&self, s: &Sleepable, c: &NvmeCommand, mut data: Data) -> Outcome {
         let mut cmd = command(c);
         let mut admin = loop {
-            let admin = self.admin.lock(s);
+            let admin = self.admin_awake(s);
             if self.failed.load(Ordering::Acquire) {
                 return aborted(data.unmap().into_vec());
             }

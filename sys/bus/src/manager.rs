@@ -27,7 +27,7 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use devtree::graph::{Edge, EdgeKind, Graph, Origin, Supply};
 use devtree::matching::Rank;
 use devtree::units::Units;
-use sched::lock::{LockClass, SxLock};
+use sched::lock::{LockClass, Mutex, SxLock};
 use sched::{Sleepable, WaitQueue};
 use sync::{Once, SpinLock};
 
@@ -47,12 +47,16 @@ use crate::types::{
 
 mod devctl;
 mod modules;
+mod power;
 
 pub use modules::{ModuleDrivers, RemoveError, intern};
 
 pub use devctl::DEFAULT_QUEUE as DEVCTL_DEFAULT_QUEUE;
 
 static TOPOLOGY: LockClass = LockClass::new("bus topology", 300);
+static CHANGING: LockClass = LockClass::new("bus change", 6);
+/// After [`CHANGING`], and before what a driver takes to resume.
+static RESETTING: LockClass = LockClass::new("bus reset", 7);
 
 struct Node {
     generation: u32,
@@ -108,6 +112,16 @@ struct Node {
     requester_hook: Option<Arc<dyn crate::iommu::RequesterHook>>,
     /// Its bus's way to make sure its DMA has stopped.
     quiesce_hook: Option<Arc<dyn crate::Quiesce>>,
+    /// What else its bus does for it.
+    child_ops: Option<Arc<dyn crate::ChildOps>>,
+    /// An operation has it: its binding is out ([`Manager::with_binding`]),
+    /// or it has none and may not get one ([`Manager::hold_detached`]).
+    in_use: bool,
+    /// Its driver has suspended (FreeBSD's `DF_SUSPENDED`).
+    suspended: bool,
+    /// It did not come back from a suspend or a reset: until its driver
+    /// detaches, nothing is asked of it.
+    lost: bool,
     /// Since it attached, the instance of a device that depends on it was
     /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
     /// grants it holds.
@@ -323,6 +337,27 @@ impl Topology {
         (!self.units.in_use(class, unit)).then(|| alloc::format!("{class}{unit}"))
     }
 
+    /// Whether node `index`, or one below it, does not let its driver go: the
+    /// driver says so, or the kernel owns the device. (A bus's detach fails if
+    /// a child's does, `bus_generic_detach`.) One whose driver is at work, and
+    /// cannot be asked, counts as unwilling.
+    fn refuses(&self, index: u32) -> bool {
+        let mut stack = alloc::vec![index];
+        while let Some(i) = stack.pop() {
+            let Some(n) = self.nodes.get(i as usize).and_then(Option::as_ref) else {
+                continue;
+            };
+            if n.adopted.is_some()
+                || n.in_use
+                || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err())
+            {
+                return true;
+            }
+            stack.extend(&n.children);
+        }
+        false
+    }
+
     fn attached(&self, index: u32) -> bool {
         self.nodes
             .get(index as usize)
@@ -338,6 +373,9 @@ impl Topology {
             return Supply::Settled;
         };
         match n.state {
+            // What an operation adds below it attaches once that is over, and
+            // nothing does below a suspended device, or a lost one.
+            NodeState::Attached if n.in_use || n.suspended || n.lost => Supply::Pending,
             NodeState::Attached => Supply::Attached,
             NodeState::Failed(_) | NodeState::Gone => Supply::Settled,
             NodeState::NotPresent if n.driver.is_none() => Supply::Settled,
@@ -352,6 +390,12 @@ pub struct Manager {
     /// [`Options::disabled_hint`].
     disabled_hint: fn(&str, u32) -> bool,
     topo: SxLock<Topology>,
+    /// Held across a rescan, suspend, resume or reset, which are one at a
+    /// time (FreeBSD holds `bus_topo_lock`).
+    changing: Mutex<()>,
+    /// Held while a bus resets suspended devices, and to resume one for its
+    /// detach. Taken after `changing`.
+    resetting: Mutex<()>,
     /// The device a kernel dump needs to the end: shut down after every other
     /// (docs/kernel/dumps.md §6).
     shutdown_last: SpinLock<Option<DeviceId>>,
@@ -493,6 +537,10 @@ pub fn init(
         requester: None,
         requester_hook: None,
         quiesce_hook: None,
+        child_ops: None,
+        in_use: false,
+        suspended: false,
+        lost: false,
         lent_to_kept: false,
     }));
     topo.graph.add_node(0);
@@ -504,6 +552,8 @@ pub fn init(
         .set(Manager {
             platform,
             topo: SxLock::new(&TOPOLOGY, topo),
+            changing: Mutex::new(&CHANGING, ()),
+            resetting: Mutex::new(&RESETTING, ()),
             shutdown_last: SpinLock::new(None),
             jobs: SpinLock::new(VecDeque::new()),
             jobs_q: WaitQueue::new(),
@@ -739,6 +789,10 @@ impl Manager {
                 requester: None,
                 requester_hook: None,
                 quiesce_hook: None,
+                child_ops: None,
+                in_use: false,
+                suspended: false,
+                lost: false,
                 lent_to_kept: false,
             };
             if index as usize == t.nodes.len() {
@@ -816,6 +870,10 @@ impl Manager {
             requester: None,
             requester_hook: None,
             quiesce_hook: None,
+            child_ops: None,
+            in_use: false,
+            suspended: false,
+            lost: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -980,6 +1038,10 @@ impl Manager {
             requester: o.requester,
             requester_hook: o.requester_hook,
             quiesce_hook: o.quiesce_hook,
+            child_ops: o.child_ops,
+            in_use: false,
+            suspended: false,
+            lost: false,
             lent_to_kept: o.lent_to_kept,
         };
         if index as usize == t.nodes.len() {
@@ -1204,6 +1266,128 @@ impl Manager {
     ) {
         if let Some(n) = self.topo.write(s).node_mut(id) {
             n.quiesce_hook = Some(hook);
+        }
+    }
+
+    /// Records what else `id`'s bus does for it.
+    pub(crate) fn set_child_ops(&self, s: &Sleepable, id: DeviceId, ops: Arc<dyn crate::ChildOps>) {
+        if let Some(n) = self.topo.write(s).node_mut(id) {
+            n.child_ops = Some(ops);
+        }
+    }
+
+    /// Whether the device `id` is there, by every bus above it
+    /// (`bus_child_present`).
+    pub(crate) fn child_present(&self, id: DeviceId, s: &Sleepable) -> bool {
+        let ops: Vec<_> = {
+            let t = self.topo.read(s);
+            let mut ops = Vec::new();
+            let mut at = t.node(id);
+            while let Some(n) = at {
+                ops.extend(n.child_ops.clone());
+                at = n
+                    .parent
+                    .and_then(|p| t.nodes.get(p as usize))
+                    .and_then(Option::as_ref);
+            }
+            ops
+        };
+        ops.iter().all(|o| o.present())
+    }
+
+    /// Runs `f` on the binding of `id`, an attached device, with the
+    /// topology lock free. Until it returns, another such operation on the
+    /// device and its detach wait, and what `f` adds below it does not
+    /// attach. `None` if it is not attached, or the kernel's own.
+    ///
+    /// `f` may change what is below the device, and must not touch the
+    /// device's own node or what is above it: their detach may be waiting
+    /// for this.
+    fn with_binding<R>(
+        &self,
+        id: DeviceId,
+        s: &Sleepable,
+        f: impl FnOnce(&mut dyn Bound) -> R,
+    ) -> Option<R> {
+        let mut binding = {
+            let mut t = self.topo_unused(id, s);
+            let n = t.node_mut(id)?;
+            if n.state != NodeState::Attached {
+                return None;
+            }
+            let b = n.binding.take()?;
+            n.in_use = true;
+            b
+        };
+        let r = f(&mut *binding);
+        let mut t = self.topo.write(s);
+        // Nothing deletes an attached node.
+        let n = t.node_mut(id).expect("a node in use");
+        n.binding = Some(binding);
+        n.in_use = false;
+        self.release_consumers(&mut t, id.index);
+        drop(t);
+        self.bump();
+        self.settled();
+        Some(r)
+    }
+
+    /// Detaches `id`, if it is attached, and keeps it from attaching until
+    /// [`Self::let_attach`]. Whether it was attached.
+    fn hold_detached(
+        &self,
+        id: DeviceId,
+        why: DetachReason,
+        s: &Sleepable,
+    ) -> Result<bool, DetachError> {
+        let mut had = false;
+        loop {
+            self.wait_settled(id, s);
+            {
+                let mut t = self.topo_unused(id, s);
+                let n = t.node_mut(id).ok_or(DetachError::NoSuchDevice)?;
+                match n.state {
+                    NodeState::Attached => {}
+                    NodeState::Attaching => continue,
+                    NodeState::Waiting(_) | NodeState::Detaching(_) => {
+                        return Err(DetachError::Busy);
+                    }
+                    _ => {
+                        n.in_use = true;
+                        return Ok(had);
+                    }
+                }
+            }
+            match self.detach(id, why, s) {
+                Ok(()) => had = true,
+                // Something else began meanwhile.
+                Err(DetachError::NotAttached) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Ends [`Self::hold_detached`].
+    fn let_attach(&self, id: DeviceId, s: &Sleepable) {
+        if let Some(n) = self.topo.write(s).node_mut(id) {
+            n.in_use = false;
+        }
+        self.settled();
+    }
+
+    /// The topology, for writing, once no operation has `id`.
+    fn topo_unused(&self, id: DeviceId, s: &Sleepable) -> sched::lock::WriteGuard<'_, Topology> {
+        loop {
+            // Read before looking, so one that ends after the look still
+            // wakes this.
+            let done = self.jobs_done.load(Ordering::Acquire);
+            let t = self.topo.write(s);
+            if !t.node(id).is_some_and(|n| n.in_use) {
+                return t;
+            }
+            drop(t);
+            self.idle_q
+                .wait_until(s, || self.jobs_done.load(Ordering::Acquire) != done);
         }
     }
 
@@ -1520,6 +1704,10 @@ impl Manager {
             requester: None,
             requester_hook: None,
             quiesce_hook: None,
+            child_ops: None,
+            in_use: false,
+            suspended: false,
+            lost: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -1543,7 +1731,8 @@ impl Manager {
     /// Chooses a driver for `id`, allocates its unit, and queues it if its
     /// suppliers are attached. Topology lock held.
     fn match_node(&self, t: &mut Topology, id: DeviceId) {
-        let Some(n) = t.node(id) else {
+        // One held detached is matched again after.
+        let Some(n) = t.node(id).filter(|n| !n.in_use) else {
             return;
         };
         let mut best: Option<(usize, Rank)> = None;
@@ -1935,7 +2124,13 @@ impl Manager {
                 power: Vec::new(),
                 faults: faults.as_mut(),
             };
-            let result = (decl.attach)(&mut cx);
+            // One that was lost asleep has its registers again first
+            // (`pci_driver_added`).
+            let ops = self.child_ops(id, s);
+            let result = match ops.map_or(Ok(()), |o| o.power_on(s)) {
+                Ok(()) => (decl.attach)(&mut cx),
+                Err(_) => Err(AttachError::Device("the device did not come back")),
+            };
             (result, cx.running, cx.power)
         };
         if let Some(f) = faults {
@@ -2271,17 +2466,21 @@ impl Manager {
     ) -> Result<(), DetachError> {
         // Take the binding out under the lock; the node becomes ours.
         let (binding, children, name, unit, provides, mut sysctl, driver) = {
-            let mut t = self.topo.write(s);
+            // A driver stops its device, which it can only reach awake.
+            let mut t = loop {
+                self.wake(id, s);
+                let t = self.topo_unused(id, s);
+                if !t.node(id).is_some_and(|n| n.suspended) {
+                    break t;
+                }
+            };
             let Some(n) = t.node(id) else {
                 return Err(DetachError::NoSuchDevice);
             };
             if n.state != NodeState::Attached {
                 return Err(DetachError::NotAttached);
             }
-            if why == DetachReason::Requested
-                && (n.adopted.is_some()
-                    || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err()))
-            {
+            if matches!(why, DetachReason::Requested | DetachReason::Reset) && t.refuses(id.index) {
                 return Err(DetachError::Busy);
             }
             let unit = n.unit.unwrap_or(0);
@@ -2290,6 +2489,7 @@ impl Manager {
             let n = t.node_mut(id).expect("checked above");
             n.state = NodeState::Detaching(why);
             let binding = n.binding.take();
+            n.lost = false;
             // No consumer finds its providers from now on.
             let provides = core::mem::take(&mut n.provides);
             let sysctl = n.sysctl.take();
@@ -2422,7 +2622,7 @@ impl Manager {
         let Some(n) = t.node_mut(id) else {
             return Err(AttachRequestError::NoSuchDevice);
         };
-        if !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) {
+        if !matches!(n.state, NodeState::NotPresent | NodeState::Failed(_)) || n.in_use {
             return Err(AttachRequestError::HasDriver);
         }
         n.declined.clear();
@@ -2453,7 +2653,8 @@ impl Manager {
 
     /// Removes a node that is not attached (and its subtree) from the tree.
     fn delete(&self, id: DeviceId, s: &Sleepable) {
-        let mut t = self.topo.write(s);
+        let mut t = self.topo_unused(id, s);
+        let mut gone = Vec::new();
         let mut stack = alloc::vec![id];
         while let Some(id) = stack.pop() {
             let Some(n) = t.node(id) else {
@@ -2477,10 +2678,13 @@ impl Manager {
                 pn.children.retain(|&c| c != id.index);
             }
             t.graph.remove_node(id.index);
-            t.nodes[id.index as usize] = None;
+            gone.extend(t.nodes[id.index as usize].take().and_then(|n| n.child_ops));
             t.free.push((id.index, id.generation.wrapping_add(1)));
         }
         drop(t);
+        for ops in gone {
+            ops.deleted();
+        }
         self.bump();
     }
 
@@ -2777,6 +2981,9 @@ impl Manager {
         let mut flags = if n.disabled.is_some() { 0 } else { df::ENABLED };
         if state == ds::ATTACHED {
             flags |= df::ATTACHED_ONCE;
+        }
+        if n.suspended {
+            flags |= df::SUSPENDED;
         }
         let f = Fields {
             nameunit: &nameunit,

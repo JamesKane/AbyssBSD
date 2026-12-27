@@ -34,6 +34,15 @@ pub struct Function {
     pub depth: u8,
 }
 
+impl Function {
+    /// Whether it has address registers and none has an address: a device
+    /// that came after the firmware gave addresses out.
+    #[must_use]
+    pub fn lacks_addresses(&self) -> bool {
+        self.bars.is_empty() && self.bad_bars.iter().any(|b| b.1 == BarError::Unassigned)
+    }
+}
+
 /// Why a bridge's buses were not followed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeProblem {
@@ -96,7 +105,29 @@ pub fn scan(
     last_slot: u8,
     depth: u8,
 ) -> Vec<Function> {
-    let mut out = Vec::new();
+    rescan(cfg, segment, bus, last_slot, depth, &[]).new
+}
+
+/// What [`rescan`] found.
+#[derive(Clone, Debug, Default)]
+pub struct Rescan {
+    /// The known functions that are still there.
+    pub kept: Vec<PciAddress>,
+    /// Functions that were not known.
+    pub new: Vec<Function>,
+}
+
+/// [`scan`] of a bus whose functions `known` may be in use: of those, only
+/// the header is read.
+pub fn rescan(
+    cfg: &dyn ConfigSpace,
+    segment: u32,
+    bus: u8,
+    last_slot: u8,
+    depth: u8,
+    known: &[PciAddress],
+) -> Rescan {
+    let mut out = Rescan::default();
     for slot in 0..=last_slot {
         let f0 = PciAddress {
             domain: segment,
@@ -118,10 +149,14 @@ pub fn scan(
                     None => continue,
                 }
             };
+            if known.contains(&addr) {
+                out.kept.push(addr);
+                continue;
+            }
             if let HeaderType::Unknown(_) = h.kind {
                 continue;
             }
-            out.push(probe(cfg, addr, h, depth));
+            out.new.push(probe(cfg, addr, h, depth));
         }
     }
     out

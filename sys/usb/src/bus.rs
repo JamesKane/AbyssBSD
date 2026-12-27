@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bus::{
     AttachCx, AttachError, DeviceId, Driver, DriverDecl, Ident, Ids, StartCx, StopCx, StopReason,
+    SuspendBy,
 };
 use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
@@ -332,6 +333,9 @@ impl core::fmt::Debug for Usbus {
 impl Driver for Usbus {
     const NAME: &'static str = "usbus";
     const IDS: Ids = Ids::Nexus(&["usbus"]);
+    /// The devices lose their addresses and maybe their power, so they are
+    /// taken for unplugged and found again (`usb_bus_suspend`).
+    const SUSPEND: SuspendBy = SuspendBy::Detaching;
 
     fn describe(_: &Ident) -> String {
         String::new()

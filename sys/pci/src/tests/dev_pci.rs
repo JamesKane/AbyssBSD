@@ -239,6 +239,9 @@ fn conf_reports_the_function_and_its_driver() {
     let cfg: &'static Shared = alloc::boxed::Box::leak(alloc::boxed::Box::new(regs));
     let child = PciChild {
         vpd: sync::Once::new(),
+        saved: sync::SpinLock::new(None),
+        away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {

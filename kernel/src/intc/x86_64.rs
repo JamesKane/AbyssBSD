@@ -238,6 +238,15 @@ fn pm_wait_tsc(ns: u64) -> Option<u64> {
     Some(arch::cpu::timestamp() - tsc0)
 }
 
+/// Interrupts a CPU at a device's vector, as the device would.
+fn send_vector(at: ::irq::Place) {
+    if let Some(dest) = hw_id(at.cpu).and_then(|id| u32::try_from(id).ok())
+        && let Ok(v) = u8::try_from(at.root)
+    {
+        apic::send_ipi(dest, v);
+    }
+}
+
 /// The I/O APICs, as one domain over global system interrupts.
 struct IoApicDomain;
 
@@ -294,6 +303,51 @@ impl ::irq::IrqDomain for IoApicDomain {
         ::irq::free_vector(cpu, root);
     }
 
+    /// `ioapic_assign_cpu`.
+    fn retarget(
+        &self,
+        gsi: u32,
+        _: ::irq::Place,
+        cpu: CpuId,
+        publish: &mut dyn FnMut(u32) -> Result<(), ::irq::IrqError>,
+    ) -> Result<u32, ::irq::IrqError> {
+        use ::irq::IrqError;
+        // The end of the last interrupt, which FreeBSD gives 100 us to
+        // arrive.
+        let until = crate::time::now_ns() + 1_000_000;
+        while Self::with(gsi, |io, pin| io.is_level(pin) && io.awaits_end(pin))
+            .ok_or(IrqError::NoSuchInput)?
+        {
+            if crate::time::now_ns() > until {
+                return Err(IrqError::Busy);
+            }
+            core::hint::spin_loop();
+        }
+        // The entry holds an 8-bit destination.
+        let dest = hw_id(cpu)
+            .and_then(|id| u8::try_from(id).ok())
+            .ok_or(IrqError::NoVector)?;
+        let vector = ::irq::alloc_vector(cpu).ok_or(IrqError::NoVector)?;
+        let v = u8::try_from(vector).map_err(|_| IrqError::NoVector)?;
+        if let Err(e) = publish(vector) {
+            ::irq::free_vector(cpu, vector);
+            return Err(e);
+        }
+        Self::with(gsi, |io, pin| io.redirect(pin, v, u32::from(dest)));
+        Ok(vector)
+    }
+
+    fn retire(&self, _: u32, old: ::irq::Place) {
+        ::irq::free_vector(old.cpu, old.root);
+    }
+
+    /// An edge on a masked pin is lost.
+    fn raise(&self, gsi: u32, at: ::irq::Place) {
+        if Self::with(gsi, |io, pin| !io.is_level(pin)) == Some(true) {
+            send_vector(at);
+        }
+    }
+
     fn mask(&self, gsi: u32) {
         Self::with(gsi, |io, pin| io.set_masked(pin, true));
     }
@@ -322,6 +376,20 @@ unsafe impl pci::msi::MsiPlatform for LapicMsi {
 
     fn release(&self, _: pci::PciAddress, cpu: CpuId, root: u32) {
         ::irq::free_vector(cpu, root);
+    }
+
+    fn move_to(
+        &self,
+        from: pci::PciAddress,
+        _: ::irq::Place,
+        cpu: CpuId,
+    ) -> Option<pci::msi::Moved> {
+        let (addr, data, root) = self.compose(from, cpu)?;
+        Some(pci::msi::Moved::Message { addr, data, root })
+    }
+
+    fn raise(&self, at: ::irq::Place) {
+        send_vector(at);
     }
 
     /// None: the interrupt address range is not DMA to DMAR or AMD-Vi

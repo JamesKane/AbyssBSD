@@ -128,6 +128,18 @@ pub(crate) const LOGGED_IN: &[Step] = &[
 /// device present and nothing configured, stock `devmatch` loads the test driver's module; and
 /// stock `kldxref` writes the installed modules' hints as `cargo xtask` did (docs/drivers/modules.md §8.2).
 pub(crate) const DEVMATCH: &[Step] = &[
+    // Stock `devctl` resets the controller of the disk the root is mounted from while files are
+    // written to it.
+    step(
+        "(cd /var/tmp && dd if=/dev/random of=r0 bs=1m count=16 2>/dev/null && touch busy && \
+         (i=0; while [ -e busy ]; do i=$((i+1)); cp r0 r1 && sync && cmp r0 r1 || touch bad; done; echo $i >rounds) & \
+         cd /var/tmp; while [ ! -e r1 ]; do sleep 1; done; \
+         for i in $(jot 10); do devctl reset nvme0 || touch bad; sleep 0.3; done; rm busy; \
+         while [ ! -s rounds ]; do sleep 1; done; \
+         [ ! -e bad ] && [ $(cat rounds) -gt 1 ] && rm r0 r1 rounds && echo reset-$((6*7)))\n",
+        "\nreset-42\r\n",
+        "devctl reset of the root disk's controller loses nothing",
+    ),
     step(
         "for i in $(jot 60); do kldstat -q -n ktest_edu.ko && break; sleep 1; done; \
          kldstat -q -n ktest_edu.ko && devinfo | grep -q edu0 && echo devmatch-$((6*7))\n",

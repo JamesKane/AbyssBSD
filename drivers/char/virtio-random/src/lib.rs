@@ -22,6 +22,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use abi::errno::Errno;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Gate, Ident, Ids, IrqLine, StartCx, StopCx,
     StopReason,
@@ -143,6 +144,7 @@ pub fn shared_line() -> Option<bool> {
 #[derive(Debug)]
 pub struct VtRnd {
     dev: Arc<VirtioDevice>,
+    features: u64,
     src: Arc<Source>,
     gate: Arc<Gate>,
     line: SpinLock<Option<IrqLine>>,
@@ -171,7 +173,8 @@ impl Driver for VtRnd {
         let dev = cx
             .bus_data_arc::<VirtioDevice>()
             .ok_or(AttachError::Decline)?;
-        dev.negotiate(0)
+        let features = dev
+            .negotiate(0)
             .map_err(|_| AttachError::Device("feature negotiation failed"))?;
         // Once a queue is set up the device may DMA: any failure from here
         // resets it before the memory goes.
@@ -196,6 +199,7 @@ impl Driver for VtRnd {
                 interrupts: AtomicU64::new(0),
             }),
             dev,
+            features,
             gate: Gate::shared(),
             line: SpinLock::new(line),
         })
@@ -211,6 +215,22 @@ impl Driver for VtRnd {
         SOURCES
             .lock()
             .push((Arc::clone(&self.gate), Arc::clone(&self.src)));
+        Ok(())
+    }
+
+    fn suspend(&self, s: &Sleepable) -> Result<(), Errno> {
+        // The lock is a reader's until its request is done.
+        self.src.queue.lock(s).vq.suspend();
+        self.dev.suspend();
+        Ok(())
+    }
+
+    fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
+        let mut q = self.src.queue.lock(s);
+        self.dev.resume(self.features).map_err(|_| Errno::EIO)?;
+        q.vq.restart().map_err(|_| Errno::EIO)?;
+        self.dev.ready();
+        q.vq.wake();
         Ok(())
     }
 
