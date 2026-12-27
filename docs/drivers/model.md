@@ -310,7 +310,31 @@ interrupts, so a warm reset finds no device still writing memory. So an IOMMU or
 stays up until its last consumer is down. The crash-dump device is shut down last
 ([dumps](../kernel/dumps.md)).
 
-Not built: system suspend and resume (they will use the same graph).
+**Suspend and resume** of one device (`devctl suspend`, `devctl resume`) use the graph too
+(`sys/bus/src/manager/power.rs`):
+
+- What is below the device, and what uses it, suspends first, and resumes after it. If one refuses,
+  those that did suspend are resumed.
+- For each, the bus keeps its registers, `Driver::suspend` stops it, its interrupt handlers are kept
+  from running, and the bus takes its power (`ChildOps::power_off`: D3 for a PCI function that is not
+  a bridge). Resume goes the other way.
+- A driver without `suspend` refuses (`EOPNOTSUPP`), and with it everything the device is below.
+- A driver with `SUSPEND = SuspendBy::Detaching` has its devices detached when their parent suspends;
+  they attach again once it has resumed. A USB bus does this, as FreeBSD's: its devices are taken
+  for unplugged and found again, so a file system on a USB disk does not survive it. This holds even if
+  the suspend is then refused by another device.
+- Nothing attaches below a suspended device. A detach resumes the device, and what it is below, first.
+- A device that does not come back, or whose parent did not, is reported and is lost: its driver fails
+  what waits (`Driver::lost`) and stays attached, but nothing touches the device or attaches below it.
+  Suspend, and a reset that keeps drivers, answer `ENXIO`; `devctl reset -d`, or a detach and attach,
+  tries again.
+- One rescan, suspend, resume or reset runs at a time.
+
+These drivers suspend: `nvme`, `ahci`, `hdac` with its codecs, `xhci`, `re`, `igc`, `bge`, `rge`, the
+PCI buses and bridges, and the virtio block, network, input and random devices.
+
+Not built: suspending the whole machine (ACPI S3, or idle in S0), and suspend in the graphics, IOMMU
+and other drivers.
 
 ### 6.4 Parallel attach
 
@@ -863,7 +887,7 @@ Subsystems send the notifications `devd`'s stock rules expect (`ACPI`, `IFNET`, 
 | `DEV_FREEZE`, `DEV_THAW` | Hold and release new attaches |
 | `DEV_GET_PATH` | Path by locator |
 | `DEV_RESET` | §13.3 |
-| `DEV_SUSPEND`, `DEV_RESUME` | Not built: answer `ENXIO`, `EINVAL` |
+| `DEV_SUSPEND`, `DEV_RESUME` | §6.3. `EBUSY` for a device already suspended, or below one that is; `EINVAL` to resume one that is not |
 
 Names resolve by nameunit, `pciD:B:S:F` or ACPI path. All changing requests need driver privilege.
 `/dev/devctl` is mode 0600, `/dev/devctl2` 0644.
@@ -937,18 +961,21 @@ A device is also reset from outside its driver (`DEV_RESET`), by its bus (`Child
   one of all behind it.
 - **The bus behind a PCI Express port** (`devctl reset pci1`) by taking the port's link down. Until the
   link is up again nothing below the port is touched (§10.3).
-- With `DEVF_RESET_DETACH` the drivers of the device and of all below it detach first, with reason
-  `Reset`; one that refuses makes it `EBUSY`. The device cannot attach until the reset is over.
+- The drivers of the device and of all below it are suspended first and resumed after (§6.3), so a
+  mounted disk goes on; one that does not suspend makes it `EOPNOTSUPP`.
+- With `DEVF_RESET_DETACH` they detach instead, with reason `Reset`; one that refuses makes it
+  `EBUSY`. The device cannot attach until the reset is over.
 - The bus keeps the registers PCI defines, for every function reset, and puts them back
   (`sys/pci/src/power.rs`). The messages of interrupts are written again from the interrupt domain's
   own copy, as an interrupt may move meanwhile.
-- A device that does not answer within a second stays without a driver (`ETIMEDOUT`).
+- One that does not answer within a second is reported (`ETIMEDOUT`). It stays without a driver if that
+  was detached; a suspended driver is told, and fails what waits.
 
 Not built: re-attaching so that published class objects stay.
 
 ## 14. Not built and open
 
-- System suspend and resume, wake interrupts.
+- Suspend and resume of the whole machine, wake interrupts.
 - Addresses for a PCI function the firmware gave none: a rescan logs and leaves out a function none
   of whose address registers has one.
 - PCIe hotplug and USB4 tunnels: needs a port-service driver, `_OSC` negotiation, sub-allocated bus

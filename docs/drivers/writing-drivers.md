@@ -211,6 +211,25 @@ Never cast addresses to pointers. Choose one:
   binding serializer is 400).
 - Leave `CONCURRENCY` at `Serialized` unless the driver is multi-queue and locks itself.
 
+### 4.4 Suspend and resume
+
+`Driver::suspend` and `Driver::resume` are optional; a driver without them refuses, and a reset of its
+device then needs `devctl reset -d`. The framework's part is in [model.md](model.md) §6.3.
+
+- When `suspend` returns, the device does no DMA, and nothing in the driver touches a register until
+  `resume`: not a thread, a timer, a sysctl, or a request that comes meanwhile. Set a flag under the lock
+  that guards the registers, and let each path look at it there. The framework keeps the interrupt
+  handlers from running.
+- Let what is under way finish, with a time limit, and refuse if it does not end. Requests that come
+  meanwhile wait in their queue. After an error the device goes on as before.
+- `resume` finds the device as after a reset, or as it was suspended. Set it up in full, and do not
+  rely on what attach did once: a chip may need to be woken, and a ring must start where the device
+  will.
+- If the device does not come back, fail what waits, so that nobody hangs, and return the error. A driver
+  with requests that wait does the same in `lost`, called instead of `resume` when the device or its
+  parent does not answer: it must not touch a register.
+- Add the device to the lists in `kernel/src/devctl.rs`'s tests if QEMU has it.
+
 ## 5. Workflow: porting a driver from FreeBSD
 
 The `new-driver` skill (`.claude/skills/`) holds the procedure.
