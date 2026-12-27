@@ -235,15 +235,22 @@ None is known to be a memory error that current code can reach unless stated.
 - Kernel code always runs with the kernel's GS base (see `trap.rs`). Each interrupt stack holds the per-CPU pointer above it for the paranoid entry.
 - Four interrupt stacks (16 KiB each, including `IST_DEBUG`) sit inside `CpuBlock` with no guard pages: an overflow runs into the next stack down, then the TSS, GDT and `CpuLocal`. The debug exception needs its own stack because `mov ss` before `syscall` delivers it in kernel mode on the user's stack pointer.
 - `nmi_enter` moves the interrupt stack pointer while the handler runs; a nested NMI is dropped.
+- Under page table isolation (`isolate.rs`) `rsp0` is the block's entry stack and stays so. `kernel_tables` maps the whole kernel whenever the isolated vectors are in use, as an NMI loads it at any moment: on a CPU started late from `load` on, on the boot CPU from `isolate::init_cpu` on; `set_tables` may be interrupted by one between its stores.
+
+### arch/x86_64/src/isolate.rs
+- `ON` and `PCID` are set once, by `enable`, before other CPUs and user mode run. `CR4.PCIDE` is set only while `CR3` has identifier 0 and after `CR4.PGE` is cleared; nothing sets `CR4.PGE` again.
+- `enter_space`'s root is the first of a pair (`USER_ROOT` apart), noted before it is loaded and with no preemption between.
+- Each flush of a user address marks identifier 1 to be dropped at the next return to user mode; kernel addresses need none, as what user mode's tables map of the kernel never changes.
 
 ### arch/x86_64/src/lib.rs
 - `kernel_hooks!` and the `extern "Rust"` block: the kernel binary defines each hook once with the declared signature; `hal_hooks` definitions are checked against `hal::*Fn`.
-- `Racy<T>` is `Sync` for any `T`: each use (`CPU0`, `IDT`) is written once on the boot CPU before interrupts or other CPUs and read-only after. It is `pub(crate)`, so the unbounded impl cannot leak.
+- `Racy<T>` is `Sync` for any `T`: each use (`CPU0`, `IDT`) is written on the boot CPU before interrupts or other CPUs and read-only after. It is `pub(crate)`, so the unbounded impl cannot leak.
 - `abyss_hal_load_debug` makes a `&[u64; 6]` over the first six of the `DEBUG_WORDS` (65) words it was given from a `[u64; 65]`.
 
 ### arch/x86_64/src/mmu.rs
 - `install_kernel_tables`, `with_tables`: the caller's root maps the running code, stack and
   data at the same addresses; TLB flushes (`invlpg`, CR4.PGE toggle) change no mapping.
+- `activate`'s root is a user space's, and under isolation the first of its two; `isolate` notes it before it is loaded.
 
 ### arch/x86_64/src/smp.rs
 - The trampoline blob and its patch offsets are bounded by symbols in one read-only section.
@@ -259,11 +266,13 @@ None is known to be a memory error that current code can reach unless stated.
 - `syscall` entry masks interrupts by SFMASK across `swapgs` and the stack switch; `sysretq` only for an untouched frame with user CS/SS and `rip < USER_END`.
 - Trap entry runs `cld`, then `clac` where the CPU has SMAP, so a handler (and a switch from it) does not run with SMAP off.
 - A fault in kernel mode resumes only at the fixup of its exact instruction; any other alignment check is fatal. Handlers run with AC clear; the interrupted value returns with the frame.
-- `IDT` is written once on the boot CPU; `NM_HANDLER` only holds a `fn() -> bool`.
+- `IDT` is written on the boot CPU before interrupts and other CPUs; `NM_HANDLER` only holds a `fn() -> bool`.
+- The isolated stubs touch only `.text.trap` and this CPU's block until `CR3` holds `kernel_tables`, and after it holds user mode's. A trap from user mode, or from either `iretq` that could not return there (`abyss_isolated_iretq`, and `abyss_iretq` for an NMI's return), copies its frame to the thread's kernel stack. The interrupt stacks' entry keeps the `CR3` it found in `r12` and puts it back. Both sets of stubs lie in one 64 KiB, so a half-written gate still names one of the two.
+- A second NMI within the few instructions after an NMI's `iretq` to user mode faulted (`rip` at the end of user memory) overwrites that frame on the NMI stack, and the fault is then fatal, with isolation or without.
 
 ### arch/x86_64/src/user.rs
 - `abyss_user_copy*`, `abyss_user_*32/64*`: every instruction touching memory has an `abyss_extable` entry whose fixup closes the SMAP window and returns "faulted"; they are leaf routines using only caller-saved registers. The caller checks the user range lies below `USER_END` and vouches for the kernel side. They sit in `.abyss_usercopy` on pages of their own (for speed, not safety).
-- `init_cpu`: SMEP, SMAP and FSGSBASE only where CPUID has them; STAR, LSTAR and SFMASK match the GDT and `abyss_syscall_entry`.
+- `init_cpu`: SMEP, SMAP and FSGSBASE only where CPUID has them; STAR, LSTAR and SFMASK match the GDT and `abyss_syscall_entry` (or its isolated twin). It is safe to call but has a rule: once on each CPU as it starts, interrupts masked, on the kernel's tables.
 - `tls2`/`set_tls2`: interrupts masked across `swapgs`...`swapgs`; an NMI between relies on the paranoid entry. `set_tls2`'s value is canonical and a user address.
 - `enter_user`: `frame.cs`/`ss` are the user selectors and `frame.vector` is not 2, 8 or 18 (those exits do not decide `swapgs` by the selector, so user mode could be entered on the kernel's GS).
 - `sigcode`/`test_program` slices are bounded by symbols in read-only data.
@@ -750,6 +759,7 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### kernel/src/main.rs
 - `Sleepable::assume` in `kmain` after it became a thread, interrupts on, no locks.
+- `mm::isolation::init`: once, on the boot CPU, interrupts masked, after `mm::init` and before `user::init_cpu`, other CPUs and any space.
 
 ### kernel/src/md.rs
 - `boot::phys_bytes` over the loader's memory disk: the range is boot data the loader's handoff names, RAM in the DMAP that the memory map keeps from the allocator and that is only read after boot.
@@ -777,6 +787,11 @@ None is known to be a memory error that current code can reach unless stated.
 ### kernel/src/mm/held.rs
 - A frame with a hold is not freed: `PageOps::free`, the one way an object's write-back page is freed, asks `held::defer`, and the last hold's end frees it. A hold begins only with the page mapped and the mapping table's lock held, on a page of an ordinary object (`Object::is_ordinary`), so before whoever frees it has taken the last mapping away (an address space going with its mappings takes no lock: its last reference orders the two). `HOLDS` is raised before a frame's count and lowered after it.
 
+### kernel/src/mm/isolation.rs
+- `init`: once on the boot CPU, before other CPUs and any space. The shared root's entries do not change after the first space has copied them (`TAKEN`), and its tables are never freed.
+- User mode sees what it must and no more because every write of a root entry in `lib/cpu/pt` goes through `link_table`, and because `.text.trap`, the IDT and each `CpuBlock` are whole pages that hold nothing else (`kernel.ld`, `align(4096)`).
+- Page-table frames are touched under `SHARED`'s lock, or are a new root nobody else has; the kernel test walks a running space's under that space's lock.
+
 ### kernel/src/mm/kmem.rs
 - A block from `alloc` is mapped read-write, page-aligned, a multiple of 4096, with any contents (zeroing is `alloc_zeroed`'s). Given to `free` with its size it has one owner: a slot of `KEPT` (moved only under that leaf lock), where it stays mapped, or the pending list.
 - A queued block is at least one mapped page and no one's, so its first bytes hold the list node; the list is push and take-all only (no ABA); `drain` reads a node before unmapping it.
@@ -786,6 +801,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Per-CPU page magazines: used only by their CPU, inside a critical section, never from an interrupt handler (`alloc_pages_for`/`free_pages` test `hal::interrupt::active()` first).
 - Page-table frames are RAM in the direct map, used under the lock of their table (the kernel map's, or `AddressSpace::tables`). No reference to the live kernel root is made without the kernel map's lock: a new space copies the kernel half through a raw pointer (`copy_kernel_half`).
 - `install_kernel_tables`: the new table maps image, direct map and console at the addresses in use.
+- `new_user_table`/`free_user_root`: under page table isolation a user root is a pair of frames, allocated and freed as one; whether it is on does not change once a space exists.
 - The `VmPage` array is frames `carve` reserved, never handed out again; every entry is written through the raw pointer before the slice is made.
 - Test kernels count, per frame below the top of RAM, the user page-table entries that map it and panic when a frame an object frees is still mapped. `/dev/mem`-style mappings are not counted.
 - `set_direct_map_cache`/`link_live`: the frames are the caller's alone; no type changes until every split is made; the cache flush follows the end of every CPU's use of the old translations (an empty second shootdown, since a CPU acknowledges before it flushes). A `/dev/mem` mapping that touched the frames before is not retyped.
@@ -803,7 +819,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `resolve` also returns device-object pages, which have no direct-map address: `debug_rw` and `peek` refuse a mapping with a device object in its chain.
 - A user mapping or another CPU may write a page during any kernel access, so pages are reached by address (`PageBytes`), never by slice, except a page nothing else has yet (`alloc_filled`).
 - `with_current`: the thread's space is always this type (`sched::set_address_space` is called only from `install`) and lives until the thread sets another. `install` is `unsafe`: the caller is not inside `with_current`'s closure or any borrow the scheduler lent. The tests' `enter`/`leave` helpers are safe wrappers called only from a test's top level.
-- `activate`: a root whose upper half is the kernel's (x86) or a lower-half table with its own ASID (arm64). `cred_entered` in `page_fault` only for a fault from user mode. `timestamp` takes the caller's `&Sleepable`.
+- `activate`: a root whose upper half is the kernel's (x86; under page table isolation the first of its pair) or a lower-half table with its own ASID (arm64). `cred_entered` in `page_fault` only for a fault from user mode. `timestamp` takes the caller's `&Sleepable`.
 - `place` is the only way from a program's address to a place in a space (it handles tagged addresses). The tagged-address setting is made before a space is first loaded and copied to a forked child before it runs.
 - `KernelPages::unmap` forwards to `revoke_all`, which takes each map lock and flushes before returning; its callers hold no map lock. `write_protect` does the same through `write_protect_all` and leaves the pages mapped for reading: it is not enough to free them.
 - `KernelPages` reservations: `claim` zeroes or copies the whole frame through the direct map on a frame only its caller knows; `free` takes only an unmapped page and keeps one a reservation covers out of the buddy allocator (test kernels panic otherwise); `user_page` takes reservations back only with preemption enabled. `alloc_combining` frames are in no object and no page table.
@@ -866,6 +882,7 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### kernel/src/smp/x86_64.rs
 - INIT goes to no CPU that runs: `in_number_order` gives each ID once, and none above `apic::max_id`, which would be cut to another's. The per-CPU block is zeroed and leaked (all-zero is valid for `CpuBlock`). The low trampoline pages are reserved and touched by one CPU until the start-up IPI, and rewritten only once the last CPU started has checked in.
+- Under isolation the block is in user mode's shared tables before the CPU starts; that it is leaked keeps those mappings valid.
 
 ### kernel/src/softclock.rs
 - The list links and `func` are touched only under `LIST`'s lock; a callout is

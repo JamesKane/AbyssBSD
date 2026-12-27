@@ -251,7 +251,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         Ok(words) if !words.is_empty() => format!("{profiler} {words}"),
         _ => profiler,
     };
-    let cmdline = format!("abyss.bench={suite}{profiler}");
+    let cmdline = format!("abyss.bench={suite} {NO_ISOLATION}{profiler}");
     // The multi-user suites boot the installed root, the profiler's
     // reports going to the serial console with the results.
     let multiuser_cmdline = format!("{MULTIUSER_CMDLINE}{profiler}");
@@ -619,7 +619,11 @@ fn prepare_image(dirs: &Dirs) -> Result<PathBuf> {
 
 /// The boot options of AbyssBSD's installed root, as the multi-user boot
 /// cases give them: both consoles, the serial one primary.
-const MULTIUSER_CMDLINE: &str = "boot_multicons=YES boot_serial=YES";
+const MULTIUSER_CMDLINE: &str = "boot_multicons=YES boot_serial=YES vm.pmap.pti=0";
+
+/// bhyve hides that the host's CPU needs no page table isolation, so both
+/// systems are told (docs/dev/performance.md §6).
+const NO_ISOLATION: &str = "vm.pmap.pti=0";
 
 /// Bumped whenever [`prepare_multiuser_image`] changes what it writes.
 const MULTIUSER_PERF_VERSION: &str = "1";
@@ -996,7 +1000,7 @@ pub(crate) fn cmd_ubench(mut args: Args) -> Result<()> {
         let disk = image::build_with(
             arch,
             opts,
-            "abyss.bench=p4 abyss.qemu_exit=1",
+            &format!("abyss.bench=p4 abyss.qemu_exit=1 {NO_ISOLATION}"),
             &[("usr/bench/ubench", bin.as_path())],
         )?;
         let mut all: BTreeMap<String, Vec<f64>> = BTreeMap::new();

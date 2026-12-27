@@ -220,6 +220,11 @@ pub fn send_nmi(dest: u32) {
     send_icr(dest, 0b100 << 8);
 }
 
+/// Sends an NMI to every other CPU.
+pub fn send_nmi_all_but_self() {
+    send_icr(0, (0b100 << 8) | (0b11 << 18));
+}
+
 /// Sends INIT to `dest` (SMP start-up).
 ///
 /// # Safety

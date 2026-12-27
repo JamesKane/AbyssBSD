@@ -734,6 +734,29 @@ const BOOT_CASES: &[BootCase] = &[
         devices: &["edu"],
     },
     BootCase {
+        name: "x86_64-pti",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        // Everything again with page table isolation, which QEMU's host may not need.
+        cmdline: "vm.pmap.pti=1",
+        // isa-debug-exit: (0x10 << 1) | 1.
+        pass_status: 33,
+        expect: &[
+            "isolation: user mode's page tables hold no kernel memory",
+            "of the kernel, PCID",
+        ],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["edu"],
+    },
+    BootCase {
         name: "aarch64",
         vmm: Vmm::Qemu,
         arch: Arch::Aarch64,

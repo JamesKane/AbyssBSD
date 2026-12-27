@@ -293,6 +293,9 @@ pub enum Declined {
 #[derive(Debug)]
 pub struct PageTable<F: Format> {
     root: PhysAddr,
+    /// A second root whose user half has the same entries, so the same
+    /// tables below them ([`Self::mirrored`]).
+    mirror: Option<PhysAddr>,
     max_leaf: PageSize,
     /// Tables out of use since their leaves became one large one, kept
     /// for demotions (`pmap_insert_pt_page`): the newest, whose first word
@@ -318,10 +321,37 @@ impl<F: Format> PageTable<F> {
         let root = mem.alloc_frame().ok_or(MapError::OutOfMemory)?;
         Ok(Self {
             root,
+            mirror: None,
             max_leaf,
             aside: None,
             _format: PhantomData,
         })
+    }
+
+    /// A user space's hierarchy with two roots, both the caller's zeroed
+    /// frames: what is mapped is mapped from either. The caller puts
+    /// different kernel entries in each (page table isolation), and frees
+    /// both.
+    #[must_use]
+    pub const fn mirrored(root: PhysAddr, mirror: PhysAddr, max_leaf: PageSize) -> Self {
+        Self {
+            root,
+            mirror: Some(mirror),
+            max_leaf,
+            aside: None,
+            _format: PhantomData,
+        }
+    }
+
+    /// Writes entry `i` of `table`, and of the second root if `table` is
+    /// the first.
+    fn link_table(&self, mem: &mut impl Memory, table: PhysAddr, i: usize, entry: u64) {
+        mem.frame(table)[i] = entry;
+        if table == self.root
+            && let Some(mirror) = self.mirror
+        {
+            mem.frame(mirror)[i] = entry;
+        }
     }
 
     /// A handle on an existing hierarchy rooted at `root`, for lookups and
@@ -330,6 +360,7 @@ impl<F: Format> PageTable<F> {
     pub const fn from_root(root: PhysAddr) -> Self {
         Self {
             root,
+            mirror: None,
             max_leaf: PageSize::Size4K,
             aside: None,
             _format: PhantomData,
@@ -402,7 +433,7 @@ impl<F: Format> PageTable<F> {
             let e = mem.frame(table)[i];
             table = if !F::is_valid(e) {
                 let next = mem.alloc_frame().ok_or(MapError::OutOfMemory)?;
-                mem.frame(table)[i] = F::table(next);
+                self.link_table(mem, table, i, F::table(next));
                 next
             } else if F::is_table(e, level) {
                 F::address(e, level)
@@ -437,7 +468,7 @@ impl<F: Format> PageTable<F> {
             let e = mem.frame(self.root)[i];
             if !F::is_valid(e) {
                 let next = mem.alloc_frame().ok_or(MapError::OutOfMemory)?;
-                mem.frame(self.root)[i] = F::table(next);
+                self.link_table(mem, self.root, i, F::table(next));
             } else if !F::is_table(e, Level::ROOT) {
                 return Err(MapError::AlreadyMapped(v));
             }
@@ -519,7 +550,7 @@ impl<F: Format> PageTable<F> {
                 }
             } else if create {
                 let next = mem.alloc_frame().ok_or(MapError::OutOfMemory)?;
-                mem.frame(table)[i] = F::table(next);
+                self.link_table(mem, table, i, F::table(next));
                 next
             } else {
                 return Ok(None);
@@ -1102,7 +1133,7 @@ impl<F: Format> PageTable<F> {
             let e = mem.frame(self.root)[i];
             if F::is_valid(e) && F::is_table(e, Level::ROOT) {
                 Self::free_below(mem, F::address(e, Level::ROOT), Level(3));
-                mem.frame(self.root)[i] = 0;
+                self.link_table(mem, self.root, i, 0);
             }
             v = match v.checked_add(span) {
                 Some(n) => n,
@@ -1407,6 +1438,38 @@ mod tests {
         pt.free_tables(&mut mem, VirtAddr::ZERO, 0x8000_0000_0000);
         assert_eq!(mem.freed, used - 1);
         assert_eq!(pt.frames_used(&mut mem), 1);
+    }
+
+    #[test]
+    fn a_second_root_follows_the_first_and_keeps_its_own_kernel_half() {
+        let mut mem = VecMemory::default();
+        let (root, second) = (mem.alloc_frame().unwrap(), mem.alloc_frame().unwrap());
+        let mut pt = PageTable::<x86_64::X86_64>::mirrored(root, second, PageSize::Size4K);
+        mem.frame(second)[300] = 0x1234;
+        let user = Attrs {
+            user: true,
+            global: false,
+            ..Attrs::KERNEL_RW
+        };
+        let other = PageTable::<x86_64::X86_64>::from_root(second);
+        // By either way of making a table, in two root entries.
+        let (a, b) = (VirtAddr::new(0x1000), VirtAddr::new(5 << 39));
+        pt.set(&mut mem, a, PhysAddr::new(0x7000), user).unwrap();
+        pt.map(&mut mem, b, PhysAddr::new(0x9000), 4096, user)
+            .unwrap();
+        for va in [a, b] {
+            let seen = other.translate(&mut mem, va);
+            assert!(seen.is_some());
+            assert_eq!(seen, pt.translate(&mut mem, va));
+        }
+        assert_eq!(mem.frame(root)[300], 0);
+        assert_eq!(mem.frame(second)[300], 0x1234);
+        // Gone from both before the tables are used for something else.
+        pt.clear(&mut mem, VirtAddr::ZERO, 1 << 47, |_, _| ());
+        pt.free_tables(&mut mem, VirtAddr::ZERO, 1 << 47);
+        assert_eq!(mem.frame(second)[0], 0);
+        assert_eq!(mem.frame(second)[5], 0);
+        assert_eq!(mem.frame(second)[300], 0x1234);
     }
 
     #[test]

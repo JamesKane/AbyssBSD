@@ -27,7 +27,8 @@ impl Paging for Mmu {
     type Format = pt::x86_64::X86_64;
 
     const USER_END: u64 = crate::user::USER_END;
-    /// Process-context identifiers are not used.
+    /// Process-context identifiers tell only the two sides of one space
+    /// apart (`isolate`).
     const TAGS: u16 = 0;
     const BROADCASTS: bool = false;
     const ROOT_HOLDS_KERNEL: bool = true;
@@ -73,6 +74,11 @@ impl Paging for Mmu {
 
     fn flush_all() {
         let cr4 = crate::cpu::cr4();
+        if cr4 & (1 << 7) == 0 {
+            // Nothing is global (`isolate`).
+            Self::flush_space(SpaceTag::SHARED);
+            return;
+        }
         // SAFETY: toggling CR4.PGE flushes the TLB and changes nothing else;
         // the caller stays on this CPU, whose CR4 this is.
         unsafe {
@@ -83,6 +89,9 @@ impl Paging for Mmu {
 
     #[inline]
     fn flush_page(va: VirtAddr) {
+        if va.get() < Self::USER_END {
+            crate::isolate::flush_user_side();
+        }
         // SAFETY: INVLPG only drops cached translations.
         unsafe { asm!("invlpg [{}]", in(reg) va.get(), options(nostack)) };
     }
@@ -99,14 +108,22 @@ impl Paging for Mmu {
     /// Loading CR3 serializes, and drops all that is not global.
     #[inline]
     unsafe fn activate(root: PhysAddr, _: SpaceTag, _: bool) {
-        // SAFETY: per the caller's contract, only the lower half changes.
-        unsafe { load(root.get()) };
+        // SAFETY: per the caller's contract, only the lower half changes, and
+        // `root` is a user space's.
+        unsafe {
+            crate::isolate::enter_space(root.get());
+            load(root.get());
+        }
     }
 
     #[inline]
     unsafe fn deactivate(kernel_root: impl FnOnce() -> PhysAddr) {
+        let root = kernel_root().get();
         // SAFETY: per the caller's contract.
-        unsafe { load(kernel_root().get()) };
+        unsafe {
+            crate::isolate::leave_space(root);
+            load(root);
+        }
     }
 
     #[inline]
@@ -119,6 +136,7 @@ impl Paging for Mmu {
     /// toggle, which flushes those too).
     #[inline]
     fn flush_space(_: SpaceTag) {
+        crate::isolate::flush_user_side();
         // SAFETY: reloading the current root changes no mapping, and it
         // still is the current one: the caller is not preempted.
         unsafe { load(crate::cpu::cr3()) };

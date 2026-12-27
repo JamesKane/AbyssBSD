@@ -966,13 +966,7 @@ impl AddressSpace {
     }
 
     fn with_map(map: VmMap) -> Result<Arc<Self>, SpaceError> {
-        let mut frames = Frames;
-        let table = PageTable::<Format>::new(&mut frames, pt::PageSize::Size4K)
-            .map_err(|_| SpaceError::OutOfMemory)?;
-        if Mmu::ROOT_HOLDS_KERNEL {
-            // The kernel's half: the same root entries, so the same tables.
-            super::copy_kernel_half(table.root());
-        }
+        let table = super::new_user_table().ok_or(SpaceError::OutOfMemory)?;
         let space = Arc::new(Self {
             map: Mutex::new(&MAP_LOCK, map),
             tables: SpinLock::new(table),
@@ -2200,6 +2194,14 @@ impl AddressSpace {
         self.tables.lock().translate(&mut Frames, va).map(|t| t.pa)
     }
 
+    /// Runs `f` with the root of its tables, which stay as they are
+    /// meanwhile.
+    #[cfg(all(feature = "ktest", target_arch = "x86_64"))]
+    pub(super) fn with_root<R>(&self, f: impl FnOnce(PhysAddr) -> R) -> R {
+        let tables = self.tables.lock();
+        f(tables.root())
+    }
+
     /// The leaf that maps `va`, with its attributes.
     #[cfg(feature = "ktest")]
     pub(crate) fn leaf(&self, va: VirtAddr) -> Option<pt::Translation> {
@@ -2250,7 +2252,7 @@ impl Drop for AddressSpace {
             assert!(!table.has_aside(), "tables set aside outlived mappings");
         }
         table.free_tables(&mut frames, VirtAddr::ZERO, USER_END);
-        pt::Memory::free_frame(&mut frames, table.root());
+        super::free_user_root(table.root());
         free_tag(self.tag);
         // Its System V segments are detached (`shmexit`).
         crate::sysv::shm_exited(core::mem::take(self.sysv_shm.get_mut()));

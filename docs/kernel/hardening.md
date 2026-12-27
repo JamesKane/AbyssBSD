@@ -41,15 +41,41 @@ Read from stock FreeBSD on the reference machines:
 | `machdep.mitigations.flush_rsb_ctxsw` | 1 | 1: the return stack buffer is filled on every switch where the CPU has SMEP (`arch/x86_64/src/context.rs`); tunable `machdep.mitigations.cpu_flush_rsb_ctxsw` |
 | `ibrs.active` | 0 | 0, read-only; no code to enable it |
 | `ssb`, `mds`, `taa`, `rngds`, `zenbleed` | off or not applicable | not built |
-| `vm.pmap.pti` | 0 (1 in a bhyve guest, which hides `RDCL_NO`; the performance harness sets 0) | 0, read-only; no page-table isolation |
+| `vm.pmap.pti` | 0 (1 in a bhyve guest, which hides `RDCL_NO`; the performance harness sets 0) | The same, by the same rule (§3.1) |
+
+On the Dell OptiPlex 3060 (i3-8100T) stock has `vm.pmap.pti` 1 and the rest as above, but for `rngds`, which the
+processor's microcode mitigates by itself.
 
 The Orange Pi 6 Plus (Cortex-A720/A520): stock applies no mitigation (its firmware calls are for
 Cortex-A57/A72/A73/A75, ThunderX2 and CPUs without SSBS), and neither does AbyssBSD.
 
-**Consequence.** On a CPU that needs page-table isolation (Intel before the `RDCL_NO` generations,
-including the Mac Pro 2013's Ivy Bridge-EP), stock turns it on and AbyssBSD cannot: a user program can
-read kernel memory through Meltdown. MDS buffer clearing cannot be turned on either. Both are in
+**Consequence.** MDS buffer clearing, which stock leaves off, cannot be turned on. It is in
 [deviations.md](../overview/deviations.md). Sysctl captures are in `tests/corpus/*/freebsd/`.
+
+### 3.1 Page table isolation (amd64)
+
+A CPU open to Meltdown lets a user program read whatever its page tables map, the kernel's pages too. So user mode runs
+on tables without them (`arch/x86_64/src/isolate.rs`, `kernel/src/mm/isolation.rs`).
+
+- **When.** As FreeBSD's `pti_get_default`: on, but for AMD's and Hygon's CPUs and those that report `RDCL_NO`. That is
+  the Dell and the Mac Pro 2013 (Ivy Bridge-EP) of our machines, and bhyve guests on Intel. The tunable `vm.pmap.pti`
+  decides if it is set, and the sysctl of that name says what was decided.
+- **Two roots.** A space's root is a pair of frames. Both have the same user half (`pt::PageTable::mirrored` writes each
+  root entry to both). The first has the kernel's half. The second has only the entry code (`.text.trap`, on pages of
+  its own), the IDT, and each CPU's `CpuBlock`: its `GS` data, GDT, TSS and interrupt stacks. These are mapped at the
+  addresses they have in the kernel, so a program that can read them learns where the kernel is.
+- **Entry and exit.** The IDT and `LSTAR` point at a second set of stubs, so a CPU that needs no isolation runs the
+  same code as without it, plus one test on the way out of a trap. A trap from user mode arrives on the CPU's small entry
+  stack, loads the kernel's tables, and moves its frame to the thread's stack; the way out does the reverse. NMI, machine
+  check, double fault and debug exceptions can come while either tables are loaded: they save `CR3` and put it back.
+- **No global translations.** `CR4.PGE` is off, as they would outlive the switch.
+- **PCID.** Where the CPU has it, the two sides are identifiers 0 and 1 and keep their translations across the switch. A
+  flush of user pages also marks the CPU's next return to user mode to drop all of identifier 1. Without PCID each
+  switch drops everything.
+
+The boot case `x86_64-pti` runs every kernel test with it on. The kernel test `user_tables_hold_no_kernel_memory`
+looks at what a running program's second root maps, and that the CPU uses it.
+`nmis_during_system_calls_harm_nothing` has NMIs land all over the entry code.
 
 ## 4. Compiler protections
 
