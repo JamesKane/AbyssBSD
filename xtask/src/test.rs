@@ -2759,7 +2759,12 @@ fn boot(
     let secs = std::env::var("ABYSS_BOOT_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(if usb { 900 } else { 600 });
+        .unwrap_or(match (case.arch, usb) {
+            // ZFS's checksums and `fsx` on it are slower still there.
+            (Arch::Riscv64, _) => 1800,
+            (_, true) => 900,
+            (_, false) => 600,
+        });
     let run = vm.run_captured(Duration::from_secs(secs), &log, verbose)?;
     let text = std::fs::read_to_string(&log).unwrap_or_default();
     let verdict = match run.outcome {
