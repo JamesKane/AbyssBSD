@@ -644,9 +644,18 @@ board-specific names resolved from firmware identity.
 
 Drivers cannot issue SMC or HVC calls. The kernel grants each needed call as a narrow conduit with a
 fixed argument shape (`kernel/src/firmware_call.rs`), checking that any memory named overlaps no
-kernel-usable RAM. Today there is one: the Sky1 power-domain SCMI call (`sky1_pd`).
+kernel-usable RAM. There are two:
 
-Not built: general `FirmwareCall` grants and a secure-monitor provider for calls that take memory.
+- The Sky1 power-domain SCMI call (`sky1_pd`).
+- Qualcomm's secure world (`qcom_scm`, `platform/qualcomm/scm`): whether the firmware has a call or can
+  start a processor, and the start of a processor with a signed image. The start is one grant that makes
+  its three calls in their order. An image is linked to addresses that may be ordinary RAM, so the firmware
+  must hear where the image is before it takes that memory over; a driver cannot ask for the last step
+  alone. The kernel copies the metadata to memory of its own, and takes only a load address that the
+  firmware map reserves and the kernel does not map (a processor's memory must not be read even
+  speculatively). Once the last call was made there is no second start until a reset. Stopping a processor is not offered: without a handshake it hangs the machine.
+
+Not built: general `FirmwareCall` grants, and calls with more than four arguments.
 
 ## 9. Classes and publications
 

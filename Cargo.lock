@@ -454,7 +454,9 @@ dependencies = [
  "panthor-driver",
  "pchtherm",
  "pci",
+ "qcom-adsp",
  "qcom-sc8280xp",
+ "qcom-scm",
  "re",
  "rge",
  "rts5453",
@@ -1070,6 +1072,8 @@ dependencies = [
  "plain",
  "process",
  "pt",
+ "qcom-adsp",
+ "qcom-scm",
  "random",
  "regs",
  "rge",
@@ -1517,6 +1521,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "qcom-adsp"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "acpi",
+ "aml",
+ "bus",
+ "devtree",
+ "qcom-scm",
+ "regs",
+ "sched",
+ "sync",
+ "sysctl",
+]
+
+[[package]]
 name = "qcom-sc8280xp"
 version = "0.0.0"
 dependencies = [
@@ -1525,6 +1545,16 @@ dependencies = [
  "acpi-tables",
  "aml",
  "devtree",
+]
+
+[[package]]
+name = "qcom-scm"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "devtree",
+ "sched",
+ "sync",
 ]
 
 [[package]]

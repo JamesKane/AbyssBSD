@@ -76,12 +76,13 @@ residency); cluster D4 `0x40` and DRIPS `0xC300` compose C4 = `0x40000044`, C5 =
 start the ADSP. **Never enable the PMIC LPG** (Linux `pmc8280c_lpg`): a PWM driver would fight the ADSP and wind the fan to
 100%.
 
-ADSP start (Linux's `qcom_q6v5_pas`/`mdt_loader`), ACPI `\_SB.ADSP` (`QCOM061B`, only an IRQ), after root mount and SCM:
+ADSP start, ACPI `\_SB.ADSP` (`QCOM061B`, only an IRQ), after root mount and SCM:
 carveout `0x86c00000` (32 MB, reserved by UEFI), PAS id 1: `init_image` (ELF header + hash segment), `mem_setup` for the
 relocatable image (linked `0x86a00000`–`0x88a00000`), copy 24 loadable segments, `auth_and_reset`. No RPMh votes, SMP2P or
 GLINK needed for the fan. Firmware `qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn` (linux-firmware, `LICENSE.qcom`,
 `ADSP.HT.5.6.c2-00037-MAKENA-1`; too big for firmware(9)'s 8 MB cap as a raw file). The driver must not detach while the
-ADSP runs ([lessons.md §2](lessons.md#2-things-that-panic-or-hang)). Fan mode and duty are reachable over GLINK
+ADSP runs ([lessons.md §2](lessons.md#2-things-that-panic-or-hang)). AbyssBSD's drivers are `qcom_scm` and `qcom_adsp`
+(`platform/qualcomm/{scm,adsp}`); the image goes to `/boot/firmware/` under its linux-firmware name. Fan mode and duty are reachable over GLINK
 `RADXA_SVC_ADSP_APPS`.
 
 ## 6. Power profiles

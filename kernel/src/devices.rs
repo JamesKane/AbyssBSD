@@ -167,6 +167,13 @@ unsafe impl Platform for KernelPlatform {
 
 static PLATFORM: KernelPlatform = KernelPlatform;
 
+/// Whether `[pa, pa + len)` overlaps a range drivers may not map, the console's framebuffer
+/// included ([`Platform::sensitive`]).
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn is_sensitive(pa: u64, len: u64) -> bool {
+    PLATFORM.sensitive(pa, len)
+}
+
 /// `nexus0`, the platform root firmware buses attach under.
 static NEXUS: sync::Once<bus::DeviceId> = sync::Once::new();
 

@@ -69,3 +69,43 @@ fn the_agents_are_the_devicetrees() {
     let reg = format!("reg = <0x00 {small:#x} 0x00 {len:#x} 0x00 {big:#x} 0x00 {len:#x}>;");
     assert!(dts.contains(&reg), "{reg}");
 }
+
+/// The audio DSP gets the devicetree's memory, and only the board whose maker signed the
+/// firmware gets its name.
+#[test]
+fn the_audio_dsp() {
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let adsp = i
+        .lookup(&aml::AmlPath::parse("\\_SB.ADSP").unwrap())
+        .unwrap();
+    let extra = PLATFORM
+        .extract(&mut i, &mut h, &[adsp])
+        .description
+        .extra_memory;
+    let [memory] = extra.as_slice() else {
+        panic!("one range: {extra:?}");
+    };
+    assert_eq!(
+        (memory.device, memory.base, memory.len),
+        (adsp, 0x86c0_0000, 0x200_0000)
+    );
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    let node = dts.split("\tadsp-region@86c00000 {").nth(1).unwrap();
+    let node = node.split('}').next().unwrap();
+    assert!(
+        node.contains("reg = <0x00 0x86c00000 0x00 0x2000000>;"),
+        "{node}"
+    );
+
+    let mut id = identity();
+    assert!(PLATFORM.properties(&id).is_empty());
+    id.system.maker = "Radxa Computer Co., Ltd.".into();
+    id.system.product = "Radxa Dragon Q8B".into();
+    let [name] = PLATFORM.properties(&id) else {
+        panic!("one property");
+    };
+    let acpi_platform::PropertyValue::String(path) = name.value else {
+        panic!("a string");
+    };
+    assert!(dts.contains(path));
+}
