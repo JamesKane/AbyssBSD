@@ -45,12 +45,20 @@ pub const CTL_SRST: u8 = 1 << 0;
 pub const CTL_RUN: u8 = 1 << 1;
 /// `SD_CTL0`: interrupt on buffer completion.
 pub const CTL_IOCE: u8 = 1 << 2;
+/// `SD_CTL0`: interrupt on a FIFO error.
+pub const CTL_FEIE: u8 = 1 << 3;
+/// `SD_CTL0`: interrupt on a descriptor error.
+pub const CTL_DEIE: u8 = 1 << 4;
 /// `SD_STS`: a buffer with the interrupt flag completed.
 pub const STS_BCIS: u8 = 1 << 2;
 /// `SD_STS`: FIFO error.
 pub const STS_FIFOE: u8 = 1 << 3;
 /// `SD_STS`: descriptor error.
 pub const STS_DESE: u8 = 1 << 4;
+/// `SD_STS`: every event an interrupt tells of; a write of 1 clears each.
+pub const STS_EVENTS: u8 = STS_BCIS | STS_FIFOE | STS_DESE;
+/// `SD_CTL0`: all of its interrupts.
+pub const CTL_INTERRUPTS: u8 = CTL_IOCE | CTL_FEIE | CTL_DEIE;
 /// `SD_STS`: the FIFO is ready.
 pub const STS_FIFORDY: u8 = 1 << 5;
 /// `SD_CTL2`: a bidirectional stream carries output.
@@ -204,6 +212,16 @@ pub const fn get_power_state(cad: u8, nid: u8) -> u32 {
 #[must_use]
 pub const fn get_pin_sense(cad: u8, nid: u8) -> u32 {
     crate::verb::verb12(cad, nid, 0xf09, 0)
+}
+
+/// Set Unsolicited Response: the pin reports changes with `tag` (0 to 63), or reports none.
+#[must_use]
+pub const fn set_unsolicited(cad: u8, nid: u8, tag: Option<u8>) -> u32 {
+    let payload = match tag {
+        Some(t) => 0x80 | t & 0x3f,
+        None => 0,
+    };
+    crate::verb::verb12(cad, nid, 0x708, payload)
 }
 
 /// Pin sense: a display is connected.
@@ -470,6 +488,8 @@ mod tests {
         assert_eq!(set_pin_control(0, 3, PIN_OUT_ENABLE), 0x0037_0740);
         assert_eq!(get_pin_sense(0, 3), 0x003f_0900);
         assert_eq!(set_connection_select(0, 4, 1), 0x0047_0101);
+        assert_eq!(set_unsolicited(0, 0x15, Some(0x15)), 0x0157_0895);
+        assert_eq!(set_unsolicited(0, 0x15, None), 0x0157_0800);
         assert_eq!(set_hdmi_dip_xmit(0, 3, 0xc0), 0x0037_32c0);
         assert_eq!(set_hdmi_dip_data(0, 3, 0x84), 0x0037_3184);
         assert_eq!(set_input_amp(0, 2, 1, 0x20), 0x0023_7120);

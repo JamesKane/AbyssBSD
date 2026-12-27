@@ -255,14 +255,18 @@ Dell's codec dumps (`tests/corpus/x870e/freebsd/*-full.txt`) and compare with wh
 the model to the codec (only changes, after attach) and makes one `pcm` per sound device named. Each HDMI or
 DisplayPort start programs the channel slots, count and audio info frame, as `hdaa_audio_setup`.
 
-- **Polled, no interrupts.** A thread runs the cycle from each stream's link position every 4 ms while running (output
-  kept 40 ms ahead; hardware buffer 16 KiB in four fragments, where FreeBSD uses 512 bytes with an interrupt per block).
-  Jack pins are polled every 250 ms; a change goes through `presence`, moves the recording source, logs when verbose and
-  queues `SND CONN`.
+- **Streams run on interrupts.** The hardware buffer is 16 KiB in 1024-byte blocks (256 frames) and interrupts at the end
+  of each; the filter wakes the device's thread, which runs the cycle from the link position and keeps output 40 ms
+  ahead. The thread also wakes after 20 ms without an interrupt. Messages are used unless the controller is one of
+  FreeBSD's exceptions, else its pin; with neither, or with `dev.hdac.N.polling=1`, the thread looks every 4 ms.
+- **Jacks report themselves** by unsolicited response, which wakes the function group's thread. The headphone redirection
+  pin is polled every 250 ms if it cannot report, and every jack while the controller is polled. A change goes through
+  `presence`, moves the recording source, logs when verbose and queues `SND CONN`. QEMU's codec has no jack events, and
+  the interrupt path has not run on hardware yet.
 - Channels are fixed at 48 kHz, 16-bit stereo (feeders convert); the channel matrix is not reported. Streams are
   allocated per device as `hdac_stream_alloc`, so devices play concurrently.
-- The `dev.hdaa` pin configuration, quirk, `gpio_config` and `reconfig` values are read-only; `dev.hdac.N.polling` and
-  `pindump` do not exist.
+- The `dev.hdaa` pin configuration, quirk, `gpio_config` and `reconfig` values are read-only; `dev.hdac.N.pindump`
+  does not exist.
 - On the X870E, `sndstat` (eleven devices), all mixers, `dev.hdaa` and `dev.pcm` match stock. Analog output was heard and
   captured by cable. The front headphone jack is silent on stock FreeBSD too (the board's front panel).
 - On the Dell the front headphone jack is a deliberate difference: firmware groups it with the internal speaker, stock
@@ -272,7 +276,7 @@ DisplayPort start programs the channel slots, count and audio info frame, as `hd
   `write` fail with `EBUSY`, as when FreeBSD's `chn_start` fails, but only after about 100 ms: a stream is let go by its
   device's thread, a moment after the close. The channel works again once a stream is free; FreeBSD's is dead until it is
   closed.
-- The response ring's status is cleared with each command, although no interrupt is used: QEMU's controller stops
+- The response ring's status is cleared with each command, although commands are polled: QEMU's controller stops
   answering after `RINTCNT` responses otherwise. The Sky1's cannot be cleared and is left alone.
 - On the Mac Pro the firmware leaves the codec's first general purpose pin an output at 0. FreeBSD sets that pin on the
   MacBook Airs with this codec (`HDAA_GPIO_SET(0)`) and has no row for the Mac Pro; `gpio_for` sets it there too, after
@@ -334,7 +338,8 @@ are so far under FreeBSD's that what each side does should be checked before tru
 | `IoCycleCx`, graph snapshots, device clock rate estimate, adaptive period (§4.3) | |
 | Exclusive and bit-perfect streams (C9); equalizer processing | |
 | `kqueue` for graph changes; `_umtx_op` wake; client library (§6) | |
-| HD Audio interrupts; wider channel formats; idle power | Runtime power management |
+| HD Audio interrupts and jack events on real controllers | The machines |
+| Wider channel formats; idle power | Runtime power management |
 | USB Audio Class 2, 24-bit, feature-unit volume | |
 | Sky1 DisplayPort audio and its jack sensing (specification 02 §2.2.6) | The board |
 | Raw MIDI and the USB MIDI class driver | A USB MIDI keyboard for the check |

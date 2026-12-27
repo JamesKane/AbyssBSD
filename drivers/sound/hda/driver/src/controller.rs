@@ -4,9 +4,9 @@
 //! and sends their verbs one at a time, polled as FreeBSD's
 //! `hdac_send_command` does.
 //!
-//! Streams, the DMA position buffer, and interrupts (unsolicited responses,
-//! the response-count interrupt) wait for the sound engine; with
-//! `INTCTL` left at zero the controller raises none.
+//! Its interrupt says that a stream has moved a block, or that responses
+//! came nobody asked for ([`crate::events`]). Without one, or with
+//! `dev.hdac.N.polling` set, the threads it would wake look for themselves.
 //!
 //! Two attachments share it: `hdac` on PCI, and `hdac` on ACPI for the CIX
 //! Sky1's controller (`CIXH6020`, clean-room `sky1-audio` specification 02),
@@ -25,19 +25,23 @@ use alloc::vec::Vec;
 
 use bus::provider::{ClockHandle, Micros, ResetHandle};
 use bus::{
-    AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
+    AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, Resource, StartCx, StopCx,
+    StopReason,
 };
 use devtree::ids::AcpiId;
 use devtree::ids::PciId;
+use hda::intr::{self, Pending};
 use hda::reg::{self, Caps};
 use hda::stream;
 use hda::verb;
-use pci::bus::PciChild;
+use irq::Filter;
+use pci::bus::{Messages, PciChild};
 use regs::Bytes;
-use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
+use sched::{IrqCx, Sleepable};
 use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag, FixedWindow};
 
+use crate::events::{Ear, Events, Signal};
 use crate::names;
 
 static RING_LOCK: LockClass = LockClass::new("hdac ring", 500);
@@ -45,6 +49,9 @@ static RING_LOCK: LockClass = LockClass::new("hdac ring", 500);
 /// A command that gets no response within this many 10 us polls timed out
 /// (`hdac_send_command`: 100 ms).
 const POLLS: u32 = 10_000;
+/// The most rounds one interrupt takes: events that come faster are not
+/// real.
+const ROUNDS: u32 = 64;
 
 /// The command and response rings, and where each stands.
 struct Rings {
@@ -54,9 +61,6 @@ struct Rings {
     rirb_size: u16,
     corb_wp: u16,
     rirb_rp: u16,
-    /// Unsolicited responses that arrived while a command waited. They
-    /// are counted and dropped until the sound engine can take them.
-    unsolicited: u32,
 }
 
 /// Which controller it is, for what differs from the specification.
@@ -137,6 +141,7 @@ impl Regs {
     /// least 100 us, and, if `wakeup`, takes it out again and waits for the
     /// codecs' own reset (521 us at least).
     fn reset(&self, streams: usize, wakeup: bool) -> Result<(), &'static str> {
+        self.write32(reg::INTCTL, 0);
         for i in 0..streams {
             self.write32(reg::SD_BASE + i * reg::SD_STEP, 0);
         }
@@ -178,12 +183,12 @@ impl Regs {
     }
 }
 
-/// One controller: its registers and rings. The codecs' drivers reach it
-/// through [`Link`]s that hold it weakly, so detaching the controller
-/// never waits on them.
 /// A stream's descriptor list and data.
 type Buffer = (Arc<DmaCoherent<u32>>, Arc<DmaCoherent<u8>>);
 
+/// One controller: its registers and rings. The codecs' drivers reach it
+/// through [`Link`]s that hold it weakly, so detaching the controller
+/// never waits on them.
 pub(crate) struct Controller {
     mmio: Regs,
     flavor: Flavor,
@@ -196,6 +201,7 @@ pub(crate) struct Controller {
     /// Buffers of streams that did not stop. They go with this, once the
     /// controller has stopped, or never (docs/drivers/model.md §8.4).
     stuck: sync::SpinLock<Vec<Buffer>>,
+    events: Events,
 }
 
 impl core::fmt::Debug for Controller {
@@ -240,27 +246,109 @@ impl Controller {
             if self.flavor == Flavor::Standard && m.read8(reg::RIRBSTS) & reg::RIRBSTS_RINTFL != 0 {
                 m.write8(reg::RIRBSTS, reg::RIRBSTS_RINTFL);
             }
-            // The write pointer is eight bits; a ring has at most 256
-            // entries.
-            let rirbwp = u16::from(m.read8(reg::RIRBWP));
-            let mut got = None;
-            while r.rirb_rp != rirbwp % r.rirb_size {
-                r.rirb_rp = (r.rirb_rp + 1) % r.rirb_size;
-                let at = usize::from(r.rirb_rp) * 2;
-                let resp = u32::from_le(r.rirb.read(at));
-                let ex = u32::from_le(r.rirb.read(at + 1));
-                if ex & 0x10 != 0 {
-                    r.unsolicited = r.unsolicited.wrapping_add(1);
-                } else if ex & 0xf == u32::from(cad) {
-                    got = Some(resp);
-                }
-            }
+            let got = self.drain(&mut r, Some(cad));
             if got.is_some() {
                 return got;
             }
             delay_us(10);
         }
         None
+    }
+
+    /// Takes what is in the response ring (`hdac_rirb_flush`): passes the
+    /// unsolicited responses on, and returns the last answer codec `asked`
+    /// gave.
+    fn drain(&self, r: &mut Rings, asked: Option<u8>) -> Option<u32> {
+        // The write pointer is eight bits; a ring has at most 256 entries.
+        let wp = u16::from(self.mmio.read8(reg::RIRBWP)) % r.rirb_size;
+        let mut got = None;
+        while r.rirb_rp != wp {
+            r.rirb_rp = (r.rirb_rp + 1) % r.rirb_size;
+            let at = usize::from(r.rirb_rp) * 2;
+            let resp = u32::from_le(r.rirb.read(at));
+            let (cad, unsolicited) = intr::response_from(u32::from_le(r.rirb.read(at + 1)));
+            if unsolicited {
+                self.events.unsolicited(cad, resp);
+            } else if asked == Some(cad) {
+                got = Some(resp);
+            }
+        }
+        got
+    }
+
+    /// Takes the responses the interrupt told of.
+    pub(crate) fn flush(&self, s: &Sleepable) {
+        let mut r = self.rings.lock(s);
+        let _ = self.drain(&mut r, None);
+    }
+
+    /// Whether the threads are to look for themselves: no interrupt, or
+    /// not to be used.
+    pub(crate) fn polling(&self) -> bool {
+        !self.interrupts() || self.events.enabled.lock().polling
+    }
+
+    /// Whether the controller has an interrupt.
+    pub(crate) fn interrupts(&self) -> bool {
+        self.events
+            .installed
+            .load(core::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Changes what may interrupt, and tells the controller.
+    fn enable(&self, change: impl FnOnce(&mut intr::Enabled)) {
+        if !self.interrupts() {
+            return;
+        }
+        let mut e = self.events.enabled.lock();
+        change(&mut e);
+        self.mmio.write32(reg::INTCTL, e.register());
+    }
+
+    /// The handler is there: the controller may interrupt.
+    fn installed(&self) {
+        self.events
+            .installed
+            .store(true, core::sync::atomic::Ordering::Release);
+        self.enable(|_| ());
+    }
+
+    /// `dev.hdac.N.polling`.
+    fn set_polling(&self, on: bool) {
+        self.enable(|e| e.polling = on);
+        self.events.responses();
+    }
+
+    /// `ear` is told what its codec says, until [`Self::unlisten`].
+    pub(crate) fn listen(&self, ear: &Arc<Ear>) {
+        self.events.listen(ear);
+    }
+
+    pub(crate) fn unlisten(&self, ear: &Arc<Ear>) {
+        self.events.unlisten(ear);
+    }
+
+    /// The interrupt (`hdac_intr_handler`): acknowledges each cause and
+    /// wakes whom it concerns. False if there was none. It goes round until
+    /// nothing is pending, as a message is sent only when that changes.
+    fn interrupt(&self) -> bool {
+        let m = &self.mmio;
+        let mut any = false;
+        for _ in 0..ROUNDS {
+            let Some(p) = Pending::of(m.read32(reg::INTSTS)) else {
+                break;
+            };
+            any = true;
+            if p.controller {
+                m.write8(reg::RIRBSTS, reg::RIRBSTS_RINTFL);
+                self.events.responses();
+            }
+            for i in p.streams(self.caps.streams()) {
+                m.write8(stream::descriptor(i) + stream::SD_STS, stream::STS_EVENTS);
+                self.events.block(i);
+            }
+        }
+        any
     }
 }
 
@@ -288,6 +376,8 @@ pub(crate) struct Stream {
     /// stop; nothing else shares them.
     bdl: Arc<DmaCoherent<u32>>,
     data: Arc<DmaCoherent<u8>>,
+    /// Each block's end interrupts.
+    tells: bool,
 }
 
 impl Stream {
@@ -309,13 +399,15 @@ impl Stream {
     /// Starts the DMA engine.
     pub(crate) fn start(&self) {
         let m = &self.ctlr.mmio;
-        m.write8(
-            self.sd + stream::SD_STS,
-            stream::STS_DESE | stream::STS_FIFOE | stream::STS_BCIS,
-        );
+        let mut run = stream::CTL_RUN;
+        if self.tells {
+            self.ctlr.enable(|e| e.stream(self.index, true));
+            run |= stream::CTL_INTERRUPTS;
+        }
+        m.write8(self.sd + stream::SD_STS, stream::STS_EVENTS);
         m.write8(
             self.sd + stream::SD_CTL0,
-            m.read8(self.sd + stream::SD_CTL0) | stream::CTL_RUN,
+            m.read8(self.sd + stream::SD_CTL0) | run,
         );
     }
 
@@ -326,7 +418,7 @@ impl Stream {
         let ctl = m.read8(self.sd + stream::SD_CTL0);
         m.write8(
             self.sd + stream::SD_CTL0,
-            ctl & !(stream::CTL_RUN | stream::CTL_IOCE),
+            ctl & !(stream::CTL_RUN | stream::CTL_INTERRUPTS),
         );
         for _ in 0..1000 {
             if m.read8(self.sd + stream::SD_CTL0) & stream::CTL_RUN == 0 {
@@ -356,7 +448,12 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if !self.stop() && !self.ctlr.stream_reset(self.sd) {
+        let stopped = self.stop();
+        if self.tells {
+            self.ctlr.enable(|e| e.stream(self.index, false));
+            self.ctlr.events.assign(self.index, None);
+        }
+        if !stopped && !self.ctlr.stream_reset(self.sd) {
             // The engine may still use its memory, which stays the
             // controller's, and the stream stays in use.
             self.ctlr
@@ -411,13 +508,15 @@ impl Controller {
 
     /// Opens a free stream of direction `dir`: a buffer of `bytes` (a multiple of `fragments`
     /// 128-byte units) round and round, in `fragments` equal descriptors, carrying `format`. The
-    /// stream is stopped; no interrupt is enabled.
+    /// stream is stopped. Once it runs, `signal` hears of each fragment's end, if the controller
+    /// has an interrupt.
     pub(crate) fn open_stream(
         self: &Arc<Self>,
         dir: Dir,
         bytes: usize,
         fragments: usize,
         format: u16,
+        signal: Option<&Arc<Signal>>,
     ) -> Result<Stream, &'static str> {
         use core::sync::atomic::Ordering;
         if bytes == 0 || fragments == 0 || fragments > 256 || !bytes.is_multiple_of(fragments * 128)
@@ -451,6 +550,8 @@ impl Controller {
                 return Err(e);
             }
         };
+        let signal = signal.filter(|_| self.interrupts());
+        let tells = signal.is_some();
         let sd = stream::descriptor(index);
         let frag = bytes / fragments;
         let at = buf.bus_addr();
@@ -458,7 +559,7 @@ impl Controller {
             let e = stream::bdle(
                 at + (i * frag) as u64,
                 u32::try_from(frag).unwrap_or(0),
-                false,
+                tells,
             );
             for (k, w) in e.into_iter().enumerate() {
                 bdl.write(i * 4 + k, w.to_le());
@@ -484,6 +585,9 @@ impl Controller {
             tag << stream::CTL2_STREAM_SHIFT | output,
         );
         m.write16(sd + stream::SD_FMT, format);
+        if let Some(signal) = signal {
+            self.events.assign(index, Some(Arc::clone(signal)));
+        }
         Ok(Stream {
             ctlr: Arc::clone(self),
             index,
@@ -492,6 +596,7 @@ impl Controller {
             bytes,
             bdl: Arc::new(bdl),
             data: Arc::new(buf),
+            tells,
         })
     }
 
@@ -501,7 +606,7 @@ impl Controller {
         if data.is_empty() || !data.len().is_multiple_of(256) {
             return Err("the buffer is not a whole number of 256-byte units");
         }
-        let s = self.open_stream(Dir::Out, data.len(), 2, format)?;
+        let s = self.open_stream(Dir::Out, data.len(), 2, format, None)?;
         s.write(0, data);
         s.start();
         Ok(s)
@@ -520,12 +625,33 @@ pub(crate) struct Link {
     pub(crate) device: u16,
     /// Revision and stepping.
     pub(crate) revision: (u8, u8),
+    /// The tags its pins report changes with, a bit each.
+    tags: core::sync::atomic::AtomicU64,
 }
 
 impl Link {
     /// Sends `verb` to this codec.
     pub(crate) fn command(&self, s: &Sleepable, verb: u32) -> Option<u32> {
         self.ctlr.upgrade()?.command(s, self.cad, verb)
+    }
+
+    /// A tag for pin `nid` to report changes with ([`intr::allocate_tag`]).
+    pub(crate) fn take_tag(&self, nid: u8) -> Option<u8> {
+        use core::sync::atomic::Ordering;
+        let mut tag = None;
+        let _ = self
+            .tags
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                tag = intr::allocate_tag(used, nid);
+                tag.map(|t| used | 1 << t)
+            });
+        tag
+    }
+
+    /// The tag is free again.
+    pub(crate) fn return_tag(&self, tag: u8) {
+        self.tags
+            .fetch_and(!(1 << tag), core::sync::atomic::Ordering::AcqRel);
     }
 
     /// The controller, if it is still there.
@@ -539,6 +665,10 @@ pub(crate) struct Hdac {
     ctlr: Arc<Controller>,
     /// Codec addresses that came out of reset, from `STATESTS`.
     present: u16,
+    /// Its interrupt, until start.
+    line: sync::SpinLock<Option<IrqLine>>,
+    /// The message the interrupt is, unless it is a pin.
+    message: Option<Messages>,
 }
 
 impl core::fmt::Debug for Hdac {
@@ -575,6 +705,7 @@ impl Hdac {
             tag,
             busy: core::sync::atomic::AtomicU64::new(0),
             stuck: sync::SpinLock::new(Vec::new()),
+            events: Events::new(caps.streams()),
             rings: Mutex::new(
                 &RING_LOCK,
                 Rings {
@@ -584,7 +715,6 @@ impl Hdac {
                     rirb_size,
                     corb_wp: 0,
                     rirb_rp: 0,
-                    unsolicited: 0,
                 },
             ),
         };
@@ -626,8 +756,8 @@ impl Hdac {
             m.write16(reg::CORBRP, 0);
         }
         // The response ring. It says when `RINTCNT` responses have come
-        // (`command` clears that); no interrupt follows, as `INTCTL` is
-        // zero. Not on the Sky1, whose status cannot be cleared.
+        // (`command` and the interrupt clear that). Not on the Sky1, whose
+        // status cannot be cleared.
         m.write8(reg::RIRBSIZE, reg::ring_size_select(rirb_size));
         let rirb_pa = r.rirb.bus_addr();
         m.write32(reg::RIRBLBASE, low(rirb_pa));
@@ -655,7 +785,38 @@ impl Hdac {
         Ok(Self {
             ctlr: Arc::new(ctlr),
             present,
+            line: sync::SpinLock::new(None),
+            message: None,
         })
+    }
+
+    /// `dev.hdac.N.polling`.
+    fn add_values<D: Driver>(&self, cx: &mut StartCx<'_, D>) {
+        let unit = cx.unit();
+        let (shown, set) = (Arc::clone(&self.ctlr), Arc::clone(&self.ctlr));
+        bus::manager().sysctl(cx.sleepable(), &mut |t| {
+            let Some(node) = bus::device_node(t, D::NAME, unit) else {
+                return;
+            };
+            let (shown, set) = (Arc::clone(&shown), Arc::clone(&set));
+            let _ = t.add_writable(
+                node,
+                sysctl::Number::Auto,
+                "polling",
+                "Enable polling mode",
+                0,
+                sysctl::Value::Int(alloc::boxed::Box::new(move || shown.polling().into())),
+                sysctl::int_writer(move |v| match v {
+                    0 | 1 if set.interrupts() => {
+                        set.set_polling(v == 1);
+                        Ok(())
+                    }
+                    1 => Ok(()),
+                    0 => Err(abi::errno::Errno::ENXIO),
+                    _ => Err(abi::errno::Errno::EINVAL),
+                }),
+            );
+        });
     }
 
     /// Finds the codecs that answer and adds a child for each.
@@ -691,6 +852,7 @@ impl Hdac {
                 vendor: verb::vendor_of(v),
                 device: verb::device_of(v),
                 revision: verb::revision_of(r),
+                tags: core::sync::atomic::AtomicU64::new(0),
             });
         }
         for link in codecs {
@@ -754,6 +916,16 @@ impl Controller {
     }
 }
 
+fn interrupt(d: &Hdac, _: usize, _: &IrqCx) -> Filter {
+    // A command may have taken what a message told of; only a pin is
+    // shared with other devices.
+    if d.ctlr.interrupt() || d.message.is_some() {
+        Filter::Handled
+    } else {
+        Filter::Stray
+    }
+}
+
 impl Driver for Hdac {
     const NAME: &'static str = "hdac";
     // Multimedia, HD audio.
@@ -797,13 +969,35 @@ impl Driver for Hdac {
         } else {
             tag
         };
-        Self::bring_up(cx, regs, caps, Flavor::Standard, tag, || {
+        let mut hdac = Self::bring_up(cx, regs, caps, Flavor::Standard, tag, || {
             child.set_bus_master(true)
-        })
+        })?;
+        // A message if the controller has one that works, else its pin
+        // (`hdac_irq_alloc`).
+        let messages = match cx.ident() {
+            Ident::Pci(i, _, _) => names::takes_messages(i.vendor, i.device),
+            _ => true,
+        };
+        let line = match messages.then(|| pci::bus::msi_line(cx)) {
+            Some(Ok((line, message))) => {
+                hdac.message = Some(message);
+                Some(line)
+            }
+            _ => cx.irq(0).ok(),
+        };
+        hdac.line = sync::SpinLock::new(line);
+        Ok(hdac)
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+        // Taken in its own statement: installing may sleep.
+        let line = self.line.lock().take();
+        match line.map(|line| cx.interrupt(line, Some(interrupt), None, 0)) {
+            Some(Ok(())) => self.ctlr.installed(),
+            _ => bus::manager().log(format_args!("hdac{}: no interrupt: polling", cx.unit())),
+        }
         self.add_codecs(cx);
+        self.add_values(cx);
         Ok(())
     }
 
@@ -916,6 +1110,7 @@ impl Driver for HdacSky1 {
             }
         }
         self.hdac.add_codecs(cx);
+        self.hdac.add_values(cx);
         Ok(())
     }
 

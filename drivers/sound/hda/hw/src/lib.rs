@@ -19,6 +19,7 @@ extern crate std;
 
 pub mod afg;
 pub mod graph;
+pub mod intr;
 pub mod reg;
 pub mod stream;
 pub mod verb;

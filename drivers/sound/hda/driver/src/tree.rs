@@ -93,6 +93,17 @@ impl Gpio {
     }
 }
 
+impl Group {
+    /// The general purpose pins as last read. A value is read where no codec command can wait,
+    /// so this also has the jack thread read them again, for the next look.
+    fn gpio_state(&self) -> Gpio {
+        self.gpio_asked
+            .store(true, core::sync::atomic::Ordering::Release);
+        self.ear.wake.wake_all();
+        *self.gpio.lock()
+    }
+}
+
 const fn verb12_param(cad: u8, nid: u8) -> u32 {
     verb::get_parameter(cad, nid, verb::PARAM_GPIO_COUNT)
 }
@@ -169,7 +180,7 @@ pub(crate) fn add(t: &mut sysctl::Tree, node: sysctl::NodeId, group: &Arc<Group>
         "gpi_state",
         "GPI state",
         Box::new(move |out| {
-            let p = *g.gpio.lock();
+            let p = g.gpio_state();
             out.push_str(&bits_text(p.gpi, p.inputs));
         }),
     );
@@ -179,7 +190,7 @@ pub(crate) fn add(t: &mut sysctl::Tree, node: sysctl::NodeId, group: &Arc<Group>
         "gpio_state",
         "GPIO state",
         Box::new(move |out| {
-            let p = *g.gpio.lock();
+            let p = g.gpio_state();
             out.push_str(&gpio_state_text(p.data, p.enable, p.direction, p.both));
         }),
     );
@@ -199,7 +210,7 @@ pub(crate) fn add(t: &mut sysctl::Tree, node: sysctl::NodeId, group: &Arc<Group>
         "gpo_state",
         "GPO state",
         Box::new(move |out| {
-            let p = *g.gpio.lock();
+            let p = g.gpio_state();
             out.push_str(&bits_text(p.gpo, p.outputs));
         }),
     );

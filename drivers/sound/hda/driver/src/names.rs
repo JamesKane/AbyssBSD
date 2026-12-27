@@ -7,6 +7,17 @@
 use alloc::format;
 use alloc::string::String;
 
+/// NVIDIA controllers whose message interrupts do not work (`HDAC_QUIRK_MSI`).
+const NO_MESSAGES: [u16; 12] = [
+    0x026c, 0x0371, 0x0be2, 0x0be3, 0x0be4, 0x0be5, 0x0be9, 0x0bea, 0x0beb, 0x0bee, 0x0e09, 0x0e0c,
+];
+
+/// Whether the controller's message interrupts work.
+#[must_use]
+pub(crate) fn takes_messages(vendor: u16, device: u16) -> bool {
+    vendor != 0x10de || !NO_MESSAGES.contains(&device)
+}
+
 /// The controller's description (`hdac_probe`), without ` HDA Controller`.
 #[must_use]
 pub(crate) fn controller(vendor: u16, device: u16) -> String {

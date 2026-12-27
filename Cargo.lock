@@ -801,6 +801,7 @@ dependencies = [
  "bus",
  "devtree",
  "hda",
+ "irq",
  "pci",
  "pcm",
  "regs",
