@@ -783,8 +783,8 @@ impl Driver for Hdac {
             align: 128,
             // On x86 FreeBSD maps the rings and the buffers uncacheable
             // (`HDAC_F_DMA_NOCACHE`), because the controller may mark its
-            // DMA no-snoop and the snoop bits are vendor-specific. The
-            // same here: each access cleans or invalidates its lines.
+            // DMA no-snoop and the snoop bits are vendor-specific. This has
+            // the same memory (`nocache` below).
             coherency: if cfg!(target_arch = "x86_64") {
                 Coherency::NonCoherent
             } else {
@@ -792,6 +792,11 @@ impl Driver for Hdac {
             },
             ..DmaConstraints::UNLIMITED
         })?;
+        let tag = if cfg!(target_arch = "x86_64") {
+            tag.nocache()
+        } else {
+            tag
+        };
         Self::bring_up(cx, regs, caps, Flavor::Standard, tag, || {
             child.set_bus_master(true)
         })

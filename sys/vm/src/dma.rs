@@ -13,14 +13,14 @@
 //! - [`DmaCoherent`] is memory shared for a binding's whole life (queues,
 //!   rings), allocated within the device's reach and accessed only through
 //!   volatile reads and writes of whole [`DeviceShared`] elements. For a
-//!   device that does not snoop the CPU's caches, each access keeps the
-//!   caches right itself: a read cleans and invalidates the element's lines
-//!   first, so it sees what the device wrote, and a write is cleaned to the
-//!   point of coherency after, so the device sees it (FreeBSD's USB stack
-//!   does the same around each access, `usb_pc_cpu_invalidate` and
-//!   `usb_pc_cpu_flush`). The memory stays cacheable; FreeBSD's busdma maps
-//!   it uncached instead, which needs the direct map split. Memory both the
-//!   CPU and the device write is therefore not supported on such devices.
+//!   device that does not snoop the CPU's caches the memory is uncached
+//!   where the tag asks for it ([`DmaTag::nocache`]) and the kernel can.
+//!   Elsewhere each access keeps the caches right itself: a read cleans
+//!   and invalidates the element's lines first, so it sees what the device
+//!   wrote, and a write is cleaned to the point of coherency after, so the
+//!   device sees it (FreeBSD's USB stack does the same around each access,
+//!   `usb_pc_cpu_invalidate` and `usb_pc_cpu_flush`). Memory both the CPU
+//!   and the device write is therefore not supported on such devices.
 //! - [`DmaTag::map`] hands an I/O buffer to the device as a [`Mapped`]:
 //!   it does the pre-transfer sync (bounce copy, cache clean) and yields
 //!   the bus segments; [`Mapped::unmap`] does the post-transfer sync and
@@ -58,7 +58,9 @@ use crate::PAGE_SIZE;
 ///
 /// `alloc` and `alloc_within` return memory exclusively the caller's until
 /// freed, mapped at `virt` (read and write), physically contiguous, and
-/// wholly below `below` (and, for `alloc_within`, at or above `above`). `virt` and `phys` translate within allocated memory and stream
+/// wholly below `below` (and, for `alloc_within`, at or above `above`).
+/// Memory `uncache` gave true for needs no cache maintenance until `free`,
+/// which has it cached again before anyone else gets it. `virt` and `phys` translate within allocated memory and stream
 /// buffers. `clean` and `invalidate` operate on the given virtual range.
 pub unsafe trait DmaMemory: Sync {
     /// `bytes` at `align`, below physical address `below`, or `None`.
@@ -98,6 +100,18 @@ pub unsafe trait DmaMemory: Sync {
     /// Discards cache lines over `[va, va + len)` (before the CPU reads
     /// what the device wrote). Not called for coherent devices.
     fn invalidate(&self, va: *const u8, len: usize);
+    /// Has the caches leave `[pa, pa + bytes)` alone until
+    /// [`DmaMemory::free`], which undoes it; what the block holds stays.
+    /// False if that cannot be, and nothing has changed.
+    ///
+    /// # Safety
+    ///
+    /// `pa` and `bytes` are from a matching `alloc` or `alloc_within`, for
+    /// which this is called once at most; only the caller uses the memory,
+    /// and it is mapped nowhere else.
+    unsafe fn uncache(&self, _pa: u64, _bytes: u64) -> bool {
+        false
+    }
     /// The bytes one write-back of a cache line can cover (a power of two).
     fn cache_line(&self) -> usize {
         64
@@ -451,6 +465,8 @@ pub struct DmaTag {
     domain: Option<Arc<dyn IoDomain>>,
     /// The binding it is for: decides when memory may be used again.
     owner: Option<Arc<DmaOwner>>,
+    /// See [`DmaTag::nocache`].
+    nocache: bool,
 }
 
 /// Takes back memory a device was given and its user is done with. `reach` is
@@ -504,6 +520,7 @@ impl DmaTag {
             linear: mem.linear().unwrap_or((0, 0)),
             domain: None,
             owner: None,
+            nocache: false,
         }
     }
 
@@ -515,11 +532,21 @@ impl DmaTag {
         self
     }
 
+    /// The tag, its [`DmaTag::coherent`] memory uncached where
+    /// [`DmaMemory::uncache`] can make it so (`BUS_DMA_NOCACHE`): for a
+    /// device that does not snoop.
+    #[must_use]
+    pub fn nocache(mut self) -> Self {
+        self.nocache = true;
+        self
+    }
+
     /// A tag for the same device, its memory reached through `domain`.
     #[must_use]
     pub fn through(&self, domain: Arc<dyn IoDomain>) -> Self {
         let mut t = Self::translated(self.mem, self.constraints, domain);
         t.owner.clone_from(&self.owner);
+        t.nocache = self.nocache;
         t
     }
 
@@ -585,6 +612,7 @@ impl DmaTag {
             None => Self::new(self.mem, c, top_of_ram),
         };
         t.owner.clone_from(&self.owner);
+        t.nocache = self.nocache;
         t
     }
 
@@ -656,7 +684,10 @@ impl DmaTag {
         let va = self.mem.virt(pa);
         // SAFETY: freshly allocated, `bytes` long, ours alone.
         unsafe { va.as_ptr().write_bytes(0, to_usize(bytes)) };
-        if self.constraints.coherency == Coherency::NonCoherent {
+        // SAFETY: just allocated, and handed out to nobody yet.
+        let uncached = self.nocache && unsafe { self.mem.uncache(pa, bytes) };
+        let non_coherent = self.constraints.coherency == Coherency::NonCoherent && !uncached;
+        if non_coherent {
             self.mem.clean(va.as_ptr(), to_usize(bytes));
         }
         // Translated: mapped once, for the memory's life (§4.5).
@@ -678,7 +709,8 @@ impl DmaTag {
             n: n.max(1),
             bytes,
             mem: self.mem,
-            non_coherent: self.constraints.coherency == Coherency::NonCoherent,
+            non_coherent,
+            uncached,
             mapping,
             owner: self.owner.clone(),
             _t: PhantomData,
@@ -695,8 +727,12 @@ pub struct DmaCoherent<T: DeviceShared> {
     n: usize,
     bytes: u64,
     mem: &'static dyn DmaMemory,
-    /// The device does not snoop: accesses maintain the caches.
+    /// The device does not snoop and the memory is cached: accesses
+    /// maintain the caches.
     non_coherent: bool,
+    /// The memory is not cached: each access goes to it, so copies to and
+    /// from slices are of words.
+    uncached: bool,
     /// The translated mapping, removed before the memory is freed.
     mapping: Option<(Arc<dyn IoDomain>, IoMapping)>,
     owner: Option<Arc<DmaOwner>>,
@@ -734,7 +770,8 @@ impl<T: DeviceShared> DmaCoherent<T> {
 
     /// The physical address of element 0 (one run of memory), for a
     /// second, processor-side mapping with other attributes: a console
-    /// framebuffer the kernel maps write-combining.
+    /// framebuffer the kernel maps write-combining. Not for a
+    /// [`DmaTag::nocache`] tag's memory, whose cache type differs.
     #[must_use]
     pub fn phys_addr(&self) -> u64 {
         self.pa
@@ -845,6 +882,59 @@ impl<T: DeviceShared> DmaCoherent<T> {
     }
 }
 
+/// The bytes from `p` to the next word, but no more than `len`.
+fn to_word(p: *const u8, len: usize) -> usize {
+    (p.addr().wrapping_neg() % 8).min(len)
+}
+
+/// Copies uncached memory at `from` into `dst`, by words of that memory.
+///
+/// # Safety
+///
+/// `dst.len()` bytes at `from` are readable, and nothing writes them.
+unsafe fn load_words(from: *const u8, dst: &mut [u8]) {
+    let (head, rest) = dst.split_at_mut(to_word(from, dst.len()));
+    let (words, tail) = rest.as_chunks_mut::<8>();
+    // SAFETY: in range per the caller; words are aligned after the head.
+    unsafe {
+        for (i, b) in head.iter_mut().enumerate() {
+            *b = from.add(i).read_volatile();
+        }
+        let from = from.add(head.len());
+        for (i, w) in words.iter_mut().enumerate() {
+            *w = from.cast::<u64>().add(i).read_volatile().to_ne_bytes();
+        }
+        for (i, b) in tail.iter_mut().enumerate() {
+            *b = from.add(words.len() * 8 + i).read_volatile();
+        }
+    }
+}
+
+/// Copies `src` to uncached memory at `to`, by words of that memory.
+///
+/// # Safety
+///
+/// `src.len()` bytes at `to` are writable, and nothing else uses them.
+unsafe fn store_words(src: &[u8], to: *mut u8) {
+    let (head, rest) = src.split_at(to_word(to, src.len()));
+    let (words, tail) = rest.as_chunks::<8>();
+    // SAFETY: as in `load_words`.
+    unsafe {
+        for (i, b) in head.iter().enumerate() {
+            to.add(i).write_volatile(*b);
+        }
+        let to = to.add(head.len());
+        for (i, w) in words.iter().enumerate() {
+            to.cast::<u64>()
+                .add(i)
+                .write_volatile(u64::from_ne_bytes(*w));
+        }
+        for (i, b) in tail.iter().enumerate() {
+            to.add(words.len() * 8 + i).write_volatile(*b);
+        }
+    }
+}
+
 impl DmaCoherent<u8> {
     /// Copies the bytes at `off` into `dst`: what the device wrote, once
     /// it said it was done (untrusted, as for `read`).
@@ -857,6 +947,11 @@ impl DmaCoherent<u8> {
         assert!(end <= self.n, "DMA range out of range");
         core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
         self.for_cpu(self.va.as_ptr().wrapping_add(off), dst.len());
+        if self.uncached {
+            // SAFETY: as below.
+            unsafe { load_words(self.va.as_ptr().add(off), dst) };
+            return;
+        }
         // SAFETY: in bounds; the device is done with the range, and `u8`
         // has no invalid values.
         unsafe {
@@ -875,8 +970,13 @@ impl DmaCoherent<u8> {
         // SAFETY: in bounds; the device does not own the range until it
         // is handed over, after the release fence below.
         unsafe {
-            core::ptr::copy_nonoverlapping(src.as_ptr(), self.va.as_ptr().add(off), src.len())
-        };
+            let to = self.va.as_ptr().add(off);
+            if self.uncached {
+                store_words(src, to);
+            } else {
+                core::ptr::copy_nonoverlapping(src.as_ptr(), to, src.len());
+            }
+        }
         self.for_device(self.va.as_ptr().wrapping_add(off), src.len());
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
     }

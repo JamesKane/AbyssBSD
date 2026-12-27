@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use super::*;
@@ -18,6 +19,7 @@ struct Fake {
     size: u64,
     used: Mutex<Vec<bool>>,
     log: Mutex<Vec<(&'static str, usize, usize)>>,
+    uncaches: AtomicBool,
 }
 
 impl Fake {
@@ -29,6 +31,7 @@ impl Fake {
             size,
             used: Mutex::new(vec![false; (size / PAGE_SIZE) as usize]),
             log: Mutex::new(Vec::new()),
+            uncaches: AtomicBool::new(false),
         }))
     }
 
@@ -102,6 +105,15 @@ unsafe impl DmaMemory for Fake {
             .lock()
             .unwrap()
             .push(("invalidate", va as usize - self.base, len));
+    }
+
+    unsafe fn uncache(&self, pa: u64, bytes: u64) -> bool {
+        let does = self.uncaches.load(Ordering::Relaxed);
+        if does {
+            let entry = ("uncache", pa as usize, bytes as usize);
+            self.log.lock().unwrap().push(entry);
+        }
+        does
     }
 }
 
@@ -614,6 +626,35 @@ fn non_coherent_shared_memory_keeps_the_caches_right() {
         *mem.log.lock().unwrap(),
         [("clean", at + 4, 3), ("invalidate", at + 4, 3)]
     );
+    // Uncached, which the tag has to ask for, it needs none of that.
+    mem.uncaches.store(true, Ordering::Relaxed);
+    mem.log.lock().unwrap().clear();
+    drop(tag.coherent::<u32>(16).unwrap());
+    assert!(mem.log.lock().unwrap().iter().all(|l| l.0 != "uncache"));
+    mem.log.lock().unwrap().clear();
+    let tag = tag.nocache();
+    let ring = tag.coherent::<u32>(16).unwrap();
+    let at = ring.bus_addr() as usize;
+    ring.write(3, 7);
+    assert_eq!(ring.read(3), 7);
+    assert_eq!(mem.log.lock().unwrap()[..], [("uncache", at, 4096)]);
+    // Copies are whole wherever they begin and end.
+    let bytes = tag.coherent::<u8>(64).unwrap();
+    let from: Vec<u8> = (1..=64).collect();
+    for off in 0..17 {
+        for len in 0..=40 {
+            bytes.copy_from_slice(0, &[0; 64]);
+            bytes.copy_from_slice(off, &from[..len]);
+            let mut all = [0xff; 64];
+            bytes.copy_to_slice(0, &mut all);
+            let mut want = [0; 64];
+            want[off..off + len].copy_from_slice(&from[..len]);
+            assert_eq!(all, want, "{len} at {off}");
+            let mut part = vec![0; len];
+            bytes.copy_to_slice(off, &mut part);
+            assert_eq!(part, from[..len]);
+        }
+    }
     let plain = DmaTag::new(mem, DmaConstraints::UNLIMITED, 4 * MIB);
     let c = plain.coherent::<u32>(4).unwrap();
     mem.log.lock().unwrap().clear();
