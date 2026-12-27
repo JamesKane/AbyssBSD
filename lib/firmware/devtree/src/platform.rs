@@ -194,6 +194,50 @@ pub struct ExtraMemory<N> {
     pub why: &'static str,
 }
 
+/// An interrupt a driver needs that the device's own firmware description leaves out (a wake-up line
+/// of the SC8280XP's sound hardware). The bus appends it to the device's resources, after those of
+/// its `_CRS`. It is taken on its rising edge.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExtraInterrupt<N> {
+    /// The device that is given it.
+    pub device: N,
+    /// Its global system interrupt.
+    pub gsi: u32,
+    /// Why firmware's description lacks it: the hardware fact it reflects.
+    pub why: &'static str,
+}
+
+/// The streams of a device's DMA on an IOMMU, where firmware's own description of them must not
+/// be taken as it stands (the SC8280XP's IORT, whose list of streams the hypervisor refuses).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DmaStreams<N> {
+    /// The device. Those below it use the same streams.
+    pub device: N,
+    /// The IOMMU, by the base of its registers.
+    pub unit: u64,
+    /// The streams.
+    pub streams: &'static [u32],
+    /// Whether the device's accesses snoop the CPUs' caches.
+    pub coherent: bool,
+    /// Why they are stated here.
+    pub why: &'static str,
+}
+
+/// A pin a device's driver drives, which its `_CRS` leaves out (the SC8280XP's sound chip, whose
+/// reset the namespace does not mention). Its driver claims it as any other GPIO line, after those
+/// of the `_CRS`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GpioLine<N> {
+    /// The device that is given it.
+    pub consumer: N,
+    /// The pin controller. The consumer waits until it has settled, and attaches without it.
+    pub controller: N,
+    /// The pin, by the controller's numbering.
+    pub pin: u32,
+    /// Why firmware's description lacks it.
+    pub why: &'static str,
+}
+
 /// A platform's description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Description<N> {
@@ -217,6 +261,12 @@ pub struct Description<N> {
     pub power_sequences: Vec<PowerSequence<N>>,
     /// Memory ranges added to devices' resources.
     pub extra_memory: Vec<ExtraMemory<N>>,
+    /// Interrupts added to devices' resources.
+    pub extra_interrupts: Vec<ExtraInterrupt<N>>,
+    /// Streams of devices' DMA.
+    pub dma_streams: Vec<DmaStreams<N>>,
+    /// Pins added to devices' lines.
+    pub gpio_lines: Vec<GpioLine<N>>,
 }
 
 impl<N> Default for Description<N> {
@@ -232,6 +282,9 @@ impl<N> Default for Description<N> {
             power_domains: Vec::new(),
             power_sequences: Vec::new(),
             extra_memory: Vec::new(),
+            extra_interrupts: Vec::new(),
+            dma_streams: Vec::new(),
+            gpio_lines: Vec::new(),
         }
     }
 }
@@ -250,6 +303,9 @@ impl<N: PartialEq> Description<N> {
             && self.power_domains.is_empty()
             && self.power_sequences.is_empty()
             && self.extra_memory.is_empty()
+            && self.extra_interrupts.is_empty()
+            && self.dma_streams.is_empty()
+            && self.gpio_lines.is_empty()
     }
 
     /// The clock `consumer`'s driver asks for by `name` (`None`: its

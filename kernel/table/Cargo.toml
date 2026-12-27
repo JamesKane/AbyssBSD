@@ -64,7 +64,11 @@ timers = { path = "../../drivers/time/timers" }
 cix-sky1 = { path = "../../platform/cix/sky1/description" }
 epss = { path = "../../platform/qualcomm/sc8280xp/epss" }
 qcom-adsp = { path = "../../platform/qualcomm/adsp" }
+qcom-glink = { path = "../../platform/qualcomm/glink" }
+qcom-ipcc = { path = "../../platform/qualcomm/ipcc" }
+qcom-lpass = { path = "../../platform/qualcomm/lpass" }
 qcom-scm = { path = "../../platform/qualcomm/scm" }
+qcom-spf = { path = "../../platform/qualcomm/spf" }
 tsens = { path = "../../drivers/monitoring/tsens" }
 qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
 acpi-tad = { path = "../../drivers/time/acpi-tad" }
@@ -85,6 +89,7 @@ sky1-reset = { path = "../../platform/cix/sky1/reset" }
 sky1-audss = { path = "../../platform/cix/sky1/audss" }
 sky1-syscon = { path = "../../platform/cix/sky1/syscon" }
 smmu = { path = "../../drivers/iommu/smmu" }
+smmuv2 = { path = "../../drivers/iommu/smmuv2" }
 
 [dev-dependencies]
 aml = { path = "../../lib/firmware/aml" }

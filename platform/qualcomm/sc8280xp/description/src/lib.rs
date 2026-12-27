@@ -3,12 +3,18 @@
 //! wrongly, or not at all, in the standard ACPI objects.
 //!
 //! - The IORT lists the PCIe `SMMUv3` as any other, but Qualcomm's hypervisor
-//!   below the OS owns it ([`KEPT_SMMUS`]).
+//!   below the OS owns it. The graphics processor's `SMMUv2` has no power ([`KEPT_SMMUS`]).
 //! - No device stands for the temperature sensors: they are the business of
 //!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
 //!   ([`EPSS`]).
 //! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
 //!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
+//! - The sound hardware beside the audio DSP has no registers either, nor has the sound chip its
+//!   reset ([`SOUND_MEMORY`], [`SOUND_CHIP_RESET`]).
+//! - The IORT gives the audio DSP's child two streams on the main `SMMUv2`; the DSP uses one
+//!   ([`ADSP_STREAMS`]).
+//! - The inter-processor communication controller has interrupts and no registers, and nothing
+//!   names the memory the processors share ([`IPCC_MEMORY`]).
 //!
 //! Matched by the root table's OEM fields, whose revision is the chip's
 //! number: every board with Qualcomm's firmware for this chip.
@@ -18,7 +24,9 @@
 
 use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::{ExtraMemory, FirmwareAgent};
+use devtree::platform::{
+    DeviceLink, DmaStreams, ExtraInterrupt, ExtraMemory, FirmwareAgent, GpioLine,
+};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -26,8 +34,10 @@ pub const NAME: &str = "qcom-sc8280xp";
 /// The `SMMUv3` the hypervisor owns: the PCIe root complexes'. The
 /// devicetree of the same firmware marks it `reserved`, and the hypervisor
 /// resets the machine for IOMMU accesses it does not allow
-/// (docs/hardware/radxa-dragon-q8b/lessons.md §1).
-pub const KEPT_SMMUS: &[u64] = &[0x14f8_0000];
+/// (docs/hardware/radxa-dragon-q8b/lessons.md §1). And the graphics
+/// processor's `SMMUv2`, which is in a power domain that firmware leaves off:
+/// an access would reset the machine (docs/hardware/radxa-dragon-q8b/gpu-display.md §3.1).
+pub const KEPT_SMMUS: &[u64] = &[0x14f8_0000, 0x3da_0000];
 
 /// A temperature sensor controller: its sensors' registers, then its
 /// configuration's.
@@ -72,6 +82,63 @@ pub const ADSP_HID: &str = "QCOM061B";
 /// `adsp-region` of the same firmware.
 pub const ADSP_MEMORY: (u64, u64) = (0x86c0_0000, 0x200_0000);
 
+/// The sound hardware beside the audio DSP that playback through the sound chip needs, base,
+/// length and what it is, in the order `qcom_lpass` takes them: the devicetree's `rxmacro`, `swr1`,
+/// `txmacro`, `swr2`, `vamacro`, and of `lpass_audiocc`, `lpasscc` and `lpass_tlmm` what those need.
+/// An access hangs the machine unless the DSP was asked for its power.
+pub const SOUND_MEMORY: [(u64, u64, &str); 9] = [
+    (0x0320_0000, 0x1000, "the playback block"),
+    (0x0321_0000, 0x2000, "the playback block's SoundWire link"),
+    (0x0322_0000, 0x1000, "the recording block"),
+    (0x032a_90a0, 4, "the reset of the playback block's link"),
+    (0x0333_0000, 0x2000, "the recording block's SoundWire link"),
+    (0x0337_0000, 0x1000, "the voice block"),
+    (0x033c_0000, 0x2_0000, "the sound hardware's pins"),
+    (0x033e_c010, 4, "the reset of the recording block's link"),
+    (
+        0x0355_a000,
+        4,
+        "the slew rates of the sound hardware's pins",
+    ),
+];
+
+/// The interrupt by which the sound chip asks for the clock of the recording block's link while
+/// that is stopped: the second one of the devicetree's `swr2`, SPI 520.
+pub const SOUND_WAKE: u32 = 32 + 520;
+
+/// The pin controller's `_HID`, and its pin that holds the sound chip in reset while low: the
+/// devicetree's `reset-gpios`.
+pub const TLMM_HID: &str = "QCOM060C";
+pub const SOUND_CHIP_RESET: u32 = 106;
+
+/// The main `SMMUv2`.
+pub const MAIN_SMMU: u64 = 0x1500_0000;
+
+/// The stream of the audio DSP's accesses to sound buffers, matched whole: the devicetree's
+/// `iommus` of the same firmware. The hypervisor resets the machine for other pairs of stream
+/// and mask than those (docs/hardware/radxa-dragon-q8b/lessons.md §1).
+pub const ADSP_STREAMS: &[u32] = &[0xc01];
+
+/// The inter-processor communication controller's `_HID`.
+pub const IPCC_HID: &str = "QCOM06C2";
+
+/// What its driver needs, base, length and why: its own registers, the memory the processors
+/// share, which the UEFI map reserves, and the one of the hardware's locks that guards it (the
+/// devicetree's `ipcc`, `smem-region` and `hwlock` 3).
+pub const IPCC_MEMORY: [(u64, u64, &str); 3] = [
+    (
+        0x0040_8000,
+        0x1000,
+        "its registers, which its _CRS leaves out",
+    ),
+    (0x8090_0000, 0x20_0000, "the memory the processors share"),
+    (
+        0x01f4_3000,
+        4,
+        "the lock of the memory the processors share",
+    ),
+];
+
 /// The Radxa Dragon Q8B's (SMBIOS maker and product) audio DSP firmware, by its name in
 /// linux-firmware. Radxa's own image, which also runs the board's fan.
 pub const DRAGON_Q8B: &[DeviceProperty] = &[DeviceProperty {
@@ -115,15 +182,61 @@ impl PlatformSource for Sc8280xp {
         let mut x = Extracted::default();
         x.description.agents.extend(TSENS);
         x.description.agents.extend(EPSS);
-        let adsp = devices
-            .iter()
-            .find(|&&d| i.hid(d, h).ok().flatten().as_deref() == Some(ADSP_HID));
-        if let Some(&device) = adsp {
+        let mut find = |hid| {
+            let mut all = devices.iter().copied();
+            all.find(|&d| i.hid(d, h).ok().flatten().as_deref() == Some(hid))
+        };
+        let (adsp, ipcc, tlmm) = (find(ADSP_HID), find(IPCC_HID), find(TLMM_HID));
+        if let Some(device) = ipcc {
+            for (base, len, why) in IPCC_MEMORY {
+                x.description.extra_memory.push(ExtraMemory {
+                    device,
+                    base,
+                    len,
+                    why,
+                });
+            }
+            // The DSP's message link is made of both.
+            x.description.links.extend(adsp.map(|consumer| DeviceLink {
+                supplier: device,
+                consumer,
+            }));
+        }
+        if let Some(device) = adsp {
             x.description.extra_memory.push(ExtraMemory {
                 device,
                 base: ADSP_MEMORY.0,
                 len: ADSP_MEMORY.1,
                 why: "the audio DSP's memory, which its _CRS leaves out",
+            });
+            for (base, len, why) in SOUND_MEMORY {
+                x.description.extra_memory.push(ExtraMemory {
+                    device,
+                    base,
+                    len,
+                    why,
+                });
+            }
+            x.description.extra_interrupts.push(ExtraInterrupt {
+                device,
+                gsi: SOUND_WAKE,
+                why: "the sound chip's wake-up line, which no object names",
+            });
+            x.description
+                .gpio_lines
+                .extend(tlmm.map(|controller| GpioLine {
+                    consumer: device,
+                    controller,
+                    pin: SOUND_CHIP_RESET,
+                    why: "the sound chip's reset, which no object names",
+                }));
+            x.description.dma_streams.push(DmaStreams {
+                device,
+                unit: MAIN_SMMU,
+                streams: ADSP_STREAMS,
+                // As the IORT says of its child, ADCM.
+                coherent: false,
+                why: "the IORT also lists a stream the hypervisor may refuse",
             });
         }
         x

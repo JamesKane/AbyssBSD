@@ -31,7 +31,7 @@ every kyua failure; the performance gates, with every component within 1.02 and 
 installation guide, a supported-hardware list and the deviations list.
 
 v1.0 did not include physical ARM64 exit runs or arm64 self-hosting on the board. These are left to
-Release 2 or later: x86 IOMMUs, the SC8280XP's SMMUv2, CPU idle states, Intel HWP, SCMI over PCC,
+Release 2 or later: x86 IOMMUs, the SC8280XP's SMMUv2 beyond its audio DSP, CPU idle states, Intel HWP, SCMI over PCC,
 suspend, runtime power management, installed manuals, and M-U.
 
 ### 2.2 Release 2: scope
@@ -227,7 +227,7 @@ Best effort: none holds back the release. The aim for each is multi-user from it
 
 | Machine | State | Needed |
 |---|---|---|
-| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), Ethernet (`tcx`, run at 1 Gb/s), SD cards, pins, temperatures, CPU frequency, the clock, the audio DSP's start ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Power and clock votes, SMMUv2 under Qualcomm's hypervisor. Display and GPU (`msm`) are not in Release 2's list |
+| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), Ethernet (`tcx`, run at 1 Gb/s), SD cards, pins, temperatures, CPU frequency, the clock, the audio DSP's start ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Power and clock votes, SMMUv2 for other devices than the audio DSP. Display and GPU (`msm`) are not in Release 2's list |
 | Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, both FirePro D700s, one with the monitor and Sway, recovery from a hung GPU, the speaker and DisplayPort sound ([Mac Pro](../hardware/macpro.md)) | The comparison with stock, the rest of the MP exit |
 | Dell OptiPlex 3060 Micro (amd64) | Multi-user from a USB stick: `re`, SATA in RAID mode (read, never written), sensors, TPM, WMI, sound, and the UHD 630 | By hand: DisplayPort, a second monitor, an adaptor. An install, and so writing its SSD, is **not approved** |
 

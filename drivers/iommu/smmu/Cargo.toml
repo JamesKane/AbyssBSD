@@ -14,14 +14,12 @@ hal = { path = "../../../arch/hal" }
 iommu = { path = "../../../lib/cpu/iommu" }
 iommu-framework = { path = "../../../sys/iommu" }
 irq = { path = "../../../sys/irq" }
+pt = { path = "../../../lib/cpu/pt" }
 regs = { path = "../../../lib/base/regs" }
 sched = { path = "../../../sys/sched" }
 sync = { path = "../../../sys/sync" }
 sysctl = { path = "../../../sys/sysctl" }
 vm = { path = "../../../sys/vm" }
-
-[dev-dependencies]
-pt = { path = "../../../lib/cpu/pt" }
 
 [lints]
 workspace = true

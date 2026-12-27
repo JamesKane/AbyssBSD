@@ -181,6 +181,24 @@ impl SmmuV3 {
     }
 }
 
+/// An SMMUv1 or SMMUv2 node's data, but for its interrupts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SmmuV2 {
+    /// Base of its registers.
+    pub base: u64,
+    /// Their length.
+    pub span: u64,
+    /// The implementation ([`SmmuV2::MODEL_MMU500`], ...).
+    pub model: u32,
+    /// Flags: distributed virtual memory (bit 0), coherent table walks (bit 1).
+    pub flags: u32,
+}
+
+impl SmmuV2 {
+    /// Arm's MMU-500.
+    pub const MODEL_MMU500: u32 = 3;
+}
+
 /// A root complex node's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RootComplex {
@@ -337,6 +355,20 @@ impl<'a> Node<'a> {
         })
     }
 
+    /// The data of an SMMUv1 or SMMUv2 node whose data fits.
+    #[must_use]
+    pub fn smmu_v2(&self) -> Option<SmmuV2> {
+        if self.kind() != kind::SMMU {
+            return None;
+        }
+        Some(SmmuV2 {
+            base: u64_at(self.body, NODE_HEADER)?,
+            span: u64_at(self.body, NODE_HEADER + 8)?,
+            model: self.data(16)?,
+            flags: self.data(20)?,
+        })
+    }
+
     /// The root complex data, for a root complex node whose data fits.
     #[must_use]
     pub fn root_complex(&self) -> Option<RootComplex> {
@@ -462,6 +494,11 @@ impl<'a> Iort<'a> {
     pub fn smmu_v3s(&self) -> impl Iterator<Item = (usize, SmmuV3)> + '_ {
         self.nodes()
             .filter_map(|n| n.smmu_v3().map(|s| (n.offset(), s)))
+    }
+
+    /// The SMMUv1 and SMMUv2 nodes, in table order.
+    pub fn smmu_v2s(&self) -> impl Iterator<Item = SmmuV2> + '_ {
+        self.nodes().filter_map(|n| n.smmu_v2())
     }
 
     /// The root complexes, in table order, with their offsets.

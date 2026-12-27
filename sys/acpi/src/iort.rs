@@ -33,12 +33,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::RangeInclusive;
 
-use acpi_tables::iort::{Iort, SmmuV3};
+use acpi_tables::iort::{Iort, SmmuV2, SmmuV3};
 use bus::iommu::IdMap;
 use devtree::ids::AcpiIdent;
 
 /// FreeBSD's `SMMU_DEVSTR`.
 pub const SMMU_DESC: &str = "ARM System Memory Management Unit";
+
+/// What an SMMUv2 child is called, which FreeBSD does not have.
+pub const SMMU_V2_DESC: &str = "ARM System Memory Management Unit version 2";
 
 /// The register space FreeBSD gives an SMMUv3 (`MEMORY_RESOURCE_SIZE`):
 /// its two 64 KiB pages.
@@ -148,6 +151,8 @@ pub struct IortConsumer {
 pub struct IortPlan {
     /// The SMMUv3s, in table order.
     pub smmus: Vec<SmmuNode>,
+    /// The SMMUv2s, in table order. Nothing is translated by them.
+    pub older: Vec<SmmuV2>,
     /// The devices they translate, host bridges first, in namespace order,
     /// then named components in table order.
     pub consumers: Vec<IortConsumer>,
@@ -249,6 +254,12 @@ pub fn plan(
             )
         })
         .collect();
+    let (left, older): (Vec<SmmuV2>, Vec<SmmuV2>) =
+        iort.smmu_v2s().partition(|s| kept.contains(&s.base));
+    notes.extend(
+        left.iter()
+            .map(|s| alloc::format!("acpi0: the SMMUv2 at {:#x} is left alone", s.base)),
+    );
     for (at, c) in iort.named_components() {
         let found = aml::AmlPath::parse(c.name)
             .ok()
@@ -275,6 +286,7 @@ pub fn plan(
     }
     IortPlan {
         smmus,
+        older,
         consumers,
         notes,
     }
