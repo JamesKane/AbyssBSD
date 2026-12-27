@@ -616,6 +616,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Test: a fake `DmaMemory`, a bump allocator over a leaked arena whose allocations are disjoint and never reused.
 
 ### sys/vm/src/dma.rs
+- `reclaim` and `to_spare` hand out nothing: that a block is exclusive rests on `alloc` and `alloc_within` alone. `coherent` and `DmaPool::new` may reclaim, and so sleep where their caller may, with no lock of the pool's held; bounce pages never do.
 - `DmaMemory` (unsafe trait): `alloc` gives exclusive, mapped, contiguous memory below `below`; `alloc_within` the same at or above `above` (its default refuses a floor it cannot honour). `virt`/`phys` translate within it, and `free` takes what either returned. Every allocation of a translated tag (`coherent`, bounce pages, pool chunks) asks for the domain's floor.
 - `FixedWindow::map` maps one physically contiguous run wholly inside the window, checked without overflow; `new` is checked.
 - `DmaCoherent`: `n` elements in `bytes` of zeroed memory (size computed with checked arithmetic), page-aligned base, accesses index- or offset-checked and volatile; freed, after the IOMMU unmap, at drop.
@@ -632,6 +633,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Memory is freed or counted outside the phase's spin lock.
 
 ### sys/vm/src/dma/tests.rs
+- `Short` hands out zeroed `std` allocations at their own addresses and frees them with the same size and an alignment of 4096. It does not look at `below`: only tags without a limit, asking for a page's alignment, may get memory from it.
 - Tests: fake `DmaMemory` over a leaked arena with a page bitmap; buffers and bounce pages are arena bytes the test reserved. `alloc_within` hands out arena pages inside the window; `NoFloor` hands out nothing. The owners are the tests' own, with no device; `Counted` passes on arena ranges, so moving or leaking it moves nothing. A test writes as the device would into the bounce page of a mapping it holds.
 
 ### sys/vm/src/map/tests.rs
@@ -659,6 +661,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `unmap` is a no-op (no page tables). `Frames::free` does nothing, so no test with it catches an early free. `claim`/`release_reserved` panic on a double claim or release. `sleeper` makes the token on a host thread.
 
 ### sys/vm/src/slab.rs
+- `alloc_mapped`, `alloc_mapped_aligned`, `reclaim`, `wait_more` and `at_last` are called with no heap lock held and no magazine borrowed; all but `at_last` may sleep where the caller may.
 - `PageSource` (unsafe trait): blocks are exclusive, writable, aligned to their size. `alloc_pages`/`free_pages` must not come back into the heap on this CPU (they run while its magazines are borrowed). The mapped functions are part of the contract: `free_mapped` is called with heap locks held.
 - Slabs: a header at the block's start, found from an object by masking with the slab size; lists and headers only under the class's lock; the free list runs through free objects' first word (classes are 16-aligned).
 - A slab may be mapped from single pages (`map_slab`, with no heap lock held) and freed under a class's lock in any context (`free_mapped` links it and wakes the `kmem` thread). An object may lie outside the direct map and across two pages that are not neighbours.
@@ -840,6 +843,7 @@ None is known to be a memory error that current code can reach unless stated.
 - The `unsafe` code is the tests': the words are of blocks the test allocated, used only as atomics until the workers are joined.
 
 ### kernel/src/mm/dma.rs
+- `reclaim` is called with neither `PHYS` nor `UNCACHED` held, and sleeps only where `pageout::may_wait` allows.
 - `DmaMemory`: blocks are buddy blocks, exclusive until freed, reached through the
   DMAP; `free` recomputes the order from the size, which is right because `vm::dma` always passes a
   size that is a multiple of the alignment, and the buddy
@@ -849,6 +853,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `alloc_within` takes a buddy block inside `[above rounded up to a page, min(below, top of RAM))` under the physical allocator's lock; `free` recomputes the same order from the size.
 
 ### kernel/src/mm/heap.rs
+- `alloc_pages` runs with magazines borrowed and a class's lock held: it never sleeps or enters the heap. `alloc_mapped`, `reclaim` and `wait_more` may sleep, where the caller may, and are called with no heap lock held; `at_last` sets only the thread's `no_wait`.
 - `PageSource`: buddy blocks through the direct map, size-aligned physically and virtually; mapped blocks come from and go back to `kmem` with the same page-rounded size, are the caller's alone between, and are not promised zeroed. Slabs mapped from single pages come from the kernel zone while it has any.
 - `heap_reclaim` and the last resort of a fault short of memory give up `kmem`'s kept blocks; the periodic trim leaves them (4.2 MiB at most), so a use after free of one does not fault.
 - The test kernel's `GlobalAlloc`, `Trapped`, panics once when `NO_ALLOC` is set (a dump may not allocate) and otherwise passes every call to `HEAP` unchanged; the flag is cleared before the panic.
@@ -862,11 +867,13 @@ None is known to be a memory error that current code can reach unless stated.
 - Page-table frames are touched under `SHARED`'s lock, or are a new root nobody else has; the kernel test walks a running space's under that space's lock.
 
 ### kernel/src/mm/kmem.rs
+- A request that fails part way was given to nobody: its mapped part, whole pages from the block's start, goes on the pending list as a freed block does, and only the addresses never mapped are freed at once.
 - A block from `alloc` is mapped read-write, page-aligned, a multiple of 4096, with any contents (zeroing is `alloc_zeroed`'s). Given to `free` with its size it has one owner: a slot of `KEPT` (moved only under that leaf lock), where it stays mapped, or the pending list.
 - A queued block is at least one mapped page and no one's, so its first bytes hold the list node; the list is push and take-all only (no ABA); `drain` reads a node before unmapping it.
 - `unmap_and_free` notes frames on the stack in pieces: growing a `Vec` under the kernel map's lock could need that lock again.
 
 ### kernel/src/mm/mod.rs
+- A page of kernel virtual memory that was mapped, for however short a time and whoever held the map's lock, may be in any CPU's TLB: its frame is freed only after a shootdown (`unmap_and_free`). `map_frames` therefore undoes nothing itself.
 - Per-CPU page magazines: used only by their CPU, inside a critical section, never from an interrupt handler (`alloc_pages_for`/`free_pages` test `hal::interrupt::active()` first).
 - Page-table frames are RAM in the direct map, used under the lock of their table (the kernel map's, or `AddressSpace::tables`). No reference to the live kernel root is made without the kernel map's lock: a new space copies the kernel half through a raw pointer (`copy_kernel_half`).
 - `install_kernel_tables`: the new table maps image, direct map and console at the addresses in use.
@@ -877,10 +884,8 @@ None is known to be a memory error that current code can reach unless stated.
 - `reservation_table` is null, or the table `reservations_from_env` leaked, stored once with release ordering.
 
 ### kernel/src/mm/pageout.rs
-- `wait_for_heap` makes a `Sleepable` only after checking the daemon exists,
-  preemption is enabled and interrupts are enabled; `DAEMON` holds the address of the page
-  daemon's `sched::Thread`, which never exits.
-- `LAUNDRY_THREAD` is set once, by the laundry thread, which never exits, so the NMI report may follow it.
+- `wait_for_heap` and `wait_longer` make a `Sleepable` only after `may_wait`: the daemon was started, there is a current thread and it is not the daemon, preemption and interrupts are enabled, `no_wait` is clear. `heap_class` proves none of that: it says `Waiting` with locks held too.
+- `DAEMON` and `LAUNDRY_THREAD` are set once, each by its own thread, which never exits. Only the NMI report follows them; elsewhere they are compared with the caller's own thread.
 - A low-memory hook must not deregister itself or another: deregistration waits for the daemon.
 
 ### kernel/src/mm/space.rs
@@ -1007,6 +1012,7 @@ None is known to be a memory error that current code can reach unless stated.
 - A TCP `sendfile` lends the file's page to the mbuf (`lend_page`, reached by address as `PageBytes`), held until the data is acknowledged. A page written meanwhile goes out as it then is, as in FreeBSD.
 
 ### kernel/src/tests.rs
+- A test that takes a block straight from `kmem` owns it until it frees it, once, with the same size.
 - Test code in threads: pages and stacks the test owns, through the DMAP; device
   registers mapped for the test; `IrqCx::assume` only with interrupts masked; one deliberate
   fault on the guard page to end the run.

@@ -14,11 +14,22 @@ A buddy allocator over two domains:
 
 | Domain | Contents |
 |---|---|
-| User zone | Most of RAM: object pages and single pages |
-| Kernel zone | An eighth of RAM (at least 32 MiB): the kernel's blocks of pages in a row |
+| User zone | Most of RAM: object pages and single pages come from here first |
+| Kernel zone | An eighth of RAM (at least 32 MiB): the kernel's blocks of pages in a row come from here first |
 
-Object pages never go to the kernel zone, so blocks stay whole after object pages are freed at
-random. A kernel-zone page taken as a single returns to its block, not to a CPU's cache.
+The zones are a **preference**, as FreeBSD's free pools (`vm_phys`) are: whoever finds their own used
+up takes from the other, and one count of free pages, with one set of thresholds, covers both. While
+the user zone has pages, a kernel-zone page taken as a single returns to its block, not to a CPU's
+cache, so blocks stay whole as long as may be. Reservations (superpages) come from the user zone alone:
+they are a gain, not a need.
+
+**A device's block to keep** (`DmaTag::coherent`, `DmaPool`) needs pages in a row and cannot be mapped
+from single ones. With none free, memory is reclaimed and it is tried again, three times at most, each
+time freeing four times as many of the oldest clean pages, up to an eighth of memory. A transfer's
+bounce pages are not reclaimed for: whoever starts it may be what the page daemon waits for.
+
+`vm.phys_free` shows the free blocks of each zone by size; `vm.block_failures` counts requests that
+found no block with memory to spare, by who asked and the size.
 
 ### 1.2 The heap
 
@@ -97,17 +108,22 @@ In `sys/vm/src/pageout.rs` and `kernel/src/mm/pageout.rs`.
 
 ### 3.1 Thresholds and classes
 
-FreeBSD's thresholds (`v_free_reserved`, `v_free_min`, `v_free_severe`, `v_free_target`, wakeup at
-90% of target) and allocation classes (`_vm_domain_allocate`):
+FreeBSD's thresholds (`v_free_reserved`, `v_free_min`, `v_free_severe`, `v_free_target`, and the
+wakeup mark), each raised by the **write-out margin**: a sixteenth of memory, 16 MiB at most. FreeBSD
+writes from buffers set aside at boot; our file systems allocate as they write, and with no margin they
+could not clean the pages that fill memory.
 
 | Class | Stops at |
 |---|---|
-| Object pages (page cache, anonymous), and refilling a CPU's page cache | `v_free_reserved` |
-| Kernel's own (heap, page tables, stacks, DMA) | `v_interrupt_free_min` |
-| Interrupt handlers | nothing |
+| `Normal`: object pages (page cache, anonymous), and refilling a CPU's page cache | `v_free_reserved` |
+| `Waiting`: the heap, at first | `v_free_reserved` less the margin |
+| `System`: the kernel where it cannot wait, or has in vain (heap, page tables, stacks, DMA) | `v_pageout_free_min` |
+| `Pageout`: the page daemon | `v_interrupt_free_min` |
+| `Interrupt`: interrupt handlers | nothing |
 
-So however much the page cache grows, the kernel keeps the pages it needs to give it back. Free counts
-are the buddy allocator's, without CPU caches.
+So however much the page cache grows, the kernel keeps the pages it needs to give it back, and the
+daemon, which allocates, keeps some of its own. Free counts are the buddy allocator's, without CPU
+caches.
 
 ### 3.2 The page daemon and laundry
 
@@ -137,8 +153,12 @@ are the buddy allocator's, without CPU caches.
 - A heap allocation that finds no block drains the heap's depots, then reclaims clean pages in rounds
   (at least 256 pages or four times the block), returning this CPU's page cache to the buddy
   allocator so pages can merge. Reclaim never takes a lock it would wait for, so it is safe anywhere;
-  interrupt handlers never reclaim. A sleepable heap allocation then waits for the daemon (except the
-  daemon itself).
+  interrupt handlers never reclaim. A heap allocation that may sleep then waits for the daemon (except
+  the daemon itself), and only then takes the pages below `Waiting`'s mark. One of 64 KiB or less that
+  finds nothing even there goes round again, for half a minute. One that may not sleep takes them at
+  once.
+- A large block keeps the pages it has while it waits for the rest (`kmem_back_domain`). One that gives
+  up leaves its pages to the `kmem` thread, which unmaps them on every CPU.
 - A fault or program loader that finds no page waits, holding no lock, and fails only after several
   passes free nothing. A pass that starts write-back counts as progress; a wait with no progress
   pauses 50 ms.

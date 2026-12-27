@@ -6,12 +6,14 @@
 //!
 //! - Every allocation has a class ([`AllocClass`]). Pages for memory
 //!   objects (the page cache, anonymous memory: `VM_ALLOC_NORMAL`) stop
-//!   at [`Thresholds::free_reserved`]; the kernel's own memory (`malloc`,
-//!   `kmem`: `VM_ALLOC_SYSTEM`) may go down to
+//!   at [`Thresholds::free_reserved`], and so does the kernel's own memory
+//!   where it can wait for more; where it cannot (`VM_ALLOC_SYSTEM`) it may
+//!   go down to [`Thresholds::pageout_free_min`]; the page daemon to
 //!   [`Thresholds::interrupt_free_min`]; interrupt handlers
 //!   (`VM_ALLOC_INTERRUPT`) may take the last page. So however much the
 //!   page cache wants, the kernel finds pages for the structures that let
-//!   it give them back.
+//!   it give them back. (FreeBSD's `malloc` goes as deep as its page
+//!   daemon, which, unlike ours, allocates nothing to free a page.)
 //! - Below [`Thresholds::wakeup`] the page daemon is wanted: it frees
 //!   pages until [`Thresholds::free_target`] are free.
 //!
@@ -33,12 +35,19 @@ const MAXBSIZE_PAGES: u64 = 65536 / 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocClass {
     /// Pages for memory objects: the page cache and anonymous memory
-    /// (`VM_ALLOC_NORMAL`). Stops at [`Thresholds::free_reserved`].
+    /// (`VM_ALLOC_NORMAL`). Stops at [`Thresholds::free_reserved`], which
+    /// leaves the kernel [`Thresholds::write_out`] more than FreeBSD does.
     Normal,
-    /// The kernel's own memory from thread context (`VM_ALLOC_SYSTEM`,
-    /// what `malloc(9)` and `kmem` ask). Stops at
-    /// [`Thresholds::interrupt_free_min`].
+    /// The kernel's own memory, in a thread that can wait for the page
+    /// daemon. Stops [`Thresholds::write_out`] below
+    /// [`Thresholds::free_reserved`].
+    Waiting,
+    /// The kernel's own memory, in a thread that cannot wait, or has in vain
+    /// (`VM_ALLOC_SYSTEM`). Stops at [`Thresholds::pageout_free_min`].
     System,
+    /// The page daemon, which needs some to free more. Stops at
+    /// [`Thresholds::interrupt_free_min`].
+    Pageout,
     /// From an interrupt handler (`VM_ALLOC_INTERRUPT`): anything free.
     Interrupt,
 }
@@ -63,7 +72,13 @@ pub struct Thresholds {
     pub inactive_target: u64,
     /// `vmd_pageout_wakeup_thresh`: below this, the page daemon is woken.
     pub wakeup: u64,
+    /// Of `free_reserved`, the pages that are for the kernel to write dirty
+    /// pages out with ([`Thresholds::with_write_out`]). None in FreeBSD.
+    pub write_out: u64,
 }
+
+/// The most pages [`Thresholds::with_write_out`] sets aside: 16 MiB.
+const WRITE_OUT_MAX: u64 = (16 << 20) / 4096;
 
 impl Thresholds {
     /// The thresholds for a domain of `pages` pages, `free` of them free
@@ -90,6 +105,32 @@ impl Thresholds {
             // 10% below the target, so the steady state stays out of
             // shortfall.
             wakeup: free_target / 10 * 9,
+            write_out: 0,
+        }
+    }
+
+    /// These thresholds, each raised by the pages the kernel needs to write
+    /// dirty pages out: a sixteenth of the domain's `pages`, 16 MiB at most.
+    ///
+    /// FreeBSD writes from buffers it set aside as it started (`pbuf`), and
+    /// lets programs' pages fill memory to within a few dozen pages. Our file
+    /// systems allocate as they write; with no more than that they could not
+    /// clean the pages that fill memory.
+    #[must_use]
+    pub const fn with_write_out(self, pages: u64) -> Self {
+        let more = if pages / 16 < WRITE_OUT_MAX {
+            pages / 16
+        } else {
+            WRITE_OUT_MAX
+        };
+        Self {
+            free_reserved: self.free_reserved + more,
+            free_min: self.free_min + more,
+            free_severe: self.free_severe + more,
+            free_target: self.free_target + more,
+            wakeup: self.wakeup + more,
+            write_out: self.write_out + more,
+            ..self
         }
     }
 
@@ -98,7 +139,9 @@ impl Thresholds {
     pub const fn floor(&self, class: AllocClass) -> u64 {
         match class {
             AllocClass::Interrupt => 0,
-            AllocClass::System => self.interrupt_free_min,
+            AllocClass::Pageout => self.interrupt_free_min,
+            AllocClass::System => self.pageout_free_min,
+            AllocClass::Waiting => self.free_reserved - self.write_out,
             AllocClass::Normal => self.free_reserved,
         }
     }
@@ -166,6 +209,7 @@ mod tests {
             free_target,
             inactive_target,
             wakeup: (free_target / 10) * 9,
+            write_out: 0,
         }
     }
 
@@ -216,6 +260,31 @@ mod tests {
     }
 
     #[test]
+    fn programs_leave_the_kernel_pages_to_write_with() {
+        for pages in [0, 8192, 30_005, 65536, 1 << 20, 1 << 25] {
+            let bsd = Thresholds::new(pages, pages);
+            let t = bsd.with_write_out(pages);
+            let more = (pages / 16).min(4096);
+            // Only programs' pages stop earlier.
+            assert_eq!(t.floor(AllocClass::Normal), bsd.free_reserved + more);
+            for class in [
+                AllocClass::Waiting,
+                AllocClass::System,
+                AllocClass::Pageout,
+                AllocClass::Interrupt,
+            ] {
+                assert_eq!(t.floor(class), bsd.floor(class), "{class:?}");
+            }
+            // The daemon still wakes as far ahead of that as it did.
+            assert_eq!(
+                t.wakeup.checked_sub(t.free_reserved),
+                bsd.wakeup.checked_sub(bsd.free_reserved)
+            );
+            assert_eq!(t.shortage(t.wakeup), bsd.shortage(bsd.wakeup));
+        }
+    }
+
+    #[test]
     fn classes_reach_different_depths() {
         let t = Thresholds::new(65536, 65536);
         let r = t.free_reserved;
@@ -225,9 +294,12 @@ mod tests {
         assert!(!t.allows(r + 15, AllocClass::Normal, 16));
         // ...which the kernel may take, down to the interrupt minimum...
         assert!(t.allows(r, AllocClass::System, 1));
-        assert!(t.allows(3, AllocClass::System, 1));
-        assert!(!t.allows(2, AllocClass::System, 1));
-        assert!(!t.allows(17, AllocClass::System, 16));
+        assert!(!t.allows(r, AllocClass::Waiting, 1));
+        assert!(t.allows(t.pageout_free_min + 1, AllocClass::System, 1));
+        assert!(!t.allows(t.pageout_free_min, AllocClass::System, 1));
+        assert!(t.allows(3, AllocClass::Pageout, 1));
+        assert!(!t.allows(2, AllocClass::Pageout, 1));
+        assert!(!t.allows(17, AllocClass::Pageout, 16));
         // ...which only interrupt handlers take.
         assert!(t.allows(1, AllocClass::Interrupt, 1));
         assert!(!t.allows(0, AllocClass::Interrupt, 1));

@@ -15,6 +15,7 @@ use vm::dma::DmaMemory;
 use vm::{Order, Pfn};
 
 use super::PHYS;
+use super::blocks::{self, Asker};
 use super::combining::may_retype;
 use crate::arch::mmu::Mmu;
 
@@ -99,11 +100,14 @@ unsafe impl DmaMemory for KernelDma {
         let mut phys = PHYS.lock();
         let phys = phys.as_mut()?;
         let pfn = if below >= top_of_ram_locked(phys) {
-            phys.alloc(order, vm::phys::DomainId(1))
+            phys.alloc(order, super::KERNEL_ZONE)
         } else {
             phys.alloc_below(order, Pfn::containing(PhysAddr::new(below)))
         };
         super::publish(phys);
+        if pfn.is_none() {
+            blocks::failed(Asker::Device, order);
+        }
         Some(pfn?.addr().get())
     }
 
@@ -121,7 +125,21 @@ unsafe impl DmaMemory for KernelDma {
             Pfn::containing(PhysAddr::new(below.min(top_of_ram_locked(phys)))),
         );
         super::publish(phys);
+        if pfn.is_none() {
+            blocks::failed(Asker::Device, order);
+        }
         Some(pfn?.addr().get())
+    }
+
+    fn to_spare(&self, bytes: u64, align: u64) -> bool {
+        let class = super::pageout::kernel_class();
+        order_for(bytes, align).is_some_and(|order| {
+            super::thresholds().allows(super::free_count(), class, order.pages())
+        })
+    }
+
+    fn reclaim(&self, bytes: u64, align: u64, tries: u32) -> bool {
+        order_for(bytes, align).is_some_and(|order| super::reclaim_for_block(order, tries))
     }
 
     unsafe fn free(&self, pa: u64, bytes: u64) {

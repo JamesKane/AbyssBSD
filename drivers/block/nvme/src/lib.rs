@@ -165,9 +165,10 @@ const PRP_LIST: usize = MAX_TRANSFER / PAGE * 8;
 const _: () = assert!(PAGE.is_multiple_of(PRP_LIST));
 
 static QUEUE_LOCK: LockClass = LockClass::new("nvme queue", 500);
-/// The lock class of [`Controller::power`], under which a failed
-/// controller's disks are withdrawn.
-static POWER_LOCK: LockClass = LockClass::new("nvme power", 395);
+/// The lock class of [`Controller::power`]: within a device's own power lock
+/// alone, and outside the vnodes', as a failed controller's disks are
+/// withdrawn under it, device nodes and all.
+static POWER_LOCK: LockClass = LockClass::new("nvme power", 257);
 /// Outside everything the configuration hook takes (publishing a disk
 /// reads it).
 static CONFIG_LOCK: LockClass = LockClass::new("nvme config", 400);

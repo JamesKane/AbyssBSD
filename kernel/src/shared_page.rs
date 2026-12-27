@@ -101,6 +101,9 @@ struct Writer {
     /// The counter's rate, unshifted, and how far it is read shifted.
     freq: u64,
     shift: u32,
+    /// The shifted counter at the last windup, whole: `th_offset_count` is
+    /// its low half.
+    count: u64,
 }
 
 static WRITER: SpinLock<Writer> = SpinLock::new(Writer {
@@ -108,6 +111,7 @@ static WRITER: SpinLock<Writer> = SpinLock::new(Writer {
     last_sec: 0,
     freq: 1,
     shift: 0,
+    count: 0,
     th: Timehands {
         th_algo: 0,
         th_gen: 0,
@@ -173,7 +177,7 @@ fn count() -> u32 {
 
 /// `bt + scale × delta`, exactly (libc splits the product when it could
 /// overflow 64 bits; the sum is the same).
-fn advance(bt: Bintime, scale: u64, delta: u32) -> Bintime {
+fn advance(bt: Bintime, scale: u64, delta: u64) -> Bintime {
     let x = u128::from(scale) * u128::from(delta);
     let (frac, carry) = bt.frac.overflowing_add(x as u64);
     Bintime {
@@ -273,7 +277,7 @@ fn read() -> (Bintime, Bintime) {
             let delta = count().wrapping_sub(offset_count) & mask;
             fence(Ordering::Acquire);
             if curr == current.load(Ordering::Relaxed) && g == gen_.load(Ordering::Relaxed) {
-                return (advance(offset, scale, delta), boottime);
+                return (advance(offset, scale, u64::from(delta)), boottime);
             }
         }
     }
@@ -302,11 +306,16 @@ pub(crate) fn realtime() -> Bintime {
 fn windup(boottime: Option<Bintime>) -> Bintime {
     let mut w = WRITER.lock();
     let (raw, raw_up) = crate::time::counter_and_uptime();
-    let tc = (raw >> w.shift) as u32;
+    // Never back: another CPU's counter may be a little behind.
+    let count = (raw >> w.shift).max(w.count);
     let mut th = w.th;
-    let delta = tc.wrapping_sub(th.th_offset_count) & th.th_counter_mask;
+    // The whole count, not the 32 bits libc sees: a windup that comes late,
+    // the CPU having masked interrupts past a wrap (4.3 s at 1 GHz), would
+    // lose that time for good.
+    let delta = count - w.count;
     th.th_offset = advance(th.th_offset, th.th_scale, delta);
-    th.th_offset_count = tc;
+    th.th_offset_count = count as u32;
+    w.count = count;
     if let Some(b) = boottime {
         th.th_boottime = b;
     }
@@ -501,7 +510,8 @@ pub(crate) fn init() {
         th.th_scale = u64::try_from((1u128 << (64 + shift)) / u128::from(freq)).unwrap_or(u64::MAX);
         th.th_counter_mask = u32::MAX;
         let (c, up) = crate::time::counter_and_uptime();
-        th.th_offset_count = (c >> shift) as u32;
+        let count = c >> shift;
+        th.th_offset_count = count as u32;
         th.th_offset = from_ns(up);
         th.th_boottime = from_ns(base);
         th.th_gen = 1;
@@ -511,6 +521,7 @@ pub(crate) fn init() {
             th.th_x86_shift = shift;
         }
         let th = *th;
+        w.count = count;
         publish(0, &th);
         let tk = timekeep();
         // SAFETY: the shared page, which no process maps yet.

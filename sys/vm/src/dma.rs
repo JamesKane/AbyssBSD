@@ -77,6 +77,20 @@ pub unsafe trait DmaMemory: Sync {
             None
         }
     }
+    /// Whether a block of `bytes` at `align` leaves the free pages kept for
+    /// more urgent needs than a driver's own (`vm_page_alloc_contig`'s
+    /// `VM_ALLOC_SYSTEM`). Asked for blocks to keep, never for what a transfer
+    /// needs: that transfer may be what frees memory.
+    fn to_spare(&self, _bytes: u64, _align: u64) -> bool {
+        true
+    }
+    /// Has memory freed so that a block of `bytes` at `align` may be found,
+    /// waiting for it where the caller may sleep: the more the more `tries`
+    /// there were before. False if nothing was, and asking again would be in
+    /// vain.
+    fn reclaim(&self, _bytes: u64, _align: u64, _tries: u32) -> bool {
+        false
+    }
     /// Frees memory from [`DmaMemory::alloc`] or [`DmaMemory::alloc_within`].
     ///
     /// # Safety
@@ -117,6 +131,9 @@ pub unsafe trait DmaMemory: Sync {
         64
     }
 }
+
+/// How often memory is reclaimed for one block.
+const RECLAIM_TRIES: u32 = 3;
 
 /// A byte count as `usize` (DMA lengths are far below `usize::MAX` on
 /// every supported target).
@@ -661,6 +678,29 @@ impl DmaTag {
         Ok(())
     }
 
+    /// `bytes` in a row within the device's reach, to keep: with none free,
+    /// memory is reclaimed and it is tried again, three times at most
+    /// (`kmem_alloc_contig_pages`). Not for a transfer's bounce pages: whoever
+    /// starts one may be what the page daemon waits for.
+    fn block_for_life(&self, bytes: u64, align: u64) -> Option<u64> {
+        let alloc = || {
+            self.mem
+                .to_spare(bytes, align)
+                .then(|| {
+                    self.mem
+                        .alloc_within(bytes, align, self.floor(), self.alloc_limit())
+                })
+                .flatten()
+        };
+        for tries in 0..RECLAIM_TRIES {
+            let pa = alloc();
+            if pa.is_some() || !self.mem.reclaim(bytes, align, tries) {
+                return pa;
+            }
+        }
+        alloc()
+    }
+
     /// Allocates `n` elements of `T`, zeroed, for the binding's life.
     pub fn coherent<T: DeviceShared>(&self, n: usize) -> Result<DmaCoherent<T>, DmaError> {
         let align = self.constraints.align.max(PAGE_SIZE);
@@ -676,10 +716,8 @@ impl DmaTag {
         if self.constraints.boundary.is_some_and(|b| bytes > b) {
             return Err(DmaError::Unsatisfiable);
         }
-        let floor = self.floor();
         let pa = self
-            .mem
-            .alloc_within(bytes, align, floor, self.alloc_limit())
+            .block_for_life(bytes, align)
             .ok_or(DmaError::NoMemory)?;
         let va = self.mem.virt(pa);
         // SAFETY: freshly allocated, `bytes` long, ours alone.
@@ -1682,8 +1720,7 @@ impl DmaPool {
         let mut made = 0;
         while made < count {
             let pa = tag
-                .mem
-                .alloc_within(chunk_bytes, align, tag.floor(), tag.alloc_limit())
+                .block_for_life(chunk_bytes, align)
                 .ok_or(DmaError::NoMemory)?;
             let mapping = match &tag.domain {
                 Some(d) => match d.map(&[(pa, chunk_bytes)], true, &tag.constraints) {
@@ -1784,6 +1821,7 @@ pub use owner::{DmaOwner, Lent, quarantined_bytes};
 /// What modules import from here that only this crate can name.
 pub(crate) fn exports() {
     export::keep!(
+        DmaTag::block_for_life,
         DmaTag::alloc_limit,
         DmaTag::floor,
         DmaOwner::stopped,

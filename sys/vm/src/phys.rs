@@ -748,7 +748,7 @@ impl PageMagazine {
         self.refill_above(a, domain, 0)
     }
 
-    /// As [`Self::refill`], but leaves at least `floor` pages free in `a`
+    /// As [`Self::refill`], but leaves at least `floor` pages free in all of `a`
     /// (a cache refill is a `VM_ALLOC_NORMAL` allocation, as
     /// `vm_page_zone_import`'s, and stops at the reserve).
     pub fn refill_above(
@@ -757,7 +757,7 @@ impl PageMagazine {
         domain: DomainId,
         floor: u64,
     ) -> usize {
-        let room = a.domain_stats(domain).free.saturating_sub(floor);
+        let room = a.stats().free.saturating_sub(floor);
         let want = Self::BATCH
             .min(Self::CAPACITY - self.len)
             .min(usize::try_from(room).unwrap_or(usize::MAX));
@@ -1109,6 +1109,21 @@ mod tests {
             assert_eq!(m.len(), 16);
             m.drain(a, true).unwrap();
             assert_eq!(a.stats().free, 256);
+        });
+    }
+
+    #[test]
+    fn a_refills_floor_counts_every_domain() {
+        with(&[seg(0, 64, 0), seg(64, 128, 1)], |a| {
+            a.add_free(Pfn(0), Pfn(128));
+            let mut m = PageMagazine::new();
+            // The 64 of the other domain are the reserve: all of this one's come.
+            assert_eq!(m.refill_above(a, DomainId(0), 64), 64);
+            assert_eq!(a.domain_stats(DomainId(0)).free, 0);
+            assert_eq!(m.refill_above(a, DomainId(0), 0), 0);
+            assert_eq!(m.refill_above(a, DomainId(1), 40), 24);
+            assert_eq!(a.stats().free, 40);
+            m.drain(a, true).unwrap();
         });
     }
 

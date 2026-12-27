@@ -15,6 +15,7 @@
 //! nobody has used yet to the buddy allocator, and retires the boot
 //! allocator.
 
+pub(crate) mod blocks;
 mod combining;
 pub(crate) mod dma;
 mod heap;
@@ -28,7 +29,7 @@ pub(crate) mod pageout;
 pub(crate) mod space;
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use addr::{PhysAddr, VirtAddr};
 use bootproto::layout::{KVA_BASE, KVA_SIZE, dmap};
@@ -45,6 +46,7 @@ use vm::{Order, Pfn};
 use crate::arch;
 use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
+use blocks::Asker;
 use hal::mmu::Paging as _;
 
 #[cfg(feature = "ktest")]
@@ -215,7 +217,8 @@ static THRESHOLDS: sync::Once<Thresholds> = sync::Once::new();
 /// not free). Written only under [`PHYS`]'s lock.
 static FREE: AtomicU64 = AtomicU64::new(0);
 
-/// FreeBSD's paging thresholds for this machine's memory.
+/// FreeBSD's paging thresholds for this machine's memory, raised by what our
+/// file systems need to write with ([`Thresholds::with_write_out`]).
 pub(crate) fn thresholds() -> Thresholds {
     THRESHOLDS
         .get()
@@ -230,13 +233,13 @@ pub(crate) fn free_count() -> u64 {
 
 /// Records `a`'s free pages in [`FREE`]; the caller holds [`PHYS`].
 fn publish(a: &PhysAllocator<'_>) {
-    FREE.store(a.domain_stats(USER_ZONE).free, Ordering::Relaxed);
+    FREE.store(a.stats().free, Ordering::Relaxed);
 }
 
 /// Allocates a block of `order` from the buddy allocator for the kernel
 /// (`VM_ALLOC_SYSTEM`; `VM_ALLOC_INTERRUPT` in an interrupt handler).
 pub(crate) fn alloc_pages(order: Order) -> Option<PhysAddr> {
-    alloc_pages_for(order, AllocClass::System)
+    alloc_pages_for(order, pageout::kernel_class())
 }
 
 /// Allocates a block of `order` for `class`, leaving the free pages that
@@ -259,20 +262,21 @@ pub(crate) fn alloc_pages_for(order: Order, class: AllocClass) -> Option<PhysAdd
             // `vm_page_zone_import`'s: below the reserve the cache stays
             // empty, and the kernel takes its pages one at a time.
             let t = thresholds();
-            m.refill_above(a, USER_ZONE, t.floor(AllocClass::Normal));
+            let floor = t.floor(AllocClass::Normal);
+            m.refill_above(a, USER_ZONE, floor);
+            let spilled = a.domain_stats(USER_ZONE).free == 0;
+            // The kernel's zone once the other is used up: only then, as
+            // single pages break up the blocks it is for.
+            if m.is_empty() {
+                m.refill_above(a, KERNEL_ZONE, floor);
+            }
+            // Relaxed: a hint, for where a page is freed to.
+            SPILLED.store(spilled, Ordering::Relaxed);
             if m.is_empty() {
                 let page = t
-                    .allows(a.domain_stats(USER_ZONE).free, class, 1)
-                    .then(|| a.alloc_only(Order::ZERO, USER_ZONE))
-                    .flatten()
-                    // The kernel's own zone when the objects have used up theirs: only now, as
-                    // single pages break up the blocks it is for.
-                    .or_else(|| {
-                        let free = a.domain_stats(KERNEL_ZONE).free;
-                        (class != AllocClass::Normal && t.allows(free, class, 1))
-                            .then(|| a.alloc_only(Order::ZERO, KERNEL_ZONE))
-                            .flatten()
-                    });
+                    .allows(a.stats().free, class, 1)
+                    .then(|| a.alloc(Order::ZERO, USER_ZONE))
+                    .flatten();
                 publish(a);
                 return page.map(Pfn::addr);
             }
@@ -309,35 +313,41 @@ pub(crate) fn zone_report() {
 fn alloc_locked(order: Order, class: AllocClass) -> Option<PhysAddr> {
     let mut phys = PHYS.lock();
     let a = phys.as_mut()?;
-    // The kernel's blocks come from the kernel zone, where nothing else
-    // splits them (a heap block needs its pages in a row); pages for
-    // objects come from the user zone alone, below the reserve for the class.
-    let user_ok = thresholds().allows(a.domain_stats(USER_ZONE).free, class, order.pages());
-    let page = if class == AllocClass::Normal {
-        user_ok.then(|| a.alloc_only(order, USER_ZONE)).flatten()
+    // The kernel's blocks come from the kernel zone while it has any, as
+    // little else splits them there (a heap block needs its pages in a row).
+    let first = if class == AllocClass::Normal {
+        USER_ZONE
     } else {
-        a.alloc_only(order, KERNEL_ZONE)
-            .or_else(|| user_ok.then(|| a.alloc_only(order, USER_ZONE)).flatten())
+        KERNEL_ZONE
     };
+    let allowed = thresholds().allows(a.stats().free, class, order.pages());
+    let page = allowed.then(|| a.alloc(order, first)).flatten();
+    if allowed && page.is_none() {
+        blocks::failed(
+            if class == AllocClass::Interrupt {
+                Asker::Interrupt
+            } else {
+                Asker::Thread
+            },
+            order,
+        );
+    }
     publish(a);
     page.map(Pfn::addr)
 }
 
 /// A block of `order` for a reservation, as one allocation (freed whole, or
-/// split by [`split_user_block`]), from the objects' zone, its contents
-/// unspecified: `None` if it has none or the free pages are below what an
-/// object may take.
+/// split by [`split_user_block`]), from the objects' zone alone (a
+/// reservation is a gain, not a need, and would use up the kernel's
+/// blocks), its contents unspecified: `None` if it has none or the free
+/// pages are below what an object may take.
 pub(crate) fn alloc_user_block(order: Order) -> Option<PhysAddr> {
     if hal::interrupt::active() {
         return None;
     }
     let mut phys = PHYS.lock();
     let a = phys.as_mut()?;
-    if !thresholds().allows(
-        a.domain_stats(USER_ZONE).free,
-        AllocClass::Normal,
-        order.pages(),
-    ) {
+    if !thresholds().allows(a.stats().free, AllocClass::Normal, order.pages()) {
         return None;
     }
     let page = a.alloc_only(order, USER_ZONE);
@@ -357,20 +367,15 @@ pub(crate) fn split_user_block(pa: PhysAddr, order: Order) {
 
 /// A block of `order`, aligned to its size, its contents unspecified, as
 /// single allocated pages (each freed alone, at order 0), for an object's
-/// pages: from the buddy
-/// allocator itself, `None` if it has no such block or the free pages are
-/// below what an object may take.
+/// pages: from the objects' zone alone, as [`alloc_user_block`], `None` if it
+/// has no such block or the free pages are below what an object may take.
 pub(crate) fn alloc_single_pages_block(order: Order) -> Option<PhysAddr> {
     if hal::interrupt::active() {
         return None;
     }
     let mut phys = PHYS.lock();
     let a = phys.as_mut()?;
-    if !thresholds().allows(
-        a.domain_stats(USER_ZONE).free,
-        AllocClass::Normal,
-        order.pages(),
-    ) {
+    if !thresholds().allows(a.stats().free, AllocClass::Normal, order.pages()) {
         return None;
     }
     let page = a
@@ -378,6 +383,30 @@ pub(crate) fn alloc_single_pages_block(order: Order) -> Option<PhysAddr> {
         .map(|pfn| a.make_single_pages(pfn, order));
     publish(a);
     page.map(Pfn::addr)
+}
+
+/// Frees memory for a block of `order` that a driver found none of; whether
+/// there is reason to look again. Waits for the page daemon if there is
+/// nothing to be had without it and the caller may sleep.
+///
+/// FreeBSD picks a run of pages and empties it (`vm_page_reclaim_contig`). Here
+/// the oldest clean pages go wherever they lie, so each of the `tries` frees
+/// four times what the one before did, an eighth of memory at most.
+fn reclaim_for_block(order: Order, tries: u32) -> bool {
+    if hal::interrupt::active() {
+        return false;
+    }
+    let before = free_count();
+    heap_reclaim();
+    if pageout::may_wait() {
+        reserv::reclaim(space::page_ops(), order.pages());
+    }
+    let batch = (order.pages() * 4).max(PageMagazine::BATCH as u64);
+    let most = (phys_stats().managed / 8).max(batch);
+    let want = usize::try_from((batch << (2 * tries)).min(most)).unwrap_or(usize::MAX);
+    let freed = vm::object::reclaim_clean(want);
+    drain_page_cache();
+    freed > 0 || free_count() > before || pageout::wait_for_heap()
 }
 
 /// Returns the pages this CPU's cache holds to the buddy allocator, so
@@ -428,7 +457,10 @@ fn free_pages_uncounted(pa: PhysAddr, order: Order) {
         !reservation_table().is_some_and(|t| t.covers(pfn)),
         "{pfn:?} freed past its reservation"
     );
-    if order == Order::ZERO && !hal::interrupt::active() && !in_kernel_zone(pfn) {
+    if order == Order::ZERO
+        && !hal::interrupt::active()
+        && (SPILLED.load(Ordering::Relaxed) || !in_kernel_zone(pfn))
+    {
         let cached = with_page_cache(|m| {
             if m.push(pfn).is_ok() {
                 return true;
@@ -763,18 +795,25 @@ pub(crate) fn init(info: &BootInfo) -> Tables {
 }
 
 /// The domain of pages for objects (`vm_phys` domains, here zones): most of
-/// RAM, where single pages come from and go to.
+/// RAM, where single pages come from first.
+///
+/// The two zones are a preference, as FreeBSD's free pools are: whoever finds
+/// their own used up takes from the other, and one count of free pages, with
+/// one set of thresholds, covers both.
 const USER_ZONE: DomainId = DomainId(0);
-/// The domain of the kernel's blocks of pages in a row, which nothing takes
-/// single pages from while the objects' zone has any, so that they stay
-/// whole: an eighth of RAM (at least 32 MiB), at the low end of the first
-/// range that holds it.
+/// The domain the kernel's blocks of pages in a row come from first. Nothing
+/// takes single pages from it while the objects' zone has any, so that the
+/// blocks stay whole as long as may be: an eighth of RAM (at least 32 MiB),
+/// at the low end of the first range that holds it.
 const KERNEL_ZONE: DomainId = DomainId(1);
 /// The kernel zone's frames, one range, set before the allocator is there.
 static KERNEL_ZONE_FRAMES: sync::Once<(Pfn, Pfn)> = sync::Once::new();
 
+/// The last refill of a CPU's cache found the objects' zone used up.
+static SPILLED: AtomicBool = AtomicBool::new(false);
+
 /// Whether `pfn` is the kernel zone's: a single page of it, taken when the objects' zone had
-/// none, goes back to its block, not to a CPU's cache, from which an object would get it.
+/// none, goes back to its block, not to a CPU's cache, once that zone has pages again.
 fn in_kernel_zone(pfn: Pfn) -> bool {
     KERNEL_ZONE_FRAMES
         .get()
@@ -878,8 +917,8 @@ fn init_phys(map: &[MemoryRegion]) {
         (stats.free * 4096) >> 20,
         array_pages * 4
     );
-    let user = alloc.domain_stats(USER_ZONE);
-    let _ = THRESHOLDS.set(Thresholds::new(user.managed, user.free));
+    let _ =
+        THRESHOLDS.set(Thresholds::new(stats.managed, stats.free).with_write_out(stats.managed));
     publish(&alloc);
     *PHYS.lock() = Some(alloc);
 }
@@ -936,26 +975,79 @@ pub(crate) fn free_frames() -> u64 {
 }
 
 /// Maps `[va, va + len)` to fresh frames in the kernel table, zeroed. On
-/// failure nothing stays mapped.
+/// failure nothing stays mapped. From a thread that may wait for the other CPUs.
 pub(crate) fn map_fresh(va: VirtAddr, len: u64, attrs: Attrs) -> Result<(), pt::MapError> {
-    map_frames(va, len, attrs, || alloc_pages(Order::ZERO))
+    map_frames(va, len, attrs, || alloc_pages(Order::ZERO)).map_err(|(done, e)| {
+        unmap_and_free(va, done);
+        e
+    })
 }
 
 /// [`map_fresh`] with the kernel zone's pages while it has any: for a slab
 /// that found no block. What that zone has left then is too scattered for
-/// anything else, and the objects' zone has other uses for its own.
-pub(super) fn map_fresh_slab(va: VirtAddr, len: u64) -> Result<(), pt::MapError> {
+/// anything else, and the objects' zone has other uses for its own. Fails as
+/// [`map_fresh_heap`] does.
+pub(super) fn map_fresh_slab(va: VirtAddr, len: u64) -> Result<(), u64> {
+    // Asked before the kernel map is locked, under which nobody may wait.
+    let class = pageout::mapping_class();
     map_frames(va, len, Attrs::KERNEL_RW, || {
-        alloc_locked(Order::ZERO, AllocClass::System)
+        alloc_locked(Order::ZERO, class)
     })
+    .map_err(|(done, _)| done)
 }
 
+/// A request for as many bytes finds no more memory after its second piece, for a test.
+#[cfg(feature = "ktest")]
+pub(crate) static FAIL_PART_WAY: AtomicU64 = AtomicU64::new(0);
+
+/// [`map_fresh`] for the heap's large blocks, a piece at a time. A thread that
+/// may wait keeps what it has while it waits for the rest
+/// (`kmem_back_domain`): given back, those pages would hide that memory is
+/// short, and nobody would free any. It waits only so long, as the caller may
+/// hold what everyone waits for.
+///
+/// On failure, how many bytes from `va` on are mapped: they need unmapping on
+/// every CPU ([`unmap_and_free`]), as any may have cached them meanwhile.
+pub(super) fn map_fresh_heap(va: VirtAddr, len: u64) -> Result<(), u64> {
+    const PIECE: u64 = 64 * 4096;
+    let mut done = 0;
+    let mut since = 0;
+    while done < len {
+        #[cfg(feature = "ktest")]
+        if done >= 2 * PIECE && len == FAIL_PART_WAY.load(Ordering::Relaxed) {
+            return Err(done);
+        }
+        let class = pageout::mapping_class();
+        let piece = (len - done).min(PIECE);
+        match map_frames(va + done, piece, Attrs::KERNEL_RW, || {
+            alloc_pages_for(Order::ZERO, class)
+        }) {
+            Ok(()) => done += piece,
+            Err((part, e)) => {
+                done += part;
+                let wait = matches!(e, pt::MapError::OutOfMemory)
+                    && len > PIECE
+                    && pageout::may_wait_since(&mut since)
+                    && pageout::wait_for_heap();
+                if !wait {
+                    return Err(done);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Maps `[va, va + len)` to frames from `frame`, zeroed. On failure, says how
+/// many bytes from `va` on it mapped. They stay so: another CPU may have cached
+/// them even now, with the map's lock held throughout, as the walks it does
+/// ahead of any access ask for no lock. So they go by [`unmap_and_free`].
 fn map_frames(
     va: VirtAddr,
     len: u64,
     attrs: Attrs,
     frame: impl Fn() -> Option<PhysAddr>,
-) -> Result<(), pt::MapError> {
+) -> Result<(), (u64, pt::MapError)> {
     let mut map = KERNEL_MAP.lock();
     let table = map.as_mut().expect("kernel map");
     let mut done = 0;
@@ -971,8 +1063,8 @@ fn map_frames(
                     })
             });
         if let Err(e) = r {
-            unmap_locked(table, va, done);
-            return Err(e);
+            Mmu::sync_new_mappings(va, done);
+            return Err((done, e));
         }
         done += 4096;
     }
@@ -1260,15 +1352,6 @@ pub(crate) fn unmap_and_free(va: VirtAddr, len: u64) {
         }
         at += n;
     }
-}
-
-/// Unmaps a range nobody has used yet (a failed `map_fresh`): no other
-/// CPU can have cached it, so no shootdown.
-fn unmap_locked(table: &mut PageTable<Format>, va: VirtAddr, len: u64) {
-    table
-        .unmap(&mut Frames, va, len, |pa| free_pages(pa, Order::ZERO))
-        .unwrap_or_else(|e| panic!("unmapping {va:?}+{len:#x}: {e:?}"));
-    Mmu::flush_range(va, len);
 }
 
 /// The kernel page table's root, for loading on other CPUs.

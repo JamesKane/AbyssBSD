@@ -116,7 +116,7 @@ fn set_leaf(
 }
 
 pub(super) fn user_page() -> Option<vm::PhysAddr> {
-    use vm::pageout::AllocClass::{Normal, System};
+    use vm::pageout::AllocClass::Normal;
     if let Some(pa) = alloc_pages_for(Order::ZERO, Normal) {
         if super::pageout::needed() {
             super::pageout::wakeup();
@@ -126,7 +126,7 @@ pub(super) fn user_page() -> Option<vm::PhysAddr> {
     // The pageout threads go into the reserve (`vm_domain_allocate`): writing a file's page
     // back may take one, for the map of its blocks, with every other page dirty.
     if super::pageout::is_pageout()
-        && let Some(pa) = alloc_pages_for(Order::ZERO, System)
+        && let Some(pa) = alloc_pages_for(Order::ZERO, super::pageout::kernel_class())
     {
         return Some(pa);
     }

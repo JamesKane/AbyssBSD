@@ -202,6 +202,22 @@ pub(crate) fn init() {
         t.add_value(
             v,
             Number::Auto,
+            "phys_free",
+            "Phys Free Info",
+            Value::Str(alloc::boxed::Box::new(crate::mm::blocks::free)),
+        )
+        .expect("vm.phys_free");
+        t.add_value(
+            v,
+            Number::Auto,
+            "block_failures",
+            "Requests for pages in a row that found none, by who asked and size",
+            Value::Str(alloc::boxed::Box::new(crate::mm::blocks::failures)),
+        )
+        .expect("vm.block_failures");
+        t.add_value(
+            v,
+            Number::Auto,
             "heap_live",
             "Allocations of the kernel heap not freed",
             Value::Ulong(alloc::boxed::Box::new(|| {
