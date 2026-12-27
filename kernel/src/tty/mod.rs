@@ -349,6 +349,8 @@ pub(crate) struct Tty {
     revokes: AtomicU64,
     /// Pollers and knotes (`t_inpoll`, `t_outpoll`), told of every change.
     notify: event::Notify,
+    /// `t_sigio` and `TF_ASYNC`.
+    sigio: event::Sigio,
     ctty: SpinLock<Ctty>,
     /// Bumped when the foreground group changes (background sleepers
     /// look again).
@@ -489,6 +491,7 @@ pub(crate) fn create(name: &str, driver: Arc<dyn Driver>, make: Make) -> Arc<Tty
         gone: AtomicBool::new(false),
         revokes: AtomicU64::new(0),
         notify: event::Notify::new(),
+        sigio: event::Sigio::new(),
         ctty: SpinLock::new(Ctty::default()),
         fg_gen: AtomicU64::new(0),
         received: AtomicU64::new(0),
@@ -685,6 +688,11 @@ impl Tty {
 
     /// Wakes readers, writers, or both (`tty_wakeup`).
     fn wakeup(&self, read: bool, write: bool) {
+        // A terminal that controls a session signals only those it controls.
+        if self.sigio.is_on() {
+            let ctty = self.ctty.lock().sid != 0;
+            self.sigio.io(ctty);
+        }
         if read {
             self.input_wait.wake_all();
         }
@@ -1633,6 +1641,16 @@ impl Tty {
             ),
             // The device supports non-blocking use (`getty` sets it).
             FIONBIO => {}
+            // A session's terminal has its owner set and told only in that session.
+            FIOSETOWN | FIOGETOWN if self.ctty.lock().sid != 0 && !self.is_ctty() => {
+                return Err(Errno::ENOTTY);
+            }
+            FIOASYNC | FIOSETOWN | FIOGETOWN => {
+                return self
+                    .sigio
+                    .ioctl(req, arg, None)
+                    .unwrap_or(Err(Errno::ENOTTY));
+            }
             TIOCGETA => termios_to(self.st.lock(s).d.termios(), arg),
             TIOCSETA | TIOCSETAW | TIOCSETAF => self.set_termios(s, req, termios_from(arg))?,
             TIOCGETD => put_int(arg, TTYDISC.cast_signed()),

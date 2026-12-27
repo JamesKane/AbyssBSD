@@ -30,7 +30,7 @@ use event::{Filter, Knote, Note, Notify, Wake};
 use sched::{Sleepable, WaitQueue};
 use vfs::{CharDevice, Uio};
 
-use crate::signal::sigio::Sigio;
+use event::Sigio;
 
 /// `/dev/devctl` is open (`devsoftc.inuse`).
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -47,7 +47,7 @@ fn queued() {
     WAIT.wake_all();
     NOTIFY.notify(0);
     if ASYNC.load(Ordering::Acquire) {
-        SIGIO.signal();
+        SIGIO.signal(abi::signal::SIGIO, false);
     }
 }
 

@@ -14,7 +14,8 @@ use abi::capsicum::CapRights;
 use abi::errno::Errno;
 use abi::fcntl::*;
 use abi::ioctl::{
-    FIOASYNC, FIOCLEX, FIONBIO, FIONCLEX, IOC_IN, IOC_OUT, IOC_VOID, IOCPARM_MAX, param_len,
+    FIOASYNC, FIOCLEX, FIOGETOWN, FIONBIO, FIONCLEX, FIOSETOWN, IOC_IN, IOC_OUT, IOC_VOID,
+    IOCPARM_MAX, param_len,
 };
 use abi::mount::Statfs;
 use abi::stat::Stat;
@@ -450,6 +451,15 @@ fn fcntl_file(s: &Sleepable, fd: i32, cmd: u32) -> Result<Arc<File>, Errno> {
     })
 }
 
+/// `FIONBIO` or `FIOASYNC` to the file, which may refuse (`/dev/null` has no asynchronous I/O:
+/// `EINVAL`). One here that does not know the request has nothing to do for it.
+fn tell_mode(s: &Sleepable, f: &File, com: u32, on: bool) -> Result<(), Errno> {
+    match f.ioctl(s, com, &mut i32::from(on).to_ne_bytes()) {
+        Ok(_) | Err(Errno::ENOTTY) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// `fcntl(fd, cmd, arg)`.
 pub(super) fn fcntl(s: &Sleepable, fd: u64, cmd: u64, arg: u64) -> SysResult {
     let fd = int(fd);
@@ -502,10 +512,30 @@ pub(super) fn fcntl(s: &Sleepable, fd: u64, cmd: u64, arg: u64) -> SysResult {
                 return Err(Errno::EBADF);
             }
             let bits = u32::try_from(arg & 0xffff_ffff).unwrap_or(0) & !O_ACCMODE;
-            // Non-blocking and async are the file's own business on
-            // FreeBSD (`FIONBIO`, `FIOASYNC`); the files here only read
-            // the flag.
+            let had = f.flags();
             f.set_flags(FCNTLFLAGS, bits);
+            // Non-blocking and asynchronous are also the file's own business: one that refuses
+            // either keeps the flags it had.
+            for (bit, com) in [(O_NONBLOCK, FIONBIO), (O_ASYNC, FIOASYNC)] {
+                if (had ^ bits) & bit != 0
+                    && let Err(e) = tell_mode(s, &f, com, bits & bit != 0)
+                {
+                    f.set_flags(FCNTLFLAGS, had);
+                    return Err(e);
+                }
+            }
+            Ok(0)
+        }
+        F_GETOWN => {
+            let f = fcntl_file(s, fd, F_GETOWN)?;
+            let mut own = [0; 4];
+            f.ioctl(s, FIOGETOWN, &mut own)?;
+            // As the `int` it is, sign and all (`td_retval[0] = tmp`).
+            Ok(i64::from(i32::from_ne_bytes(own)).cast_unsigned())
+        }
+        F_SETOWN => {
+            let f = fcntl_file(s, fd, F_SETOWN)?;
+            f.ioctl(s, FIOSETOWN, &mut int(arg).to_ne_bytes())?;
             Ok(0)
         }
         F_ISUNIONSTACK => {
@@ -782,14 +812,8 @@ pub(super) fn ioctl(s: &Sleepable, fd: u64, com: u64, data: u64) -> SysResult {
         FIONBIO | FIOASYNC => {
             let on = arg.len() == 4 && i32::from_ne_bytes([arg[0], arg[1], arg[2], arg[3]]) != 0;
             let bit = if com == FIONBIO { O_NONBLOCK } else { O_ASYNC };
-            // `kern_ioctl`: a change is the file's to refuse (`/dev/null`
-            // has no asynchronous I/O: `EINVAL`). A file here that does
-            // not know the request has nothing to do for it.
             if (f.flags() & bit != 0) != on {
-                match f.ioctl(s, com, &mut arg) {
-                    Ok(_) | Err(Errno::ENOTTY) => {}
-                    Err(e) => return Err(e),
-                }
+                tell_mode(s, &f, com, on)?;
             }
             f.set_flags(bit, if on { bit } else { 0 });
             0

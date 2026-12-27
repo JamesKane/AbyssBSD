@@ -10,7 +10,8 @@
  * device's input report read three ways (HIDRAW_GET_REPORT,
  * HIDIOCGINPUT, and read(2) in immediate mode); a non-blocking read with
  * nothing queued, poll and kqueue; writes to a device without output
- * reports refused, and a keyboard's LED report written. hidraw is unloaded
+ * reports refused, and a keyboard's LED report written; who asked for
+ * SIGIO. hidraw is unloaded
  * again if this loaded it.
  *
  * Runs on FreeBSD too (as root, with USB HID devices). Exits 0 on success;
@@ -23,6 +24,7 @@
 #include <sys/linker.h>
 #include <sys/module.h>
 #include <sys/stat.h>
+#include <sys/ttycom.h>
 
 #include <dev/hid/hid.h>
 #include <dev/hid/hidraw.h>
@@ -191,6 +193,17 @@ check_device(int unit)
 	    hdi.hdi_bustype == 3 && strcmp(hdi.hdi_name, name) == 0 &&
 	    strcmp(hdi.hdi_phys, want) == 0, "GET_DEVICEINFO: %s %s",
 	    hdi.hdi_name, hdi.hdi_phys);
+	/* SIGIO goes to the one process that asked; it has no owner to name. */
+	n = getpgrp();
+	CHECK(ioctl(f, TIOCSPGRP, &n) == -1 && errno == EINVAL, "TIOCSPGRP: %s",
+	    strerror(errno));
+	CHECK(fcntl(f, F_SETFL, O_ASYNC) == 0, "%s", strerror(errno));
+	n = 1;
+	CHECK(ioctl(f, TIOCSPGRP, &n) == -1 && errno == EPERM, "TIOCSPGRP: %s",
+	    strerror(errno));
+	n = getpgrp();
+	CHECK(ioctl(f, TIOCSPGRP, &n) == 0, "TIOCSPGRP: %s", strerror(errno));
+	CHECK(fcntl(f, F_SETFL, 0) == 0, "%s", strerror(errno));
 	n = 0;
 	CHECK(ioctl(f, HIDRAW_GET_REPORT_ID, &n) == 0 && n == 0,
 	    "GET_REPORT_ID %d", n);

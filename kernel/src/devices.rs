@@ -342,6 +342,7 @@ pub(crate) fn init(s: &Sleepable) {
     storage::bio::set_verifier(verifier);
     // Drivers' device nodes go to devfs.
     vfs::devices::set_registry(&crate::fs::devfs::Hook);
+    crate::signal::sigio::init();
     crate::iic::init();
     crate::drm::init();
     crate::cam::init();

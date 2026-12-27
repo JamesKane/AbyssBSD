@@ -386,6 +386,6 @@ lines), `vt.color` (an SGR change every four characters), `vt.hidden` (to a hidd
 - USB serial, network and Wi-Fi drivers; `usbdump`/`usb_pf`; `uhid`.
 - Isochronous transfers through `ugen`.
 - USB storage quirk table (FreeBSD's `usb_quirk` for common sticks).
-- `poll` and `SIGIO` on `/dev/sysmouse`; `vt` mouse cursor, cut and paste, splash screens.
+- `poll` on `/dev/sysmouse`; `vt` mouse cursor, cut and paste, splash screens.
 - The kbd `PRIV_KEYBOARD` check on remapping reboot and debugger keys, and `kbdmux`'s evdev key events under
   `rcpt_mask` `KBDMUX` (`evdev_scancode2key`).

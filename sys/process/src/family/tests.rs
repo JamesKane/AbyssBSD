@@ -779,3 +779,23 @@ fn random_families_stay_whole() {
         assert_eq!(f.nodes.keys().copied().collect::<Vec<_>>(), vec![INIT]);
     }
 }
+
+#[test]
+fn a_group_of_the_same_number_is_another() {
+    let mut f = family(&[(2, INIT), (3, INIT)]);
+    f.leave(2);
+    f.enter(2, 2, 1);
+    let first = f.group_life(2).expect("a group");
+    assert_eq!(first.strong_count(), 1);
+    f.leave(3);
+    f.enter(3, 2, 1);
+    f.leave(2);
+    assert_eq!(first.strong_count(), 1, "one member left");
+    f.leave(3);
+    assert_eq!(first.strong_count(), 0, "gone with its last");
+    assert!(f.group_life(2).is_none());
+    f.enter(2, 2, 1);
+    f.enter(3, 2, 1);
+    let next = f.group_life(2).expect("another group");
+    assert_eq!((first.strong_count(), next.strong_count()), (0, 1));
+}

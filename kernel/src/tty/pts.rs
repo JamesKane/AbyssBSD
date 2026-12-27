@@ -345,7 +345,8 @@ impl Master {
                 put_int(arg, vfs::D_TTY.cast_signed());
                 return Ok(0);
             }
-            FIONBIO | FIOASYNC => return Ok(0),
+            // `FIOASYNC` and the owner are the terminal's, below.
+            FIONBIO => return Ok(0),
             FIONREAD => {
                 put_int(arg, i32::try_from(self.readable()).unwrap_or(i32::MAX));
                 return Ok(0);

@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -38,6 +39,13 @@ static int failed;
 } while (0)
 
 static int ctl;
+static volatile int signals;
+
+static void
+moved(int sig __unused)
+{
+	signals++;
+}
 
 /* Reports through consolectl, as moused does. */
 static void
@@ -156,6 +164,19 @@ main(void)
 	    "buttons: %zd bytes, %02x %02x", n, buf[0], buf[8]);
 
 	report(MOUSE_ACTION, 0, 0, 0, 0);
+
+	/* SIGIO for the owner, once asked for. */
+	signal(SIGIO, moved);
+	CHECK(fcntl(fd, F_SETOWN, getpid()) == 0 && fcntl(fd, F_GETOWN) == getpid(),
+	    "owner %d: %s", fcntl(fd, F_GETOWN), strerror(errno));
+	report(MOUSE_MOTION_EVENT, 1, 0, 0, 0);
+	CHECK(signals == 0, "%d signals unasked", signals);
+	CHECK(fcntl(fd, F_SETFL, O_NONBLOCK | O_ASYNC) == 0, "%s", strerror(errno));
+	report(MOUSE_MOTION_EVENT, 1, 0, 0, 0);
+	CHECK(signals == 1, "%d signals", signals);
+	CHECK(fcntl(fd, F_SETFL, O_NONBLOCK) == 0 && fcntl(fd, F_SETOWN, 0) == 0, "%s",
+	    strerror(errno));
+	(void)read(fd, buf, sizeof(buf));
 
 	level = 2;
 	CHECK(ioctl(fd, MOUSE_SETLEVEL, &level) == -1 && errno == EINVAL,

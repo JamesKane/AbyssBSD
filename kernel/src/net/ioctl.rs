@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use abi::inet::{AF_INET, AF_INET6};
-use abi::ioctl::{FIOASYNC, FIONBIO, FIONREAD, FIONSPACE, FIONWRITE};
+use abi::ioctl::{FIONBIO, FIONREAD, FIONSPACE, FIONWRITE};
 use abi::net::{IFNAMSIZ, iff, nd6_iff, sio};
 use inet::addr::{In6, from_v4, v4_of};
 use inet::ifnet::{INFINITE, Ifaddr, Ifnet, Net};
@@ -46,8 +46,12 @@ fn put_int(arg: &mut [u8], v: usize) {
 
 /// An internet socket's own requests (`soo_ioctl`).
 pub(crate) fn soioctl(so: &Socket, req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
+    let owner = crate::fs::file::SOCKET_OWNER;
+    if let Some(r) = so.rd.sigio_ioctl(Some(&so.wr), req, arg, owner) {
+        return r.map(|()| 0);
+    }
     match req {
-        FIONBIO | FIOASYNC => Ok(0),
+        FIONBIO => Ok(0),
         FIONREAD => {
             put_int(arg, so.nread());
             Ok(0)

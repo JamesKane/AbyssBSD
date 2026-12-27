@@ -13,6 +13,7 @@
 //! sys/kern/kern_proc.c, sys/kern/sys_procdesc.c.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
 #[cfg(test)]
@@ -105,6 +106,8 @@ struct Group {
     /// another group of the session. One that never had such a member is
     /// not orphaned, as a new session's.
     orphaned: bool,
+    /// Goes with the group, for whoever holds on to the number ([`Family::group_life`]).
+    life: Option<Arc<()>>,
 }
 
 /// Why a process cannot be traced.
@@ -929,6 +932,13 @@ impl<P: Clone> Family<P> {
         self.groups.get(&group).map(|g| g.session)
     }
 
+    /// Something that lasts as long as group `group` does: a later group of the same number has
+    /// another.
+    pub fn group_life(&mut self, group: i32) -> Option<Weak<()>> {
+        let g = self.groups.get_mut(&group)?;
+        Some(Arc::downgrade(g.life.get_or_insert_with(|| Arc::new(()))))
+    }
+
     /// The members of group `group`, by pid, zombies too.
     pub fn members(&self, group: i32) -> impl Iterator<Item = &P> {
         self.groups
@@ -954,6 +964,7 @@ impl<P: Clone> Family<P> {
                 session,
                 members: BTreeSet::from([pid]),
                 orphaned: false,
+                life: None,
             };
             self.groups.insert(group, g);
             self.name(group);

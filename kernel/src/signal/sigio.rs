@@ -1,117 +1,130 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `SIGIO`'s owner for a device that signals when it has data: the process
-//! or process group `FIOSETOWN` names (`fsetown`, `fgetown`, `funsetown`),
-//! and the signal sent to it (`pgsigio`), with the credential the owner
-//! was set with deciding whom it may reach (`CANSIGIO`).
+//! The processes and process groups that own an object's `SIGIO` ([`event::sigio`]): found for
+//! `fcntl(F_SETOWN)` (`fsetown`) and signalled (`pgsigio`), with the credential the owner was set
+//! with deciding whom it may reach (`CANSIGIO`).
 //!
-//! Behavior reference: sys/kern/kern_descrip.c (`fsetown`, `fgetown`,
-//! `funsetown`), sys/kern/kern_sig.c (`pgsigio`, `CANSIGIO`).
+//! Neither is kept alive, nor its number reserved: once it has gone, the object has no owner
+//! (`funsetownlst`).
+//!
+//! Behavior reference: sys/kern/kern_descrip.c (`fsetown`, `fgetown`, `funsetownlst`),
+//! sys/kern/kern_sig.c (`pgsigio`, `CANSIGIO`).
 
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 
 use abi::errno::Errno;
-use abi::signal::{SIGIO, code};
-use sync::SpinLock;
+use abi::signal::code;
+use event::sigio::{Owner, Owners};
 
 use crate::cred::Ucred;
 use crate::proc::Process;
 
-/// Whom the signal goes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Owner {
-    Process(i32),
-    Group(i32),
+/// `CANSIGIO`: the superuser, or a real or effective uid in common.
+fn may(cred: &Ucred, p: &Process) -> bool {
+    let c = p.cred();
+    cred.uid == 0
+        || cred.ruid == c.ruid
+        || cred.uid == c.ruid
+        || cred.ruid == c.uid
+        || cred.uid == c.uid
 }
 
-/// A device's `SIGIO` owner (FreeBSD's `struct sigio *`).
-pub(crate) struct Sigio(SpinLock<Option<(Owner, Arc<Ucred>)>>);
+fn send(p: &Arc<Process>, sig: u32) {
+    let _ = super::post(p, super::user_info(sig, 0, code::SI_KERNEL));
+}
 
-impl Sigio {
-    pub(crate) const fn new() -> Self {
-        Self(SpinLock::new(None))
+/// A process, and the credential it was named with; `None` for one that asked for itself.
+struct One(Weak<Process>, Option<Arc<Ucred>>);
+
+impl One {
+    fn get(&self) -> Option<Arc<Process>> {
+        self.0.upgrade().filter(|p| !p.is_leaving())
+    }
+}
+
+impl Owner for One {
+    fn id(&self) -> i32 {
+        self.get().map_or(0, |p| p.pid())
     }
 
-    /// `fsetown(pgid)`: a process (`pgid > 0`) or process group (`< 0`)
-    /// in the caller's session; 0 clears the owner.
-    pub(crate) fn set(&self, pgid: i32) -> Result<(), Errno> {
-        if pgid == 0 {
-            self.clear();
-            return Ok(());
+    fn group(&self) -> i32 {
+        self.get().map_or(0, |p| p.pgid())
+    }
+
+    fn signal(&self, sig: u32, _ctty: bool) {
+        if let Some(p) = self.get()
+            && self.1.as_ref().is_none_or(|c| may(c, &p))
+        {
+            send(&p, sig);
         }
+    }
+}
+
+/// A process group.
+struct Group {
+    id: i32,
+    life: Weak<()>,
+    cred: Arc<Ucred>,
+}
+
+impl Owner for Group {
+    fn id(&self) -> i32 {
+        -self.group()
+    }
+
+    fn group(&self) -> i32 {
+        if self.life.strong_count() == 0 {
+            0
+        } else {
+            self.id
+        }
+    }
+
+    fn signal(&self, sig: u32, ctty: bool) {
+        for p in crate::proc::group_living(self.id, &self.life) {
+            if !p.has_exited()
+                && may(&self.cred, &p)
+                && (!ctty || crate::tty::of_session(p.sid()).is_some())
+            {
+                send(&p, sig);
+            }
+        }
+    }
+}
+
+struct Kernel;
+
+impl Owners for Kernel {
+    /// `fsetown`'s checks: no owner in another session.
+    fn find(&self, id: i32) -> Result<Arc<dyn Owner>, Errno> {
         let me = Process::current().ok_or(Errno::ESRCH)?;
-        let owner = if pgid > 0 {
-            let p = crate::proc::find(pgid)
+        if id > 0 {
+            let p = crate::proc::find(id)
                 .filter(|p| !p.is_leaving())
                 .ok_or(Errno::ESRCH)?;
-            // No owner in another session.
             if p.sid() != me.sid() {
                 return Err(Errno::EPERM);
             }
-            Owner::Process(pgid)
-        } else {
-            let g = pgid.checked_neg().ok_or(Errno::ESRCH)?;
-            if crate::proc::session_of(g).ok_or(Errno::ESRCH)? != me.sid() {
-                return Err(Errno::EPERM);
-            }
-            Owner::Group(g)
-        };
-        *self.0.lock() = Some((owner, me.cred()));
-        Ok(())
-    }
-
-    /// `fgetown`: the owner's pid, its group's negated, or 0.
-    pub(crate) fn get(&self) -> i32 {
-        match self.0.lock().as_ref() {
-            Some((Owner::Process(p), _)) => *p,
-            Some((Owner::Group(g), _)) => -*g,
-            None => 0,
+            return Ok(Arc::new(One(Arc::downgrade(&p), Some(me.cred()))));
         }
-    }
-
-    /// `funsetown`.
-    pub(crate) fn clear(&self) {
-        *self.0.lock() = None;
-    }
-
-    /// `pgsigio(SIGIO)`: to the owner, or each process of its group, that
-    /// the owner's credential may signal.
-    pub(crate) fn signal(&self) {
-        self.signal_with(SIGIO);
-    }
-
-    /// `pgsigio(sig)`: [`Sigio::signal`] with another signal, as `bpf`'s
-    /// `BIOCSRSIG` chooses; 0 sends none.
-    pub(crate) fn signal_with(&self, sig: u32) {
-        if sig == 0 {
-            return;
+        let id = id.checked_neg().ok_or(Errno::ESRCH)?;
+        let (session, life) = crate::proc::group_life(id).ok_or(Errno::ESRCH)?;
+        if session != me.sid() {
+            return Err(Errno::EPERM);
         }
-        let Some((owner, cred)) = self.0.lock().clone() else {
-            return;
-        };
-        // `CANSIGIO`: the superuser, or a real or effective uid in common.
-        let may = |p: &Process| {
-            let c = p.cred();
-            cred.uid == 0
-                || cred.ruid == c.ruid
-                || cred.uid == c.ruid
-                || cred.ruid == c.uid
-                || cred.uid == c.uid
-        };
-        let info = super::user_info(sig, 0, code::SI_KERNEL);
-        match owner {
-            Owner::Process(pid) => {
-                if let Some(p) = crate::proc::find(pid).filter(|p| !p.has_exited() && may(p)) {
-                    let _ = super::post(&p, info);
-                }
-            }
-            Owner::Group(g) => {
-                for p in crate::proc::group(g)
-                    .iter()
-                    .filter(|p| !p.has_exited() && may(p))
-                {
-                    let _ = super::post(p, info);
-                }
-            }
-        }
+        Ok(Arc::new(Group {
+            id,
+            life,
+            cred: me.cred(),
+        }))
     }
+
+    fn caller(&self) -> Option<Arc<dyn Owner>> {
+        let me = Process::current()?;
+        Some(Arc::new(One(Arc::downgrade(&me), None)))
+    }
+}
+
+/// Gives the objects their owners.
+pub(crate) fn init() {
+    event::sigio::set_owners(&Kernel);
 }
