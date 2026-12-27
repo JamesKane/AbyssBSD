@@ -285,6 +285,7 @@ impl Shared {
                     .wake(|r| self.request(s, r))
                     .map_err(|e| Failure::Hardware("waking the chip", e));
                 asleep = result.is_err();
+                self.asleep.store(asleep, Ordering::Release);
                 used = sched::now_ns();
                 looked = 0;
             }

@@ -246,7 +246,7 @@ channel), codecs that convert and route, and sometimes a clock provider or ampli
 | Same | Cirrus Logic CS4208 (Mac Pro) | Internal speaker plays; the jacks, S/PDIF and microphone not tried |
 | Same | Realtek ALC897 (Z690-A) | The front jack plays; the rear jacks run, not listened to; inputs not tried |
 | `drivers/usb/uaudio` | USB Audio | Class 1 only |
-| `platform/qualcomm/lpass` | SC8280XP headphone jack | Plays on the Radxa Dragon Q8B; no recording, no jack detection (`docs/hardware/radxa-dragon-q8b/README.md` §2.3) |
+| `platform/qualcomm/lpass` | SC8280XP headphone jack | Plays on the Radxa Dragon Q8B; watches the jack, stops the links when idle; no recording (`docs/hardware/radxa-dragon-q8b/README.md` §2.3) |
 | Sky1 DisplayPort audio (I²S, DMA-350, specification 03) | Orange Pi 6 Plus | Not built |
 
 **HD Audio.** `drivers/sound/hda/hw/src/afg/` is a pure model of FreeBSD's `hdaa_configure()` (widget parse, controls,

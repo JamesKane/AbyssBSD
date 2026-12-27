@@ -78,7 +78,8 @@ graphs MultiMedia1 → RX_CODEC_DMA_RX_0 → RX macro (interpolators 0/1) → RX
 - Five seconds after the last use both links and the four clocks stop; the two power votes stay. SPI 520, which the
   platform description gives the ADSP, then says that a plug went in or out. While the links run the driver looks at the
   jack once a second. `dev.qcom_lpass.0.{jack,links}` show both, and `devd` hears of a plug as from HD Audio (`SND`,
-  `CONN`, `OUT`). This has not run on the board yet.
+  `CONN`, `OUT`). On the board, plugs were noticed both
+  ways, idle and during a tone, and three minutes of sound with every CPU busy did not run dry.
 - The two graphs, with their numbers, are those of the `audioreach-topology` project's file for this board
   (`SC8280XP-Radxa-Dragon-Q8B.m4`, BSD-3-Clause, github.com/linux-msm/audioreach-topology). Container kinds are the
   older numbers: 2 for the stream, 3 for the device.
