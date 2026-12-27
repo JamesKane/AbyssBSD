@@ -73,6 +73,9 @@ on tables without them (`arch/x86_64/src/isolate.rs`, `kernel/src/mm/isolation.r
   flush of user pages also marks the CPU's next return to user mode to drop all of identifier 1. Without PCID each
   switch drops everything.
 
+**Cost**, on the Mac Pro (E5-2697 v2, with PCID), beside a kernel without it: a one-byte `read` or `write` takes 0.36 µs
+instead of 0.15, and a `sh` loop that starts `/bin/echo` 12% longer. Stock has not been measured there.
+
 The boot case `x86_64-pti` runs every kernel test with it on. The kernel test `user_tables_hold_no_kernel_memory`
 looks at what a running program's second root maps, and that the CPU uses it.
 `nmis_during_system_calls_harm_nothing` has NMIs land all over the entry code.
