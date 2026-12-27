@@ -1217,6 +1217,9 @@ None is known to be a memory error that current code can reach unless stated.
 ### drivers/iommu/smmu/src/tests_dma.rs
 - Host test arena: a leaked 64 MiB buffer; `DmaMemory` allocations are disjoint pages of it tracked by a bitmap; single-threaded. `bytes` and `fill` check the whole range against the arena.
 
+### drivers/iommu/smmuv2/src/tests_dma.rs
+- Host test arena: a leaked 1 MiB buffer; `DmaMemory` allocations are disjoint pages of it tracked by a bitmap, below `below`; each test has its own, used on one thread. `entry` reads aligned words checked against the arena, as the simulated unit walks tables.
+
 ### drivers/time/rx8803/src/lib.rs
 - none
 

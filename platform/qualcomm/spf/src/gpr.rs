@@ -20,7 +20,7 @@ pub const STATE: u32 = 0x0200_1007;
 pub const READY: u32 = 1;
 
 /// The answer to a command that has none of its own, and to one that failed.
-const RESULT: u32 = 0x0200_1005;
+pub const RESULT: u32 = 0x0200_1005;
 /// Says only that the command arrived.
 const ACCEPTED: u32 = 0x0200_1006;
 
@@ -40,6 +40,8 @@ pub enum Error {
     Refused(u32),
     /// Its answer made no sense.
     Malformed,
+    /// No memory the DSP can reach.
+    NoMemory,
 }
 
 /// A packet that was received.
@@ -98,7 +100,8 @@ pub struct Calls {
 }
 
 impl Calls {
-    /// Notes a command to be sent to `to`, which answers with `wanted`: its token.
+    /// Notes a command to be sent to `to`, which answers with `wanted` ([`RESULT`] if it has no
+    /// answer of its own): its token.
     pub fn begin(&mut self, to: u32, opcode: u32, wanted: u32) -> Result<u32, Error> {
         if self.list.len() >= MAX_CALLS {
             return Err(Error::Busy);
@@ -142,7 +145,7 @@ impl Calls {
         let Some(call) = self.list.iter_mut().find(mine) else {
             return false;
         };
-        if p.opcode == call.wanted {
+        if p.opcode == call.wanted && call.wanted != RESULT {
             call.answer = Some(Ok(p.payload.to_vec()));
             return true;
         }
@@ -150,6 +153,7 @@ impl Calls {
             (ACCEPTED, ..) => true,
             (RESULT, Some(o), Some(status)) if o == call.opcode => {
                 call.answer = Some(match status {
+                    0 if call.wanted == RESULT => Ok(Vec::new()),
                     // It went well, but this command has an answer of its own.
                     0 => Err(Error::Malformed),
                     e => Err(Error::Refused(e)),

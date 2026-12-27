@@ -967,6 +967,57 @@ fn an_smmu_the_firmware_keeps_is_left_alone() {
     assert!(p.consumers.iter().any(|c| c.path == "\\_SB_.PCI2"));
 }
 
+/// Streams a platform states reach the walk by the device's path.
+#[test]
+fn a_platform_states_a_devices_streams() {
+    struct States;
+    impl acpi_platform::PlatformSource for States {
+        fn name(&self) -> &'static str {
+            "states"
+        }
+        fn applies(
+            &self,
+            _: &FirmwareIdentity,
+            _: &mut Interpreter,
+            _: &mut dyn aml::Host,
+            _: &[aml::NodeId],
+        ) -> bool {
+            true
+        }
+        fn extract(
+            &self,
+            i: &mut Interpreter,
+            _: &mut dyn aml::Host,
+            _: &[aml::NodeId],
+        ) -> acpi_platform::Extracted {
+            let mut x = acpi_platform::Extracted::default();
+            let device = i
+                .lookup(&aml::AmlPath::parse("\\_SB.ADSP").unwrap())
+                .unwrap();
+            x.description
+                .dma_streams
+                .push(devtree::platform::DmaStreams {
+                    device,
+                    unit: 0x1500_0000,
+                    streams: &[0xc01],
+                    coherent: false,
+                    why: "a test",
+                });
+            x
+        }
+    }
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let id = FirmwareIdentity::default();
+    let dma = dma_controllers("radxa-q8b");
+    let w = crate::bus::walk(&mut i, &mut h, &dma, &[&States], &id, None);
+    let [s] = w.streams.as_slice() else {
+        panic!("one device: {:?}", w.streams);
+    };
+    assert_eq!(s.device, "\\_SB_.ADSP");
+    assert!(w.found.iter().any(|f| f.device.path == s.device));
+    assert_eq!((s.unit, s.streams), (0x1500_0000, &[0xc01][..]));
+}
+
 /// What the Q8B needs to reach a root file system: its console, the USB
 /// controller of its USB-A ports and the host bridge of its NVMe slot wait for
 /// no device that has no driver here.

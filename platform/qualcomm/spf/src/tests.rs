@@ -7,6 +7,7 @@ use std::vec::Vec;
 
 use crate::domain::{AUDIO, State, Watch};
 use crate::gpr::{self, Calls, Error};
+use crate::memory::{self, DspAddress};
 use crate::qrtr::{self, Address};
 use crate::resource::{Block, Clock, Resource};
 use crate::{bytes, qmi};
@@ -261,4 +262,42 @@ fn requests_for_clocks_and_power() {
         Err(Error::Malformed)
     );
     assert_eq!(codec.answer(&[]), Err(Error::Malformed));
+}
+
+/// Memory is given to the DSP by an address that names the stream, and only once.
+#[test]
+fn shared_memory_is_named_with_its_stream() {
+    let at = DspAddress::new(0x1000, 0xc01).unwrap();
+    // Pool 3, one region, no flags; the address; its size.
+    let want = [0x0001_0003, 0, 0x1000, 1, 0x2000];
+    assert_eq!(memory::map(at, 0x2000), bytes(&want));
+    assert_eq!(DspAddress::new(1 << 32, 0xc01), None, "beyond its reach");
+}
+
+#[test]
+fn the_check_needs_both_directions() {
+    let at = DspAddress::new(0x1000, 0xc01).unwrap();
+    let request = memory::request();
+    assert_eq!(request, bytes(&[1, 0x0800_1005, 8, u32::MAX, 0, 0]));
+    assert_eq!(
+        memory::data(at, 0x77, request.len()),
+        bytes(&[0x1000, 1, 0x77, 24])
+    );
+    let refused = Err(Error::Refused(2));
+    assert!(memory::verdict(&refused, 2));
+    assert!(!memory::verdict(&refused, u32::MAX), "never written");
+    assert!(!memory::verdict(&Ok(vec![]), u32::MAX), "zeroes were read");
+    assert!(!memory::verdict(&Err(Error::Timeout), 2));
+}
+
+/// Some commands have the plain result for an answer.
+#[test]
+fn a_plain_result_is_an_answer() {
+    let mut c = Calls::default();
+    for (status, want) in [(0, Ok(vec![])), (2, Err(Error::Refused(2)))] {
+        let t = c.begin(1, memory::UNMAP, gpr::RESULT).unwrap();
+        let p = reply(1, t, gpr::RESULT, &[memory::UNMAP, status]);
+        assert!(c.packet(&gpr::parse(&p).unwrap()));
+        assert_eq!(c.end(t), want);
+    }
 }

@@ -1,36 +1,47 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The unit's registers, as far as they are read (Arm IHI 0062 §9, §10, §16), and what they say.
+//! The unit's registers (Arm IHI 0062 §9, §10, §16), and what they say. [`crate::context`] writes
+//! them.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-/// The unit's registers. There is no write: see the crate's description.
+use crate::context::{FAULTS, Write};
+
+/// The unit's registers, and what goes with writing them.
 pub trait Registers {
     /// The 32-bit register at byte `at`.
     fn read(&self, at: usize) -> u32;
     /// The length of the window, in bytes.
     fn span(&self) -> usize;
+    /// Makes a write [`crate::context`] allows.
+    fn write(&self, w: Write);
+    /// Completes earlier stores to memory before a later write to a register.
+    fn barrier(&self);
+    /// A clock that does not go back, in nanoseconds.
+    fn now_ns(&self) -> u64;
 }
 
 const SCR0: usize = 0x0;
 const SACR: usize = 0x10;
-const IDR0: usize = 0x20;
+pub(crate) const IDR0: usize = 0x20;
 const IDR1: usize = 0x24;
 const IDR2: usize = 0x28;
 const IDR7: usize = 0x3c;
 const SGFSR: usize = 0x48;
-const SMR: usize = 0x800;
-const S2CR: usize = 0xc00;
+pub(crate) const SMR: usize = 0x800;
+pub(crate) const S2CR: usize = 0xc00;
 /// In the second page.
-const CBAR: usize = 0x0;
-const CBA2R: usize = 0x800;
+pub(crate) const CBAR: usize = 0x0;
+pub(crate) const CBA2R: usize = 0x800;
 /// In a context bank's page.
-const SCTLR: usize = 0x0;
-const TCR2: usize = 0x10;
-const TTBR0: usize = 0x20;
-const TCR: usize = 0x30;
+pub(crate) const SCTLR: usize = 0x0;
+pub(crate) const TCR2: usize = 0x10;
+pub(crate) const TTBR0: usize = 0x20;
+pub(crate) const TCR: usize = 0x30;
 const FSR: usize = 0x58;
+const FAR: usize = 0x60;
+const FSYNR0: usize = 0x68;
 
 /// The registers the architecture has room for between `SMR0` and the next block
 /// (IHI 0062 §9.6.33), whatever the unit's count says.
@@ -51,6 +62,8 @@ pub struct Features {
     pub banks: usize,
     /// Those of them for stage 2 only.
     pub stage2_banks: usize,
+    /// Tables of 4 KiB pages.
+    pub small_pages: bool,
     /// Bytes of a register page.
     pub page: usize,
     /// Register pages before the first context bank's.
@@ -102,6 +115,7 @@ impl Features {
             },
             banks: field(id1, 0, 8),
             stage2_banks: field(id1, 16, 8),
+            small_pages: id2 & 1 << 12 != 0,
             page: if id1 & 1 << 31 != 0 { 0x1_0000 } else { 0x1000 },
             global_pages: 2 << field(id1, 28, 3),
             output_bits: address_bits(field(id2, 4, 4)),
@@ -128,7 +142,7 @@ pub enum Fate {
 }
 
 impl Fate {
-    fn decode(s2cr: u32) -> Self {
+    pub(crate) fn decode(s2cr: u32) -> Self {
         match field(s2cr, 16, 2) {
             0 => Self::Bank(field(s2cr, 0, 8)),
             1 => Self::Bypass,
@@ -171,6 +185,11 @@ pub fn matches(r: &impl Registers, f: &Features) -> Vec<Match> {
             })
         })
         .collect()
+}
+
+/// Whether the unit translates at all (`sCR0.CLIENTPD` clear).
+pub fn enabled(r: &impl Registers) -> bool {
+    r.read(SCR0) & 1 == 0
 }
 
 /// The unit as it stands, for `dev.smmuv2.N.state`: the global registers, the streams in use, and
@@ -218,6 +237,15 @@ pub fn state(r: &impl Registers, f: &Features) -> String {
             r.read(bank + TTBR0),
             r.read(bank + FSR),
         );
+        if r.read(bank + SCTLR) & 1 != 0 && r.read(bank + FSR) & FAULTS != 0 {
+            let _ = writeln!(
+                out,
+                "bank {b}: a fault at {:#x}{:08x}, FSYNR0 {:08x}",
+                r.read(bank + FAR + 4),
+                r.read(bank + FAR),
+                r.read(bank + FSYNR0),
+            );
+        }
     }
     out
 }

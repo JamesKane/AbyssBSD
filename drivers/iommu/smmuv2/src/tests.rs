@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use crate::context::Write;
 use crate::hw::{Fate, Features, Registers, matches, state};
 
 struct Fake {
@@ -32,6 +33,13 @@ impl Registers for Fake {
     fn span(&self) -> usize {
         self.span
     }
+    fn write(&self, w: Write) {
+        panic!("{w:x?}");
+    }
+    fn barrier(&self) {}
+    fn now_ns(&self) -> u64 {
+        0
+    }
 }
 
 /// The graphics processor's unit, as captured
@@ -45,6 +53,7 @@ fn the_graphics_units_features() {
         stage1: true,
         stage2: false,
         coherent_walk: true,
+        small_pages: true,
         matches: 9,
         banks: 7,
         stage2_banks: 0,

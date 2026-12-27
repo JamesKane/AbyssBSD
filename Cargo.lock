@@ -1623,6 +1623,7 @@ dependencies = [
  "sched",
  "sync",
  "sysctl",
+ "vm",
 ]
 
 [[package]]
@@ -1945,8 +1946,14 @@ dependencies = [
  "abi",
  "acpi-tables",
  "bus",
+ "hal",
+ "iommu-framework",
+ "pt",
  "regs",
+ "sched",
+ "sync",
  "sysctl",
+ "vm",
 ]
 
 [[package]]

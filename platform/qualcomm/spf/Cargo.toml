@@ -12,6 +12,7 @@ qcom-glink = { path = "../glink" }
 sched = { path = "../../../sys/sched" }
 sync = { path = "../../../sys/sync" }
 sysctl = { path = "../../../sys/sysctl" }
+vm = { path = "../../../sys/vm" }
 
 [lints]
 workspace = true

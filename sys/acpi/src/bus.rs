@@ -157,6 +157,8 @@ pub(crate) struct Walk {
     pub(crate) iort: crate::iort::IortPlan,
     /// Firmware services the platform description says are there, added as children.
     pub(crate) agents: Vec<devtree::platform::FirmwareAgent>,
+    /// Streams the platform description states, by the device's path.
+    pub(crate) streams: Vec<devtree::platform::DmaStreams<String>>,
 }
 
 /// The name a firmware agent's child goes by among the walk's paths (no namespace path
@@ -458,6 +460,18 @@ pub(crate) fn walk(
         })
         .unwrap_or_default();
     notes.extend(iort.notes.iter().cloned());
+    let streams = deps
+        .platform
+        .dma_streams
+        .iter()
+        .map(|d| devtree::platform::DmaStreams {
+            device: alloc::format!("{}", interp.path(d.device)),
+            unit: d.unit,
+            streams: d.streams,
+            coherent: d.coherent,
+            why: d.why,
+        })
+        .collect();
     Walk {
         found,
         notes,
@@ -466,6 +480,7 @@ pub(crate) fn walk(
         declared_shared,
         iort,
         agents: deps.platform.agents.clone(),
+        streams,
     }
 }
 
@@ -865,6 +880,7 @@ impl Driver for AcpiBus {
             declared_shared,
             iort,
             agents,
+            streams,
         } = svc.run(cx.sleepable(), move |i, h| {
             walk(i, h, &dma, &platforms, &id, iort)
         });
@@ -951,8 +967,9 @@ impl Driver for AcpiBus {
                 )
             })
             .collect();
+        let mut older: Vec<(u64, bus::DeviceId)> = Vec::new();
         for s in &iort.older {
-            cx.add_child(
+            let id = cx.add_child(
                 Ident::AcpiChild {
                     class: "smmuv2",
                     desc: crate::iort::SMMU_V2_DESC,
@@ -964,6 +981,7 @@ impl Driver for AcpiBus {
                     prefetchable: false,
                 }],
             );
+            older.push((s.base, id));
         }
         if !error_device {
             cx.add_child(
@@ -1059,6 +1077,35 @@ impl Driver for AcpiBus {
                 }
             };
             cx.set_dma_translation(consumer, tr);
+        }
+        // The IORT's lists for an SMMUv2 are not taken: only what the platform states.
+        for d in streams {
+            let unit = older.iter().find(|u| u.0 == d.unit).map(|u| u.1);
+            let (Some(consumer), Some(unit)) = (child(&d.device), unit) else {
+                continue;
+            };
+            if recorded.contains(&consumer) {
+                continue;
+            }
+            recorded.push(consumer);
+            cx.add_dependency(consumer, unit, EdgeKind::Settle, Origin::Platform);
+            if !d.coherent {
+                cx.set_dma_constraints(
+                    consumer,
+                    vm::dma::DmaConstraints {
+                        coherency: vm::dma::Coherency::NonCoherent,
+                        ..vm::dma::DmaConstraints::UNLIMITED
+                    },
+                );
+            }
+            cx.set_dma_translation(
+                consumer,
+                bus::iommu::Translation::Named {
+                    unit,
+                    streams: d.streams.iter().map(|&s| s..=s).collect(),
+                    identity: Vec::new(),
+                },
+            );
         }
         // A PCI function's companion's dependencies, for the PCI bus's
         // node when it comes.

@@ -110,6 +110,37 @@ fn the_audio_dsp() {
     assert!(dts.contains(path));
 }
 
+/// The audio DSP's one stream is the devicetree's, on the IORT's main unit, which also lists it for
+/// the DSP's child.
+#[test]
+fn the_audio_dsps_stream() {
+    let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
+    let adsp = i
+        .lookup(&aml::AmlPath::parse("\\_SB.ADSP").unwrap())
+        .unwrap();
+    let d = PLATFORM.extract(&mut i, &mut h, &[adsp]).description;
+    let [s] = d.dma_streams.as_slice() else {
+        panic!("one device: {:?}", d.dma_streams);
+    };
+    assert_eq!(
+        (s.device, s.streams, s.coherent),
+        (adsp, &[0xc01][..], false)
+    );
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    assert!(dts.contains("iommus = <0x2d 0xc01 0x00>;"));
+
+    let iort = acpi_tables::iort::parse(&Sdt {
+        phys: 0,
+        bytes: IORT,
+    })
+    .unwrap();
+    assert!(iort.smmu_v2s().any(|u| u.base == s.unit));
+    let main = iort
+        .nodes()
+        .position(|n| n.smmu_v2().is_some_and(|u| u.base == s.unit));
+    assert!(main.is_some());
+}
+
 /// The communication controller gets the devicetree's registers and shared memory, and the audio
 /// DSP waits for it.
 #[test]

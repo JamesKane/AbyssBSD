@@ -9,6 +9,8 @@
 //!   ([`EPSS`]).
 //! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
 //!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
+//! - The IORT gives the audio DSP's child two streams on the main `SMMUv2`; the DSP uses one
+//!   ([`ADSP_STREAMS`]).
 //! - The inter-processor communication controller has interrupts and no registers, and nothing
 //!   names the memory the processors share ([`IPCC_MEMORY`]).
 //!
@@ -20,7 +22,7 @@
 
 use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::{DeviceLink, ExtraMemory, FirmwareAgent};
+use devtree::platform::{DeviceLink, DmaStreams, ExtraMemory, FirmwareAgent};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -75,6 +77,14 @@ pub const ADSP_HID: &str = "QCOM061B";
 /// The memory the UEFI map reserves for the audio DSP, base and length: the devicetree's
 /// `adsp-region` of the same firmware.
 pub const ADSP_MEMORY: (u64, u64) = (0x86c0_0000, 0x200_0000);
+
+/// The main `SMMUv2`.
+pub const MAIN_SMMU: u64 = 0x1500_0000;
+
+/// The stream of the audio DSP's accesses to sound buffers, matched whole: the devicetree's
+/// `iommus` of the same firmware. The hypervisor resets the machine for other pairs of stream
+/// and mask than those (docs/hardware/radxa-dragon-q8b/lessons.md §1).
+pub const ADSP_STREAMS: &[u32] = &[0xc01];
 
 /// The inter-processor communication controller's `_HID`.
 pub const IPCC_HID: &str = "QCOM06C2";
@@ -165,6 +175,14 @@ impl PlatformSource for Sc8280xp {
                 base: ADSP_MEMORY.0,
                 len: ADSP_MEMORY.1,
                 why: "the audio DSP's memory, which its _CRS leaves out",
+            });
+            x.description.dma_streams.push(DmaStreams {
+                device,
+                unit: MAIN_SMMU,
+                streams: ADSP_STREAMS,
+                // As the IORT says of its child, ADCM.
+                coherent: false,
+                why: "the IORT also lists a stream the hypervisor may refuse",
             });
         }
         x

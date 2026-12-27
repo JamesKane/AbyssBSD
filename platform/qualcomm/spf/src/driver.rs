@@ -18,8 +18,9 @@ use sysctl::Number;
 
 use crate::domain::{State as Domain, Watch};
 use crate::gpr::{self, Calls, Error};
+use crate::memory::{self, Memory};
 use crate::resource::{self, Resource};
-use crate::word;
+use crate::{bytes, word};
 
 /// What the driver of the DSP names the link's user, and its description.
 pub const CLASS: &str = "spf";
@@ -57,6 +58,9 @@ pub struct Spf {
     watch: SpinLock<Watch>,
     calls: SpinLock<Calls>,
     phase: SpinLock<Phase>,
+    memory: Result<Memory, &'static str>,
+    /// Whether the DSP was seen to reach it; an error if it was not.
+    reached: SpinLock<Option<Result<(), Error>>>,
     stop: AtomicBool,
     /// Woken on every change of the above.
     wake: WaitQueue,
@@ -183,6 +187,35 @@ impl Spf {
         what.answer(&self.command(s, resource::KEEPER, how, &what.release())?)
     }
 
+    /// Has the DSP read and write shared memory.
+    fn check_memory(&self, s: &Sleepable) -> Result<(), Error> {
+        let memory = self.memory.as_ref().map_err(|_| Error::NoMemory)?;
+        let page = memory.share(1)?;
+        let mapped = self.command(s, gpr::MANAGER, memory::MAP, &page.map());
+        let handle = match mapped.map(|m| word(&m, 0)) {
+            Ok(Some(h)) if h != 0 => h,
+            other => {
+                // It may be mapped all the same.
+                core::mem::forget(page);
+                return Err(other.err().unwrap_or(Error::Malformed));
+            }
+        };
+        let stop = (memory::STOP_GRAPHS, gpr::RESULT);
+        let answer = self.command(s, gpr::MANAGER, stop, &page.ask(handle));
+        let reached = page.reached(&answer);
+        let unmap = (memory::UNMAP, gpr::RESULT);
+        if let Err(e) = self.command(s, gpr::MANAGER, unmap, &bytes(&[handle])) {
+            // The DSP may still use it.
+            core::mem::forget(page);
+            return Err(e);
+        }
+        match answer {
+            _ if reached => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(Error::Malformed),
+        }
+    }
+
     /// The thread.
     fn run(self: &Arc<Self>, s: &Sleepable) {
         {
@@ -199,6 +232,7 @@ impl Spf {
         }
         while !self.stopping() {
             *self.phase.lock() = Phase::Waiting;
+            *self.reached.lock() = None;
             self.wake
                 .wait_until(s, || self.stopping() || self.domain_up());
             if self.stopping() {
@@ -219,6 +253,11 @@ impl Spf {
                 Ok(()) => {
                     *self.phase.lock() = Phase::Ready;
                     self.log(format_args!("sound service is ready"));
+                    let reached = self.check_memory(s);
+                    if let (Ok(_), Err(e)) = (&self.memory, reached) {
+                        self.log(format_args!("it does not reach shared memory: {e:?}"));
+                    }
+                    *self.reached.lock() = Some(reached);
                 }
                 Err(Error::Down) => continue,
                 Err(e) => self.failed(e),
@@ -284,6 +323,16 @@ impl Spf {
         out.extend_from_slice(text.as_bytes());
     }
 
+    fn describe_memory(&self, out: &mut Vec<u8>) {
+        let text = match (&self.memory, *self.reached.lock()) {
+            (Err(why), _) => alloc::format!("none: {why}"),
+            (Ok(_), None) => "not checked yet".into(),
+            (Ok(_), Some(Ok(()))) => "reached by the DSP".into(),
+            (Ok(_), Some(Err(e))) => alloc::format!("not reached by the DSP ({e:?})"),
+        };
+        out.extend_from_slice(text.as_bytes());
+    }
+
     fn services(&self, out: &mut Vec<u8>) {
         let watch = self.watch.lock();
         for (n, s) in watch.services().iter().enumerate() {
@@ -317,9 +366,18 @@ impl Driver for QcomSpf {
 
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
         let channels = cx.bus_data_arc::<Channels>().ok_or(AttachError::Decline)?;
+        let memory = Memory::new(cx);
+        if let Err(why) = &memory {
+            bus::manager().log(format_args!(
+                "qcom_spf{}: no memory to share with the DSP: {why}",
+                cx.unit()
+            ));
+        }
         Ok(Self {
             spf: Arc::new(Spf {
                 unit: cx.unit(),
+                memory,
+                reached: SpinLock::new(None),
                 channels,
                 router: SpinLock::new(None),
                 commands: SpinLock::new(None),
@@ -364,6 +422,7 @@ impl Driver for QcomSpf {
                 );
             };
             add("state", "The sound service's state", Spf::describe);
+            add("memory", "Memory shared with the DSP", Spf::describe_memory);
             add(
                 "services",
                 "Services the DSP offers: number/instance@node:port",

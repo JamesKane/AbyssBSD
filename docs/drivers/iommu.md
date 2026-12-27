@@ -390,10 +390,31 @@ at the ITS device ID.
 
 `acpi0` adds an `smmuv2` child per SMMUv1 or v2 the IORT lists, except those the platform leaves alone
 (`kept_smmus`): the graphics processor's has no power, so an access would reset the machine.
-`drivers/iommu/smmuv2` takes an MMU-500, reads its identification registers and shows its state in
-`dev.smmuv2.N.state`. It never writes a register: a hypervisor resets the machine for a write it does
-not allow ([lessons](../hardware/radxa-dragon-q8b/lessons.md) §1). Nothing depends on it, and no device
-is translated by it.
+`drivers/iommu/smmuv2` takes an MMU-500 as firmware configured it and adds to that: a stream the
+platform description gives a device (`DmaStreams`) gets a free context bank with a `sys/iommu` domain
+when the device's driver first asks for DMA. The IORT's own lists for an SMMUv2 are not taken, because
+the hypervisor resets the machine for a write it does not allow
+([lessons](../hardware/radxa-dragon-q8b/lessons.md) §1).
+
+- **Writes.** Only `context.rs` can make one, and only to a bank that is off and that no stream uses,
+  and to a match register that is not valid. The unit's global configuration, and the banks and
+  matches firmware uses, are never written, nor is a bank's `ACTLR`: whether the hypervisor allows that is not
+  known. `CBAR` takes one value, `0x0001f300`. All writes are 32 bits wide.
+- **Order.** The bank is set up, read back, and its old translations forgotten; then it is turned on;
+  then `S2CR`; the match last. A register that did not keep its value ends it, and the stream goes on
+  faulting as before.
+- **Address space.** The unit's 36 bits: the walk starts at level 1, and the domain gives that table's
+  address (`Params::input_bits`, `Domain::walk_start`). The bank's number is its ASID.
+- **Unmapping** forgets the bank's whole address space (`TLBIASID`, then a sync of at most 10 ms). Its
+  users map their buffers once.
+- **Faults** end as reads of zero and lost writes (`SCTLR.CFRE` clear), so that a wrong address does not
+  bring the device's processor down. `dev.smmuv2.N.state` shows a bank's fault; there is no interrupt
+  handler.
+- **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. `smmuv2N` cannot be
+  detached once it translates a stream. Every other stream is as UEFI left it.
+- **Tests** run the driver against the captured registers and a hypervisor that refuses every write not
+  known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board it has only been
+  read.
 
 As UEFI leaves the main unit at `0x15000000`
 ([capture](../hardware/radxa-dragon-q8b/dumps/freebsd/smmuv2-state.txt)):
@@ -416,7 +437,8 @@ As UEFI leaves the main unit at `0x15000000`
 
 - x86 DMAR and AMD-Vi, interrupt remapping (FreeBSD leaves them off by default on amd64). The
   framework is ISA-neutral so they plug in as units.
-- Translation by an SMMUv2 (SC8280XP). The main unit takes 36-bit input addresses; domains are 48-bit.
+- For an SMMUv2: interrupts for faults, devices with several streams, pass-through, and taking over the
+  streams firmware set up.
 - Named-component contexts and RMR identity maps (§4.9).
 - Stage 2, nesting, passthrough, IOMMU groups, ATS, PRI, PASIDs, substreams, HTTU, the SMMU's own
   MSIs, hotplug, PMCG.
