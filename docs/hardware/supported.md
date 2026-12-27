@@ -61,6 +61,7 @@ Evidence is one of:
 | Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`; `powerd` does not suit two kinds of core |
 | Qualcomm GENI I²C (SC8280XP) | `geniiic` | Radxa Dragon Q8B, 2026-12-26, with its clock chip only, at 400 kHz |
 | Qualcomm TLMM pins (SC8280XP) | `gpio` | Radxa Dragon Q8B, 2026-12-26: every pin read. No pin driven and no pin interrupt taken yet |
+| Qualcomm audio DSP start (SC8280XP) | `qcom_scm`, `qcom_adsp` | Radxa Dragon Q8B, 2026-12-26: started by hand and at boot, with Radxa's image in `/boot/firmware`, which is not shipped. No sound, USB-C services or crash recovery |
 | ACPI Time and Alarm Device | `acpi_tad` | Radxa Dragon Q8B, 2026-12-26: read, set, and right after a restart. No alarms |
 | Toshiba TC956x (2.5 GbE) | `tcx` | Radxa Dragon Q8B, 2026-12-26, each port at 1 Gb/s. One queue, no transmit offloads |
 

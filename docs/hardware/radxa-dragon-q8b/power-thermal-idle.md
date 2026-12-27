@@ -85,6 +85,10 @@ ADSP runs ([lessons.md §2](lessons.md#2-things-that-panic-or-hang)). AbyssBSD's
 (`platform/qualcomm/{scm,adsp}`); the image goes to `/boot/firmware/` under its linux-firmware name. Fan mode and duty are reachable over GLINK
 `RADXA_SVC_ADSP_APPS`.
 
+With the DSP running, measured under AbyssBSD: idle settles at 38–40 °C (30–35 °C without it), and all cores busy reach
+94 °C in 4 s (12 s without it), where the hardware's limit holds them. The secure world answers "no" to "can you start the
+ADSP?" (PAS `is_supported`) and starts it.
+
 ## 6. Power profiles
 
 | | power-saver | balanced (default) | performance |
