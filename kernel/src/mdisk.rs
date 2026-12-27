@@ -35,7 +35,7 @@ use abi::md::{
     MDIOCRESIZE, MDIOVERSION, MdIoctl,
 };
 use sched::{Sleepable, WaitQueue};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use vfs::CharDevice;
 
@@ -64,18 +64,19 @@ impl DiskQueues for Queue {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
         let mut q = self.bios.lock();
         if q.1 {
             drop(q);
             for bio in bios.drain(..) {
                 bio.complete(Err(BioError::Gone));
             }
-            return;
+            return Rest::Resumed;
         }
         q.0.extend(bios.drain(..));
         drop(q);
         self.wake.wake_one();
+        Rest::Resumed
     }
 }
 

@@ -85,11 +85,11 @@ use regs::Bytes;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable, Thread, WaitQueue};
 use status::{Outcome, Status};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use sysctl::{Number, Value};
 use timeout::{Deadline, Scan};
-use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
+use vm::dma::{DmaCoherent, DmaConstraints, DmaError, DmaTag, Mapped, dir};
 use vm::object::IoBuf;
 
 /// Controller registers (NVMe 2.0 §3.1).
@@ -768,7 +768,8 @@ impl Controller {
         })
     }
 
-    fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
+    fn map(&self, bio: &mut Bio) -> Result<Data, DmaError> {
+        storage::fault::mapping(bio)?;
         match bio.op {
             // A delete's one range goes in the command's PRP list space.
             BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
@@ -776,12 +777,18 @@ impl Controller {
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Read)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
             BioOp::Write => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Write)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
         }
     }
 
@@ -1424,7 +1431,7 @@ impl DiskQueues for NsQueues {
         dump::target(&self.ctrl, s, self.nsid, self.shift)
     }
 
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) -> Rest {
         let ctrl = &self.ctrl;
         let qi = q % ctrl.queues.len();
         if ctrl.failed.load(Ordering::Acquire) {
@@ -1432,13 +1439,14 @@ impl DiskQueues for NsQueues {
             for bio in bios.drain(..) {
                 bio.complete(Err(BioError::Io));
             }
-            return;
+            return Rest::Resumed;
         }
         let mut io = ctrl.queues[qi].lock(s);
         if io.recovery != Recovery::None {
             // Resubmitted when the reset enables the queue.
-            return;
+            return Rest::Resumed;
         }
+        let mut rest = Rest::Resumed;
         let mut started = 0u64;
         // The first that does not fit goes back, and those behind it wait with it.
         while let Some(mut bio) = bios.pop_front() {
@@ -1448,9 +1456,18 @@ impl DiskQueues for NsQueues {
             };
             // Before `map` takes the buffer.
             let blocks = (bio.len() >> self.shift) as u32;
-            let Ok(data) = ctrl.map(&mut bio) else {
-                bios.push_front(bio);
-                break;
+            let data = match ctrl.map(&mut bio) {
+                Ok(data) => data,
+                Err(DmaError::NoMemory) => {
+                    bios.push_front(bio);
+                    rest = Rest::NoMemory;
+                    break;
+                }
+                // It never can be.
+                Err(_) => {
+                    bio.complete(Err(BioError::Invalid));
+                    continue;
+                }
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
@@ -1512,6 +1529,7 @@ impl DiskQueues for NsQueues {
         if wake {
             ctrl.watch.queue.wake_all();
         }
+        rest
     }
 }
 

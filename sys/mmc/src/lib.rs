@@ -42,7 +42,7 @@ use bus::{
     StartCx, StopCx, StopReason,
 };
 use sched::{Sleepable, Thread, WaitQueue};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 
 pub mod card;
@@ -339,9 +339,10 @@ impl DiskQueues for Inner {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
         self.queue.lock().append(bios);
         self.wq.wake_all();
+        Rest::Resumed
     }
 }
 

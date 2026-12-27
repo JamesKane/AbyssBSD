@@ -10,7 +10,8 @@
 //! - [`Disk`]: a published disk or partition (GEOM-lite), with FreeBSD's
 //!   names (`vtbd0`, `nda0`, `ada0`, and `p1`… for GPT partitions). Calls
 //!   into the driver go through the disk's [`bus::Gate`]; requests that
-//!   do not fit wait on a per-queue list until the driver reports room.
+//!   do not fit wait on a per-queue list until the driver reports room,
+//!   or, where memory was short, until a thread here tries them again.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -21,13 +22,14 @@ pub mod bio;
 pub mod devstat;
 pub mod disk;
 pub mod dump;
+pub mod fault;
 pub mod hold;
 
 pub use bio::{Bio, BioError, BioOp, Completion};
 pub use disk::{
-    CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rotation, Table, Use,
-    alloc_bus, alloc_unit, bio_errno, disks, find, find_named, free_bus, partitions, publish,
-    publish_announced, relabel, reserve_unit, resize, retaste, set_table, withdraw,
+    CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rest, Rotation,
+    Table, Use, alloc_bus, alloc_unit, bio_errno, disks, find, find_named, free_bus, partitions,
+    publish, publish_announced, relabel, reserve_unit, resize, retaste, set_table, withdraw,
 };
 pub use hold::{Hold, Named, Watcher, Who, set_foot_shooting};
 

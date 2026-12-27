@@ -7439,6 +7439,45 @@ ktest! {
 }
 
 ktest! {
+    /// A read that gets no memory to be mapped with, on a disk with nothing else to do, is
+    /// tried again until there is some, and what waits behind it follows; one that can never
+    /// be mapped fails.
+    fn disks_retry_what_found_no_memory() {
+        use vm::dma::DmaError;
+        let s = cx();
+        let ms = |from: u64| (crate::time::counter() - from) * 1000 / crate::time::frequency();
+        for name in ["nda0", "ada0", "vtbd0"] {
+            let Some(disk) = storage::find(name) else {
+                kprintln!("{name}: not here");
+                continue;
+            };
+            // A length nothing else reads.
+            let sector = disk.bytes() / disk.sectors();
+            let (at, len) = (sector * 24, usize::try_from(sector).unwrap() * 19);
+            let behind = (at + sector * 64, len);
+            let want = disk.read_parts(&s, &[(at, len), behind]).expect("read");
+            storage::fault::refuse(at, len, DmaError::NoMemory);
+            let pending = disk.start_read_parts(&s, &[(at, len), behind]);
+            crate::time::sleep_ns(&s, 200_000_000);
+            let times = storage::fault::clear();
+            // Before the wait, which would not end.
+            assert!(times >= 3, "{name}: tried {times} times");
+            let start = crate::time::counter();
+            let got = disk.finish_reads(&s, pending).expect("read once there is memory");
+            let took = ms(start);
+            assert!(got == want, "{name}: the same bytes");
+            assert!(took < 2000, "{name}: {took} ms once there was memory");
+            storage::fault::refuse(at, len, DmaError::TooManySegments);
+            let r = disk.read(&s, at, len);
+            assert_eq!(storage::fault::clear(), 1, "{name}: tried once");
+            assert_eq!(r.err(), Some(storage::BioError::Invalid), "{name}");
+            assert!(disk.read(&s, at, len).expect("read after") == want[0], "{name}");
+            kprintln!("{name}: refused {times} times in 200 ms, then read in {took} ms");
+        }
+    }
+}
+
+ktest! {
     fn ahci_writes_and_reads_back() {
         let s = cx();
         let m = bus::manager();

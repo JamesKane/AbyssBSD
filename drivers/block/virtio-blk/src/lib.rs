@@ -31,10 +31,10 @@ use devtree::ids::VirtioId;
 use irq::Filter;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use virtio::{VirtioDevice, Virtqueue, device_type};
-use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
+use vm::dma::{DmaCoherent, DmaConstraints, DmaError, DmaTag, Mapped, dir};
 use vm::object::IoBuf;
 
 /// Feature bits (virtio 1.2 §5.2.3).
@@ -154,19 +154,26 @@ impl core::fmt::Debug for Shared {
 
 impl Shared {
     /// Maps `bio`'s data, or gives the bio back if it cannot be mapped.
-    fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
+    fn map(&self, bio: &mut Bio) -> Result<Data, DmaError> {
+        storage::fault::mapping(bio)?;
         match bio.op {
             BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
             BioOp::Read => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Read)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
             BioOp::Write => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Write)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
         }
     }
 
@@ -283,18 +290,19 @@ impl DiskQueues for Shared {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
         let mut q = self.queue.lock(s);
         match q.state {
             State::Running => {}
-            State::Held => return,
+            State::Held => return Rest::Resumed,
             State::Dead => {
                 for bio in bios.drain(..) {
                     bio.complete(Err(BioError::Gone));
                 }
-                return;
+                return Rest::Resumed;
             }
         }
+        let mut rest = Rest::Resumed;
         let mut started = 0;
         // The first that does not fit goes back, and those behind it wait with it.
         while let Some(mut bio) = bios.pop_front() {
@@ -303,15 +311,29 @@ impl DiskQueues for Shared {
                 bio.complete(Ok(()));
                 continue;
             }
-            let Ok(data) = self.map(&mut bio) else {
-                bios.push_front(bio);
-                break;
+            let data = match self.map(&mut bio) {
+                Ok(data) => data,
+                Err(DmaError::NoMemory) => {
+                    bios.push_front(bio);
+                    rest = Rest::NoMemory;
+                    break;
+                }
+                // It never can be.
+                Err(_) => {
+                    bio.complete(Err(BioError::Invalid));
+                    continue;
+                }
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
                 Data::Read(d) => d.segments(),
                 Data::Write(d) => d.segments(),
             };
+            if segs.len() > self.seg_max {
+                let bio = InFlight { bio, data }.finish();
+                bio.complete(Err(BioError::Invalid));
+                continue;
+            }
             let Some(head) = q.vq.ring().next_head() else {
                 bios.push_front(InFlight { bio, data }.finish());
                 break;
@@ -322,7 +344,7 @@ impl DiskQueues for Shared {
             } else {
                 2
             };
-            if segs.len() > self.seg_max || usize::from(q.vq.ring().free()) < segs.len() + others {
+            if usize::from(q.vq.ring().free()) < segs.len() + others {
                 bios.push_front(InFlight { bio, data }.finish());
                 break;
             }
@@ -382,6 +404,7 @@ impl DiskQueues for Shared {
         if started > 0 {
             q.vq.kick();
         }
+        rest
     }
 }
 

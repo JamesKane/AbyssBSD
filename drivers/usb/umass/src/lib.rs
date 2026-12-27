@@ -45,7 +45,7 @@ use bus::{
 use devtree::ids::UsbId;
 use sched::{Sleepable, Thread, WaitQueue};
 use scsi::{Capacity, Cdb, DeviceType, Inquiry, Sense, Trim, key, vpd};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use usb::Speed;
 use usb::descriptor::{TransferType, class};
@@ -496,13 +496,14 @@ impl DiskQueues for Queues {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
         let u = self.unit;
         self.inner
             .queue
             .lock()
             .extend(bios.drain(..).map(|b| Work::Bio(u, b)));
         self.inner.wq.wake_all();
+        Rest::Resumed
     }
 }
 

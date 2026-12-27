@@ -19,7 +19,7 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 
 use abi::errno::Errno;
 use sched::Sleepable;
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 
 /// A request's command, as `zvol_os.c` numbers them.
@@ -98,10 +98,11 @@ impl DiskQueues for Queues {
         1
     }
 
-    fn submit(&self, _s: &Sleepable, _q: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, _s: &Sleepable, _q: usize, bios: &mut VecDeque<Bio>) -> Rest {
         while let Some(bio) = bios.pop_front() {
             self.start(bio);
         }
+        Rest::Resumed
     }
 
     fn holds_changed(&self, s: Option<&Sleepable>) -> Result<(), Errno> {

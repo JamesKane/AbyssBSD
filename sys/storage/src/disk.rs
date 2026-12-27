@@ -5,7 +5,9 @@
 //! the disk are checked against its size and sector alignment, then
 //! started on the hardware queue for the submitting CPU; whatever does
 //! not fit waits on that queue's deferred list, in order, until the
-//! driver reports room ([`Disk::resume`]). Withdrawing the disk revokes
+//! driver reports room ([`Disk::resume`]). One stopped by a lack of memory
+//! may have nothing on the hardware whose completion would report that, so a
+//! thread tries those lists again ([`retry_starved`]). Withdrawing the disk revokes
 //! its gate (waiting for calls inside the driver), fails what is still
 //! deferred with [`BioError::Gone`], and removes the disk and its
 //! partitions.
@@ -46,6 +48,18 @@ use vm::object::IoBuf;
 use crate::bio::{Bio, BioError, BioOp, Waiter};
 use crate::devstat::{self, Stat};
 
+/// What becomes of the requests [`DiskQueues::submit`] left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Rest {
+    /// None is left, or the driver calls [`Disk::resume`] once it can take more.
+    Resumed,
+    /// There was no memory to map the first of them for the device
+    /// ([`vm::dma::DmaError::NoMemory`]): the class submits them again shortly
+    /// (`bus_dmamap_load`'s `EINPROGRESS`, whose callback comes once there is some).
+    NoMemory,
+}
+
 /// What a disk driver implements: hardware queues that take batches.
 pub trait DiskQueues: Send + Sync {
     /// Hardware queues; a CPU submits on queue `cpu % queues`.
@@ -53,8 +67,9 @@ pub trait DiskQueues: Send + Sync {
 
     /// Starts as many of `bios` as fit on hardware queue `q`, in order,
     /// removing them from the vector. The rest stay, and the class
-    /// submits them again when the driver calls [`Disk::resume`].
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>);
+    /// submits them again as the answer says. A request that can never be
+    /// started is completed with an error, not left.
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) -> Rest;
 
     /// A request GEOM's DISK class leaves to the driver (`d_ioctl`):
     /// `None` if it has no such request (`ENOTTY`).
@@ -116,6 +131,8 @@ enum Target {
         queues: PreemptLock<Option<Arc<dyn DiskQueues>>>,
         gate: alloc::boxed::Box<Gate>,
         deferred: Vec<Mutex<VecDeque<Bio>>>,
+        /// Which of the lists wait for memory ([`Rest::NoMemory`]).
+        starved: Vec<AtomicBool>,
         /// Requests of the path that frees memory that may wait on any one list at once
         /// ([`Disk::reserve_room`]): each list keeps room for them.
         room: AtomicUsize,
@@ -442,6 +459,65 @@ impl core::fmt::Debug for Disk {
 /// The published disks and partitions.
 static DISKS: SpinLock<Vec<Arc<Disk>>> = SpinLock::new(Vec::new());
 
+/// Some disk's list waits for memory: set after the list's own flag.
+static STARVED: AtomicBool = AtomicBool::new(false);
+static STARVED_WAKE: WaitQueue = WaitQueue::new();
+
+/// How long a list waits for memory before it is submitted again.
+const RETRY_MS: u64 = 10;
+
+/// Has the list `starved` belongs to tried again, if `rest` says that memory was short.
+fn note_rest(rest: Rest, starved: &AtomicBool) {
+    if rest == Rest::NoMemory {
+        starved.store(true, Ordering::Relaxed);
+        // Release: whoever sees this sees the list's flag.
+        STARVED.store(true, Ordering::Release);
+        STARVED_WAKE.wake_all();
+    }
+}
+
+/// Starts the thread that runs [`retry_starved`], when the first disk is published: at the
+/// time it is needed there is no memory to start it with.
+fn start_retrying() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if !STARTED.swap(true, Ordering::Relaxed)
+        && sched::spawn("disk retry", sched::Priority::KERNEL, retry_starved).is_err()
+    {
+        // The next disk published tries again.
+        STARTED.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Submits what waits for memory again, every [`RETRY_MS`] until none does. It allocates
+/// nothing itself.
+fn retry_starved(s: &Sleepable) {
+    loop {
+        STARVED_WAKE.wait_until(s, || STARVED.load(Ordering::Acquire));
+        bus::manager().sleep_ms(s, RETRY_MS);
+        // Before the lists are looked at: one that starves meanwhile sets it again.
+        STARVED.swap(false, Ordering::AcqRel);
+        // By serial number, as the list may change between two steps.
+        let mut last = 0;
+        while let Some(disk) = disk_after(last) {
+            last = disk.serial;
+            if let Target::Device { starved, .. } = &disk.target {
+                for (q, starved) in starved.iter().enumerate() {
+                    if starved.swap(false, Ordering::Relaxed) {
+                        disk.resume(s, q);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The disk with the lowest serial number above `serial`.
+fn disk_after(serial: u64) -> Option<Arc<Disk>> {
+    let disks = DISKS.lock();
+    let after = disks.iter().filter(|d| d.serial > serial);
+    after.min_by_key(|d| d.serial).cloned()
+}
+
 /// Units handed out by [`alloc_unit`]: (name, unit).
 static UNITS: SpinLock<Vec<(&'static str, u32)>> = SpinLock::new(Vec::new());
 
@@ -679,6 +755,7 @@ impl Disk {
                 queues,
                 gate,
                 deferred,
+                starved,
                 room,
             } => {
                 let Ok(_inside) = gate.enter() else {
@@ -709,7 +786,8 @@ impl Disk {
                 // Behind anything already waiting, to keep order.
                 waiting.push_back(bio);
                 if waiting.len() == 1 {
-                    queues.submit(s, q, &mut waiting);
+                    let rest = queues.submit(s, q, &mut waiting);
+                    note_rest(rest, &starved[q]);
                 }
             }
         }
@@ -827,6 +905,7 @@ impl Disk {
             queues,
             gate,
             deferred,
+            starved,
             ..
         } = &self.target
         else {
@@ -840,7 +919,8 @@ impl Disk {
         let Some(queues) = queues else { return };
         let mut waiting = list.lock(s);
         if !waiting.is_empty() {
-            queues.submit(s, q, &mut waiting);
+            let rest = queues.submit(s, q, &mut waiting);
+            note_rest(rest, &starved[q]);
         }
     }
 
@@ -1680,6 +1760,7 @@ fn publish_as(
     info: DiskInfo,
     queues: Arc<dyn DiskQueues>,
 ) -> Arc<Disk> {
+    start_retrying();
     let sector = info.sector_size.max(1);
     let ss = usize::try_from(sector).unwrap_or(usize::MAX);
     let n = queues.queues().max(1);
@@ -1711,6 +1792,7 @@ fn publish_as(
             deferred: (0..n)
                 .map(|_| Mutex::new(&DEFERRED, VecDeque::new()))
                 .collect(),
+            starved: (0..n).map(|_| AtomicBool::new(false)).collect(),
             room: AtomicUsize::new(0),
         },
     });

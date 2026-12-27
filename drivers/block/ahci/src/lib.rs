@@ -51,9 +51,9 @@ use pci::bus::{Messages, PciChild};
 use regs::Bytes;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
+use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
-use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
+use vm::dma::{DmaCoherent, DmaConstraints, DmaError, DmaTag, Mapped, dir};
 use vm::object::IoBuf;
 
 /// Generic host control registers.
@@ -723,7 +723,8 @@ impl Port {
         blocks
     }
 
-    fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
+    fn map(&self, bio: &mut Bio) -> Result<Data, DmaError> {
+        storage::fault::mapping(bio)?;
         match bio.op {
             // A delete's ranges are the port's own buffer.
             BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
@@ -731,12 +732,18 @@ impl Port {
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Read)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
             BioOp::Write => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
                 .map(Data::Write)
-                .map_err(|(buf, _)| bio.buf = buf),
+                .map_err(|(buf, e)| {
+                    bio.buf = buf;
+                    e
+                }),
         }
     }
 }
@@ -746,22 +753,23 @@ impl DiskQueues for Port {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
         let mut st = self.state.lock(s);
         let Some(drive) = st.drive.clone() else {
-            return;
+            return Rest::Resumed;
         };
         match st.power {
             Power::On => {}
-            Power::Asleep => return,
+            Power::Asleep => return Rest::Resumed,
             Power::Lost => {
                 drop(st);
                 for bio in bios.drain(..) {
                     bio.complete(Err(BioError::Gone));
                 }
-                return;
+                return Rest::Resumed;
             }
         }
+        let mut rest = Rest::Resumed;
         let depth = drive.ncq.unwrap_or(1);
         let shift = drive.sector_size.trailing_zeros();
         let (mut ci, mut sact) = (0u32, 0u32);
@@ -782,9 +790,18 @@ impl DiskQueues for Port {
             };
             let count = (bio.len() >> shift) as u16;
             let lba = bio.offset >> shift;
-            let Ok(data) = self.map(&mut bio) else {
-                bios.push_front(bio);
-                break;
+            let data = match self.map(&mut bio) {
+                Ok(data) => data,
+                Err(DmaError::NoMemory) => {
+                    bios.push_front(bio);
+                    rest = Rest::NoMemory;
+                    break;
+                }
+                // It never can be.
+                Err(_) => {
+                    bio.complete(Err(BioError::Invalid));
+                    continue;
+                }
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
@@ -844,6 +861,7 @@ impl DiskQueues for Port {
             }
             self.write(PX_CI, ci);
         }
+        rest
     }
 }
 

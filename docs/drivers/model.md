@@ -703,6 +703,12 @@ A class owns the protocol logic for a kind of device and its user interface.
 | watchdog (`sys/watchdog`), RTC (`sys/clock`) | `Watchdog`, `RealTimeClock` | `/dev/fido`, the clock |
 | char | `StartCx::publish_dev` with a `CharDevice` | any `/dev` path |
 
+A disk driver's `submit` starts what it can and says what becomes of the rest. Requests stopped by a full
+queue wait for the driver's `Disk::resume`. Requests stopped by a lack of memory for bounce or IOMMU table pages
+(`Rest::NoMemory`) are submitted again every 10 ms by the thread `disk retry`, as nothing may be in flight whose
+completion would do it. (FreeBSD's `bus_dmamap_load` keeps such a request and calls back when pages are freed.) A
+request that can never be mapped is completed with an error.
+
 Class traits are batch-first and queue-shaped, matching NVMe, virtio and AHCI hardware.
 
 **Requests complete exactly once.** A request (`Bio`) is an owned value; completing it consumes it.
