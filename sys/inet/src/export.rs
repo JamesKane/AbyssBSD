@@ -33,6 +33,7 @@ struct Snap {
     fport: u16,
     zone: u32,
     uid: u32,
+    owner: Option<Arc<security::Owner>>,
     gencnt: u64,
     ip_p: u8,
 }
@@ -176,6 +177,7 @@ fn copies(proto: Proto, vnet: u32) -> (u64, Vec<Snap>) {
             fport: p.fport,
             zone: p.zone,
             uid: p.uid,
+            owner: p.owner.clone(),
             gencnt: p.gencnt,
             ip_p: p.ip_p,
         });
@@ -199,41 +201,44 @@ fn push<T: plain::Plain>(out: &mut Vec<u8>, v: &T) {
     out.extend_from_slice(plain::bytes_of(v));
 }
 
+/// Whether the caller may see what an owner made (`cr_canseeinpcb`); `None` is the kernel.
+pub type Visible<'a> = &'a dyn Fn(Option<&security::Owner>) -> bool;
+
 /// `udp_pcblist`: the records for the PCBs of VNET `vnet` that
-/// `visible` lets the caller see (by uid, `cr_canseeinpcb`).
+/// `visible` lets the caller see. The counts are of all of them, as FreeBSD's are.
 #[must_use]
-pub fn udp_pcblist(vnet: u32, visible: &dyn Fn(u32) -> bool) -> Vec<u8> {
+pub fn udp_pcblist(vnet: u32, visible: Visible<'_>) -> Vec<u8> {
     dgram_pcblist(Proto::Udp, vnet, visible)
 }
 
 /// `rip_pcblist`: the raw sockets', as [`udp_pcblist`].
 #[must_use]
-pub fn raw_pcblist(vnet: u32, visible: &dyn Fn(u32) -> bool) -> Vec<u8> {
+pub fn raw_pcblist(vnet: u32, visible: Visible<'_>) -> Vec<u8> {
     dgram_pcblist(Proto::Raw(0), vnet, visible)
 }
 
-fn dgram_pcblist(proto: Proto, vnet: u32, visible: &dyn Fn(u32) -> bool) -> Vec<u8> {
+fn dgram_pcblist(proto: Proto, vnet: u32, visible: Visible<'_>) -> Vec<u8> {
     let (gen_, list) = copies(proto, vnet);
-    let list: Vec<_> = list.into_iter().filter(|c| visible(c.uid)).collect();
+    let ends = xinpgen(list.len(), gen_);
     let mut out = Vec::new();
-    push(&mut out, &xinpgen(list.len(), gen_));
-    for c in &list {
+    push(&mut out, &ends);
+    for c in list.iter().filter(|c| visible(c.owner.as_deref())) {
         let so = c.so.upgrade();
         let x = xinpcb(c, so.as_ref());
         push(&mut out, &x);
     }
-    push(&mut out, &xinpgen(list.len(), gen_));
+    push(&mut out, &ends);
     out
 }
 
 /// `tcp_pcblist`, with `tcp_inptoxtp`'s fields.
 #[must_use]
-pub fn tcp_pcblist(vnet: u32, visible: &dyn Fn(u32) -> bool) -> Vec<u8> {
+pub fn tcp_pcblist(vnet: u32, visible: Visible<'_>) -> Vec<u8> {
     let (gen_, list) = copies(Proto::Tcp, vnet);
-    let list: Vec<_> = list.into_iter().filter(|c| visible(c.uid)).collect();
+    let ends = xinpgen(list.len(), gen_);
     let mut out = Vec::new();
-    push(&mut out, &xinpgen(list.len(), gen_));
-    for c in &list {
+    push(&mut out, &ends);
+    for c in list.iter().filter(|c| visible(c.owner.as_deref())) {
         let so = c.so.upgrade();
         let mut x = Xtcpcb {
             xt_len: size_of::<Xtcpcb>() as u64,
@@ -271,7 +276,7 @@ pub fn tcp_pcblist(vnet: u32, visible: &dyn Fn(u32) -> bool) -> Vec<u8> {
         x.xt_cc[..cc.len()].copy_from_slice(cc.as_bytes());
         push(&mut out, &x);
     }
-    push(&mut out, &xinpgen(list.len(), gen_));
+    push(&mut out, &ends);
     out
 }
 

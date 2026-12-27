@@ -157,6 +157,17 @@ fn a_jail_sees_only_itself_and_below() {
     assert_eq!(in_b.prison_check(&in_a), Err(Errno::ESRCH));
     assert_eq!(in_a.prison_check(&host), Err(Errno::ESRCH));
     assert_eq!(in_a.can_see(&in_a), Ok(()));
+    // The same of what each made.
+    for (me, other) in [
+        (&host, &in_b),
+        (&in_a, &in_b),
+        (&in_b, &in_a),
+        (&in_a, &host),
+        (&in_a, &in_a),
+    ] {
+        assert_eq!(me.can_see_owner(&other.owner()), me.can_see(other));
+    }
+    assert_eq!(in_b.can_see_owner(&in_a.owner()), Err(Errno::ESRCH));
 }
 
 #[test]

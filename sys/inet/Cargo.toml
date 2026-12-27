@@ -14,6 +14,7 @@ intmap = { path = "../../lib/base/intmap" }
 ktls = { path = "../ktls" }
 mbuf = { path = "../mbuf" }
 net = { path = "../net" }
+security = { path = "../security" }
 sync = { path = "../sync" }
 tcp = { path = "../tcp" }
 

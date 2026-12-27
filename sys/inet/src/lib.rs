@@ -151,6 +151,8 @@ pub struct Cred {
     pub raw: bool,
     /// The caller's jail's address policy (`cr_prison`), if it is in a jail.
     pub jail: Option<Arc<jailnet::JailNet>>,
+    /// Who a socket made with it belongs to, for who may see it; `None` for the kernel's own.
+    pub owner: Option<Arc<security::Owner>>,
     /// What the caller's user's socket buffers add up to (`so_cred->cr_uidinfo`'s `ui_sbsize`).
     pub sbmeter: Option<Arc<dyn sync::meter::Meter>>,
 }
@@ -167,6 +169,7 @@ impl Cred {
             bindany: true,
             raw: true,
             jail: None,
+            owner: None,
             sbmeter: None,
         }
     }
@@ -778,9 +781,7 @@ impl Socket {
             tls_tx: sync::PreemptLock::new(None),
             tunnel: sync::Once::new(),
         });
-        table
-            .lock()
-            .alloc_with(&so, (cred.uid, cred.gid), cred.jail.clone(), init);
+        table.lock().alloc_with(&so, cred, init);
         so
     }
 

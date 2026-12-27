@@ -104,6 +104,7 @@ pub(crate) fn cred() -> inet::Cred {
     let ids = |c: &crate::cred::Ucred| (c.euid(), c.egid());
     let (uid, gid) = crate::proc::Process::with_current(|p| ids(&p.cred()))
         .unwrap_or_else(|| ids(&super::cred_arc()));
+    let c = super::cred_arc();
     inet::Cred {
         uid,
         gid,
@@ -111,7 +112,8 @@ pub(crate) fn cred() -> inet::Cred {
         reuseport: super::priv_check(Priv::NetinetReuseport).is_ok(),
         bindany: super::priv_check(Priv::NetinetBindany).is_ok(),
         raw: super::priv_check(Priv::NetinetRaw).is_ok(),
-        jail: crate::prison::ipnet_of(&super::cred_arc()),
+        jail: crate::prison::ipnet_of(&c),
+        owner: Some(alloc::sync::Arc::new(c.owner())),
         sbmeter: None,
     }
 }
@@ -130,6 +132,8 @@ pub(crate) fn cred_of(s: &Sleepable) -> inet::Cred {
         bindany: c.priv_check(Priv::NetinetBindany).is_ok(),
         raw: c.priv_check(Priv::NetinetRaw).is_ok(),
         jail: crate::prison::ipnet_of(c),
+        // No socket is made with it.
+        owner: None,
         sbmeter: None,
     }
 }

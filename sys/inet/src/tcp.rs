@@ -2074,10 +2074,7 @@ fn input(vnet: &Arc<Vnet>, st: &state::State, m: Packet, a: &Arrival) {
                 (Family::Inet6, true) => tb.lookup6_listener(vnet.id, &a.local, t.dport),
             };
             p.and_then(|p| {
-                lp = Some(ListenerPcb {
-                    flags: p.flags,
-                    owner: (p.uid, p.gid),
-                });
+                lp = Some(ListenerPcb::of(p));
                 p.socket().map(|s| (s, p.flags & inp::DROPPED != 0))
             })
         });
@@ -2194,10 +2191,26 @@ fn closed_port(vnet: &Arc<Vnet>, st: &state::State, inc: &Inc, t: &Th, tlen: u32
 }
 
 /// What a listener's segment needs of its PCB.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, Default)]
 struct ListenerPcb {
     flags: i32,
-    owner: (u32, u32),
+    /// Its creator, whose the connections it accepts are too (`sonewconn`).
+    cred: Cred,
+}
+
+impl ListenerPcb {
+    fn of(p: &crate::pcb::Pcb) -> Self {
+        Self {
+            flags: p.flags,
+            cred: Cred {
+                uid: p.uid,
+                gid: p.gid,
+                jail: p.jail.clone(),
+                owner: p.owner.clone(),
+                ..Cred::default()
+            },
+        }
+    }
 }
 
 /// A segment for a listener: the SYN cache's (a SYN, the handshake's
@@ -2219,16 +2232,9 @@ fn listen_input(
 ) {
     // The table's lock before the socket's, never with it.
     let lp = lp.unwrap_or_else(|| {
-        TCB.lock().get(lso.id).map_or(
-            ListenerPcb {
-                flags: 0,
-                owner: (0, 0),
-            },
-            |p| ListenerPcb {
-                flags: p.flags,
-                owner: (p.uid, p.gid),
-            },
-        )
+        TCB.lock()
+            .get(lso.id)
+            .map_or_else(ListenerPcb::default, ListenerPcb::of)
     });
     let autoflow = lp.flags & inp::IN6P_AUTOFLOWLABEL != 0;
     let (l, lflags, lkeep, algo, over, lrcv, lsnd, linger, lip) = {
@@ -2369,12 +2375,10 @@ fn accept_new(
     snd.cc = 0;
     snd.mbcnt = 0;
     snd.cant = false;
-    let ((uid, gid), pflags) = (lp.owner, lp.flags);
-    let cred = Cred {
-        uid,
-        gid,
-        ..Cred::default()
-    };
+    let ListenerPcb {
+        flags: pflags,
+        cred,
+    } = lp;
     let v6 = e.inc.v6;
     // The PCB goes into the table with its addresses (one hold).
     let s = Socket::with_pcb(&lso.vnet, lso.family, Proto::Tcp, &cred, rcv, snd, |p| {

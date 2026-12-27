@@ -27,6 +27,14 @@ use inet::tune;
 use sched::Sleepable;
 use sysctl::{Number, ReadError, Tree, Value};
 
+/// Whether the caller may see a socket, by who made it (`cr_canseeinpcb` with `req->td`'s
+/// credential). The kernel's own are root's.
+fn may_see() -> impl Fn(Option<&security::Owner>) -> bool {
+    let me = crate::fs::cred_arc();
+    let kernel = crate::cred::root().owner();
+    move |o| me.can_see_owner(o.unwrap_or(&kernel)).is_ok()
+}
+
 /// An `int` tunable that sets `a` when `ok` allows the value.
 fn rw_i32(
     t: &mut Tree,
@@ -1475,7 +1483,7 @@ pub(crate) fn init(s: &Sleepable) {
             Value::Opaque {
                 format: "S,xtcpcb",
                 read: Box::new(|out| {
-                    out.extend(inet::export::tcp_pcblist(super::curvnet().id, &|_| true))
+                    out.extend(inet::export::tcp_pcblist(super::curvnet().id, &may_see()))
                 }),
             },
         )
@@ -1600,7 +1608,7 @@ pub(crate) fn init(s: &Sleepable) {
             Value::Opaque {
                 format: "S,xinpcb",
                 read: Box::new(|out| {
-                    out.extend(inet::export::udp_pcblist(super::curvnet().id, &|_| true))
+                    out.extend(inet::export::udp_pcblist(super::curvnet().id, &may_see()))
                 }),
             },
         )
@@ -1629,7 +1637,7 @@ pub(crate) fn init(s: &Sleepable) {
             Value::Opaque {
                 format: "S,xinpcb",
                 read: Box::new(|out| {
-                    out.extend(inet::export::raw_pcblist(super::curvnet().id, &|_| true));
+                    out.extend(inet::export::raw_pcblist(super::curvnet().id, &may_see()));
                 }),
             },
         )

@@ -670,7 +670,7 @@ fn tcp_v6_v4mapped_and_oob() {
 fn pcblist_shapes() {
     let _g = setup();
     let (l, c, s) = connected(20110);
-    let all = |_| true;
+    let all = |_: Option<&security::Owner>| true;
     let tcp = crate::export::tcp_pcblist(0, &all);
     let gen_ = size_of::<abi::inet::Xinpgen>();
     let rec = size_of::<abi::inet::Xtcpcb>();

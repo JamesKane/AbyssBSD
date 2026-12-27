@@ -61,6 +61,8 @@ pub struct Pcb {
     pub gid: u32,
     /// The creator's jail's address policy (`inp_cred->cr_prison`); `None` out of any jail.
     pub jail: Option<Arc<JailNet>>,
+    /// What else of `inp_cred` decides who sees it ([`crate::Cred::owner`]).
+    pub owner: Option<Arc<security::Owner>>,
     /// `inp_gencnt`.
     pub gencnt: u64,
     /// A TCP connection in `TIME_WAIT` after its socket went: when it
@@ -336,8 +338,7 @@ impl Table {
     pub(crate) fn alloc_with(
         &mut self,
         so: &Arc<Socket>,
-        (uid, gid): (u32, u32),
-        jail: Option<Arc<JailNet>>,
+        cred: &crate::Cred,
         init: impl FnOnce(&mut Pcb),
     ) {
         use core::sync::atomic::Ordering::Relaxed;
@@ -384,9 +385,10 @@ impl Table {
                 fport: 0,
                 zone: 0,
                 hashed: false,
-                uid,
-                gid,
-                jail,
+                uid: cred.uid,
+                gid: cred.gid,
+                jail: cred.jail.clone(),
+                owner: cred.owner.clone(),
                 gencnt: self.gencnt,
                 tw_until: None,
                 ip_p: match so.proto {

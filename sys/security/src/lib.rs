@@ -193,6 +193,71 @@ pub struct Cred {
     pub loginclass: LoginClass,
 }
 
+/// What the visibility rules read of whoever is looked at.
+trait Seen {
+    fn real_uid(&self) -> u32;
+    fn in_real_group(&self, gid: u32) -> bool;
+    /// Whether it is in the jail `id` or one below it.
+    fn is_under(&self, id: i32) -> bool;
+    /// Its jail's id, `None` for prison0.
+    fn in_jail(&self) -> Option<i32>;
+}
+
+impl Seen for Cred {
+    fn real_uid(&self) -> u32 {
+        self.ruid
+    }
+
+    fn in_real_group(&self, gid: u32) -> bool {
+        Self::in_real_group(self, gid)
+    }
+
+    fn is_under(&self, id: i32) -> bool {
+        let mut cur = self.jail.clone();
+        while let Some(j) = cur {
+            if j.id() == id {
+                return true;
+            }
+            cur = j.parent();
+        }
+        false
+    }
+
+    fn in_jail(&self) -> Option<i32> {
+        self.jail.as_ref().map(|j| j.id())
+    }
+}
+
+/// Who made a thing that can outlive its maker (a socket), as far as [`Cred::can_see_owner`]
+/// asks. FreeBSD keeps the credential itself (`so_cred`); one kept here would keep its jail's
+/// root directory, and the last holder may let go under a spin lock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    ruid: u32,
+    rgid: u32,
+    groups: Vec<u32>,
+    /// The ids of its jail and of those that one is in, nearest first; none in prison0.
+    jails: Vec<i32>,
+}
+
+impl Seen for Owner {
+    fn real_uid(&self) -> u32 {
+        self.ruid
+    }
+
+    fn in_real_group(&self, gid: u32) -> bool {
+        self.rgid == gid || self.groups.contains(&gid)
+    }
+
+    fn is_under(&self, id: i32) -> bool {
+        self.jails.contains(&id)
+    }
+
+    fn in_jail(&self) -> Option<i32> {
+        self.jails.first().copied()
+    }
+}
+
 impl PartialEq for Cred {
     fn eq(&self, o: &Self) -> bool {
         self.uid == o.uid
@@ -551,24 +616,38 @@ impl Cred {
     /// `prison_check`: `ESRCH` unless `other` is in this credential's
     /// jail or one below it.
     pub fn prison_check(&self, other: &Self) -> Result<(), Errno> {
-        let Some(mine) = &self.jail else {
-            return Ok(());
-        };
-        let mut cur = other.jail.clone();
+        self.encloses(other)
+    }
+
+    fn encloses(&self, other: &impl Seen) -> Result<(), Errno> {
+        match &self.jail {
+            Some(mine) if !other.is_under(mine.id()) => Err(Errno::ESRCH),
+            _ => Ok(()),
+        }
+    }
+
+    /// What [`Self::can_see_owner`] needs of this credential.
+    #[must_use]
+    pub fn owner(&self) -> Owner {
+        let mut jails = Vec::new();
+        let mut cur = self.jail.clone();
         while let Some(j) = cur {
-            if j.id() == mine.id() {
-                return Ok(());
-            }
+            jails.push(j.id());
             cur = j.parent();
         }
-        Err(Errno::ESRCH)
+        Owner {
+            ruid: self.ruid,
+            rgid: self.rgid,
+            groups: self.groups.clone(),
+            jails,
+        }
     }
 
     /// `cr_canseeotheruids`: `ESRCH` if `see_other_uids` is off, the ids
     /// differ, and it lacks `PRIV_SEEOTHERUIDS`.
-    pub fn can_see_other_uids(&self, other: &Self) -> Result<(), Errno> {
+    fn can_see_other_uids(&self, other: &impl Seen) -> Result<(), Errno> {
         if !knobs::SEE_OTHER_UIDS.load(Ordering::Relaxed)
-            && self.ruid != other.ruid
+            && self.ruid != other.real_uid()
             && self.priv_check(Priv::Seeotheruids).is_err()
         {
             return Err(Errno::ESRCH);
@@ -578,7 +657,7 @@ impl Cred {
 
     /// `cr_canseeothergids`: `ESRCH` if `see_other_gids` is off, it shares
     /// no group with `other`, and it lacks `PRIV_SEEOTHERGIDS`.
-    pub fn can_see_other_gids(&self, other: &Self) -> Result<(), Errno> {
+    fn can_see_other_gids(&self, other: &impl Seen) -> Result<(), Errno> {
         if knobs::SEE_OTHER_GIDS.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -593,9 +672,9 @@ impl Cred {
 
     /// `cr_canseejailproc`: `ESRCH` if `see_jail_proc` is off, `other` is
     /// in a jail below this one's, and it lacks `PRIV_SEEJAILPROC`.
-    pub fn can_see_jail_proc(&self, other: &Self) -> Result<(), Errno> {
+    fn can_see_jail_proc(&self, other: &impl Seen) -> Result<(), Errno> {
         if knobs::SEE_JAIL_PROC.load(Ordering::Relaxed)
-            || same_jail(self.jail.as_ref(), other.jail.as_ref())
+            || Seen::in_jail(self) == other.in_jail()
             || self.priv_check(Priv::Seejailproc).is_ok()
         {
             return Ok(());
@@ -610,8 +689,14 @@ impl Cred {
         self.bsd_visible(other)
     }
 
+    /// [`Self::can_see`] for what `owner` made (`cr_canseeinpcb`, `cr_canseesocket`).
+    pub fn can_see_owner(&self, owner: &Owner) -> Result<(), Errno> {
+        self.encloses(owner)?;
+        self.bsd_visible(owner)
+    }
+
     /// `cr_bsd_visible`: the `see_other_*` and `see_jail_proc` rules.
-    pub fn bsd_visible(&self, other: &Self) -> Result<(), Errno> {
+    fn bsd_visible(&self, other: &impl Seen) -> Result<(), Errno> {
         self.can_see_other_uids(other)?;
         self.can_see_other_gids(other)?;
         self.can_see_jail_proc(other)
