@@ -117,6 +117,7 @@ fn function(ports: &[Option<Says>], there: bool) -> PciChild {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
         away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus,

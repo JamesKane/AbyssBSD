@@ -35,7 +35,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use abi::net::{ifcap, iff};
@@ -289,6 +289,8 @@ pub struct Shared {
     port: Arc<Port>,
     /// The receive filter last set: promiscuous, all-multicast.
     filter: SpinLock<(bool, bool)>,
+    /// The interface's flags it was last asked for by.
+    asked: AtomicU32,
     /// The multicast groups last set, for a resume.
     groups: SpinLock<Vec<[u8; 6]>>,
     /// The features as negotiated: `features` leaves out what is not used.
@@ -296,7 +298,7 @@ pub struct Shared {
     /// The CPU delivering a receive batch, `u32::MAX` if none: what it
     /// sends meanwhile (the batch's ACKs) is kicked every
     /// [`KICK_EVERY`] frames and at the batch's end, not frame by frame.
-    batch_cpu: core::sync::atomic::AtomicU32,
+    batch_cpu: AtomicU32,
 }
 
 /// Received frames delivered between a batch's kicks of what it sent.
@@ -403,12 +405,13 @@ impl Shared {
             c.lock().vq.wake();
         }
         self.set_pairs();
-        let had = core::mem::take(&mut *self.filter.lock());
+        *self.filter.lock() = (false, false);
         let groups = self.groups.lock().clone();
         self.mac_filter(&groups);
-        self.rx_filter(
-            if had.0 { iff::PROMISC } else { 0 } | if had.1 { iff::ALLMULTI } else { 0 },
-        );
+        // Asked for while it was suspended, too; and all multicast frames if
+        // the groups need it.
+        let over = self.filter.lock().1;
+        self.set_filter(self.asked.load(Ordering::SeqCst) | if over { iff::ALLMULTI } else { 0 });
         for q in &self.rx {
             let mut q = q.lock();
             q.vq.wake();
@@ -427,6 +430,11 @@ impl Shared {
     /// `vtnet_rx_filter`: promiscuous and all-multicast reception as the
     /// interface's flags ask.
     fn rx_filter(&self, flags: u32) {
+        self.asked.store(flags, Ordering::SeqCst);
+        self.set_filter(flags);
+    }
+
+    fn set_filter(&self, flags: u32) {
         if !self.has(f::CTRL_RX) {
             return;
         }
@@ -1016,9 +1024,10 @@ impl Driver for VtNet {
                 ctrl,
                 port: Port::new(),
                 filter: SpinLock::new((false, false)),
+                asked: AtomicU32::new(0),
                 groups: SpinLock::new(Vec::new()),
                 negotiated,
-                batch_cpu: core::sync::atomic::AtomicU32::new(u32::MAX),
+                batch_cpu: AtomicU32::new(u32::MAX),
             };
             Ok((shared, lines, routes, masks, info))
         })();
@@ -1072,7 +1081,7 @@ impl Driver for VtNet {
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         net::netif::detach(&self.shared.port);
         self.shared.dev.reset();
-        let stopped = cx.has_stopped(self.shared.dev.status() == 0, "its reset did not finish");
+        let stopped = cx.has_stopped(self.shared.dev.has_reset(), "its reset did not finish");
         for t in &self.shared.tx {
             let mut t = t.lock();
             for i in 0..t.sent.len() {

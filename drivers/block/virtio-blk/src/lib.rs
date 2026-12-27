@@ -576,6 +576,10 @@ impl Driver for VtBlk {
         r
     }
 
+    fn lost(&self, s: &Sleepable) {
+        self.shared.go_on(s, State::Dead);
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         let s = cx.sleepable();
         // Taken in its own statement: no spinlock held while withdrawing.
@@ -584,7 +588,7 @@ impl Driver for VtBlk {
             storage::withdraw(s, &disk);
         }
         self.dev.reset();
-        let stopped = cx.has_stopped(self.dev.status() == 0, "its reset did not finish");
+        let stopped = cx.has_stopped(self.dev.has_reset(), "its reset did not finish");
         let s = cx.sleepable();
         // Fail what it held.
         let held: Vec<InFlight> = self

@@ -611,6 +611,10 @@ impl Hc {
     /// sends only for this interrupter, clearing `IMAN.IP` itself (xHCI 1.2
     /// §5.5.2.1); on a shared INTx line, `IP` says whether it is ours.
     pub(crate) fn filter(&self, message: bool) -> Filter {
+        // Asleep, or in the reset that ends it: another's on the line.
+        if self.dark.load(Ordering::Acquire) {
+            return Filter::Stray;
+        }
         let at = self.regs.interrupter(rt::IMAN);
         let iman = self.regs.mmio.read32(at);
         if iman == u32::MAX || (!message && iman & rt::IMAN_IP == 0) {
@@ -1179,6 +1183,9 @@ impl Hc {
             self.refusing.store(false, Ordering::SeqCst);
             let cmd = self.regs.op32(op::USBCMD);
             self.regs
+                .mmio
+                .write32(self.regs.interrupter(rt::IMAN), rt::IMAN_IP | rt::IMAN_IE);
+            self.regs
                 .set_op32(op::USBCMD, cmd | op::cmd::RUN | op::cmd::INTE);
             return Err(Errno::EIO);
         }
@@ -1202,12 +1209,13 @@ impl Hc {
         }
         // No command is under way, and nobody waits for one.
         let _ = self.cmd.lock().restart();
-        {
-            let mut ring = self.events.lock();
-            ring.restart();
+        self.events.lock().restart();
+        let started = self.start_controller(s, || {
+            was_reset();
+            // Its registers may be read again.
             self.dark.store(false, Ordering::Release);
-        }
-        if let Err(e) = self.start_controller(s, was_reset) {
+        });
+        if let Err(e) = started {
             let _ring = self.events.lock();
             self.dark.store(true, Ordering::Release);
             return Err(e);

@@ -134,11 +134,18 @@ pub trait Driver: Sized + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// The device did not come back: the driver fails what waits for it, and
-    /// is attached still.
+    /// The device did not come back: the driver has failed what waits for it
+    /// and touches no register again. It is attached still, its interrupt
+    /// handlers do not run, and only a detach follows.
     fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
         let _ = s;
         Ok(())
+    }
+
+    /// Instead of [`Driver::resume`], if the device, or what it is below, did
+    /// not come back: fails what waits for it, and touches no register.
+    fn lost(&self, s: &Sleepable) {
+        let _ = s;
     }
 
     /// Stops the hardware: no more DMA, interrupts masked at the device.
@@ -1848,6 +1855,7 @@ pub(crate) trait Bound: Send + Sync {
     fn rescan(&mut self, mgr: &'static Manager, s: &Sleepable) -> Result<(), Errno>;
     fn suspend(&self, s: &Sleepable) -> Result<(), Errno>;
     fn resume(&self, s: &Sleepable) -> Result<(), Errno>;
+    fn lost(&self, s: &Sleepable);
     /// Keeps the driver's interrupt handlers from running from now on, and
     /// waits for those that are; or lets them run again.
     fn quiet_handlers(&self, quiet: bool);
@@ -1909,6 +1917,11 @@ impl<D: Driver> Bound for Binding<D> {
     fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
         // SAFETY: as in `suspend`.
         unsafe { self.driver.expect("instance").as_ref() }.resume(s)
+    }
+
+    fn lost(&self, s: &Sleepable) {
+        // SAFETY: as in `suspend`.
+        unsafe { self.driver.expect("instance").as_ref() }.lost(s);
     }
 
     fn quiet_handlers(&self, quiet: bool) {

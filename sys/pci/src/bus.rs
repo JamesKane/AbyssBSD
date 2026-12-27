@@ -102,6 +102,9 @@ pub struct PciChild {
     pub(crate) saved: sync::SpinLock<Option<crate::power::Saved>>,
     /// Its registers may be lost, and are to be put back from `saved`.
     pub(crate) away: core::sync::atomic::AtomicBool,
+    /// It is being reset, or the link it is behind did not come back from
+    /// that: it is not to be asked for anything.
+    pub(crate) unlinked: core::sync::atomic::AtomicBool,
 }
 
 impl core::fmt::Debug for PciChild {
@@ -646,6 +649,7 @@ impl PciBus {
             vpd: sync::Once::new(),
             saved: sync::SpinLock::new(None),
             away: false.into(),
+            unlinked: false.into(),
         });
         // For one that is reset because it no longer answers.
         child.save();

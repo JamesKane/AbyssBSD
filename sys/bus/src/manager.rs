@@ -55,6 +55,8 @@ pub use devctl::DEFAULT_QUEUE as DEVCTL_DEFAULT_QUEUE;
 
 static TOPOLOGY: LockClass = LockClass::new("bus topology", 300);
 static CHANGING: LockClass = LockClass::new("bus change", 6);
+/// After [`CHANGING`], and before what a driver takes to resume.
+static RESETTING: LockClass = LockClass::new("bus reset", 7);
 
 struct Node {
     generation: u32,
@@ -117,6 +119,9 @@ struct Node {
     in_use: bool,
     /// Its driver has suspended (FreeBSD's `DF_SUSPENDED`).
     suspended: bool,
+    /// It did not come back from a suspend or a reset: until its driver
+    /// detaches, nothing is asked of it.
+    lost: bool,
     /// Since it attached, the instance of a device that depends on it was
     /// kept ([`crate::DetachReport::kept`]), with whatever of this one's
     /// grants it holds.
@@ -334,14 +339,18 @@ impl Topology {
 
     /// Whether node `index`, or one below it, does not let its driver go: the
     /// driver says so, or the kernel owns the device. (A bus's detach fails if
-    /// a child's does, `bus_generic_detach`.)
+    /// a child's does, `bus_generic_detach`.) One whose driver is at work, and
+    /// cannot be asked, counts as unwilling.
     fn refuses(&self, index: u32) -> bool {
         let mut stack = alloc::vec![index];
         while let Some(i) = stack.pop() {
             let Some(n) = self.nodes.get(i as usize).and_then(Option::as_ref) else {
                 continue;
             };
-            if n.adopted.is_some() || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err()) {
+            if n.adopted.is_some()
+                || n.in_use
+                || n.binding.as_ref().is_some_and(|b| b.may_detach().is_err())
+            {
                 return true;
             }
             stack.extend(&n.children);
@@ -365,8 +374,8 @@ impl Topology {
         };
         match n.state {
             // What an operation adds below it attaches once that is over, and
-            // nothing does below a suspended device.
-            NodeState::Attached if n.in_use || n.suspended => Supply::Pending,
+            // nothing does below a suspended device, or a lost one.
+            NodeState::Attached if n.in_use || n.suspended || n.lost => Supply::Pending,
             NodeState::Attached => Supply::Attached,
             NodeState::Failed(_) | NodeState::Gone => Supply::Settled,
             NodeState::NotPresent if n.driver.is_none() => Supply::Settled,
@@ -384,6 +393,9 @@ pub struct Manager {
     /// Held across a rescan, suspend, resume or reset, which are one at a
     /// time (FreeBSD holds `bus_topo_lock`).
     changing: Mutex<()>,
+    /// Held while a bus resets suspended devices, and to resume one for its
+    /// detach. Taken after `changing`.
+    resetting: Mutex<()>,
     /// The device a kernel dump needs to the end: shut down after every other
     /// (docs/kernel/dumps.md §6).
     shutdown_last: SpinLock<Option<DeviceId>>,
@@ -528,6 +540,7 @@ pub fn init(
         child_ops: None,
         in_use: false,
         suspended: false,
+        lost: false,
         lent_to_kept: false,
     }));
     topo.graph.add_node(0);
@@ -540,6 +553,7 @@ pub fn init(
             platform,
             topo: SxLock::new(&TOPOLOGY, topo),
             changing: Mutex::new(&CHANGING, ()),
+            resetting: Mutex::new(&RESETTING, ()),
             shutdown_last: SpinLock::new(None),
             jobs: SpinLock::new(VecDeque::new()),
             jobs_q: WaitQueue::new(),
@@ -778,6 +792,7 @@ impl Manager {
                 child_ops: None,
                 in_use: false,
                 suspended: false,
+                lost: false,
                 lent_to_kept: false,
             };
             if index as usize == t.nodes.len() {
@@ -858,6 +873,7 @@ impl Manager {
             child_ops: None,
             in_use: false,
             suspended: false,
+            lost: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -1025,6 +1041,7 @@ impl Manager {
             child_ops: o.child_ops,
             in_use: false,
             suspended: false,
+            lost: false,
             lent_to_kept: o.lent_to_kept,
         };
         if index as usize == t.nodes.len() {
@@ -1690,6 +1707,7 @@ impl Manager {
             child_ops: None,
             in_use: false,
             suspended: false,
+            lost: false,
             lent_to_kept: false,
         };
         let (index, generation) = match t.free.pop() {
@@ -2106,7 +2124,13 @@ impl Manager {
                 power: Vec::new(),
                 faults: faults.as_mut(),
             };
-            let result = (decl.attach)(&mut cx);
+            // One that was lost asleep has its registers again first
+            // (`pci_driver_added`).
+            let ops = self.child_ops(id, s);
+            let result = match ops.map_or(Ok(()), |o| o.power_on(s)) {
+                Ok(()) => (decl.attach)(&mut cx),
+                Err(_) => Err(AttachError::Device("the device did not come back")),
+            };
             (result, cx.running, cx.power)
         };
         if let Some(f) = faults {
@@ -2465,6 +2489,7 @@ impl Manager {
             let n = t.node_mut(id).expect("checked above");
             n.state = NodeState::Detaching(why);
             let binding = n.binding.take();
+            n.lost = false;
             // No consumer finds its providers from now on.
             let provides = core::mem::take(&mut n.provides);
             let sysctl = n.sysctl.take();

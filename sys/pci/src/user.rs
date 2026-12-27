@@ -278,21 +278,25 @@ pub fn getconf<T, E>(
 
 /// Reads `width` bytes at register `reg`, aligned to `width`, of `child`
 /// (`pci_read_config`, for `PCIOCREAD`): all-ones past the 4 KiB of
-/// configuration space, as FreeBSD's accessors answer.
+/// configuration space, as FreeBSD's accessors answer, and of a function
+/// that a reset has cut off.
 #[must_use]
 pub fn read_config(child: &PciChild, reg: u32, width: Width) -> u32 {
     match u16::try_from(reg) {
-        Ok(r) if r < 4096 => child.cfg.read_width(child.function.addr, r, width),
+        Ok(r) if r < 4096 && !child.is_cut_off() => {
+            child.cfg.read_width(child.function.addr, r, width)
+        }
         _ => u32::MAX,
     }
 }
 
 /// Writes `width` bytes at register `reg` of `child` (`pci_write_config`,
 /// for `PCIOCWRITE`), any register at all, as FreeBSD lets root; nothing
-/// past configuration space.
+/// past configuration space, or to a function that a reset has cut off.
 pub fn write_config(child: &PciChild, reg: u32, width: Width, v: u32) {
     if let Ok(r) = u16::try_from(reg)
         && r < 4096
+        && !child.is_cut_off()
     {
         child.cfg.write_width(child.function.addr, r, width, v);
     }

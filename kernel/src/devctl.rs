@@ -440,6 +440,7 @@ pub(crate) mod ktests {
             assert_eq!(ask(DEV_RESUME, "vtrnd0", 0), Err(Errno::EINVAL));
             assert_eq!(ask(DEV_RESCAN, "vtrnd0", 0), Err(Errno::ENODEV));
             assert_eq!(ask(DEV_RESET, "vtrnd0", 2), Err(Errno::EINVAL));
+            // Its bus resets nothing.
             assert_eq!(ask(DEV_RESET, "vtrnd0", 0), Err(Errno::ENXIO));
             assert_eq!(ask(DEV_DELETE, "vtrnd0", 0), Err(Errno::EBUSY));
             assert_eq!(ask(DEV_DELETE, &tname, 0), Err(Errno::EBUSY));
@@ -584,6 +585,68 @@ pub(crate) mod ktests {
     }
 
     ktest! {
+        /// What waits for a disk whose controller does not come back from a
+        /// suspend fails, and nothing more is asked of it until its driver
+        /// has detached and attached.
+        fn lost_disks_fail_their_requests() {
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            // Not `vtbd0`: the ESP on it is mounted.
+            let listed = || (storage::devstat::all().len() - 8) / abi::devstat::SIZE;
+            for (dev, disk) in [("vtblk1", "vtbd1"), ("nvme0", "nda0"), ("ahci0", "ada0")] {
+                let Some(d) = storage::find(disk) else { continue };
+                let Some((parent, id)) =
+                    crate::devices::find_named(m, &s, crate::devices::nexus(), dev)
+                else {
+                    continue;
+                };
+                // The PCI function: virtio's is the transport's.
+                let at = if dev == "vtblk1" { parent } else { id };
+                let name = m.nameunit(at, &s).unwrap();
+                let parts: [(u64, usize); 32] = core::array::from_fn(|i| (i as u64 * 4096, 4096));
+                let want = d.read_parts(&s, &parts).unwrap();
+                assert_eq!(ask(DEV_SUSPEND, &name), Ok(()), "{name}");
+                let pending = d.start_read_parts(&s, &parts);
+                pci::fault::lose_next_resume();
+                assert_eq!(ask(DEV_RESUME, &name), Err(Errno::ENXIO), "{name}");
+                assert!(d.finish_reads(&s, pending).is_err(), "{name}");
+                assert!(d.read_parts(&s, &parts).is_err(), "{name}");
+                assert_eq!(ask(DEV_SUSPEND, &name), Err(Errno::ENXIO), "{name}");
+                assert_eq!(ask(DEV_RESET, &name), Err(if dev == "nvme0" {
+                    Errno::ENXIO
+                } else {
+                    Errno::EOPNOTSUPP
+                }), "{name}");
+                drop(d);
+                // Without a driver it has no name but its place.
+                let Some(bus::Ident::Pci(_, a, _)) = m.ident(at, &s) else {
+                    panic!("{name} is not a PCI function");
+                };
+                let place = format!("pci{}:{}:{}:{}", a.domain, a.bus, a.slot, a.function);
+                assert_eq!(ask(DEV_DETACH, &place), Ok(()), "{name}");
+                assert_eq!(ask(DEV_ATTACH, &place), Ok(()), "{name}");
+                m.wait_idle(&s);
+                let mut back = None;
+                for _ in 0..100 {
+                    back = storage::find(disk);
+                    if back.is_some() {
+                        break;
+                    }
+                    m.sleep_ms(&s, 50);
+                }
+                let got = back.expect(disk).read_parts(&s, &parts).unwrap();
+                assert!(got == want, "{dev}");
+                // Nothing holds the disk that went.
+                assert_eq!(storage::devstat::num_devs() as usize, listed(), "{dev}");
+                kprintln!("ktest: {disk} was lost and is back");
+            }
+            let _ = m.take_events();
+        }
+    }
+
+    ktest! {
         /// A USB controller's devices are taken for unplugged when it is
         /// suspended, and found again when it resumes.
         fn suspended_usb_controller_finds_its_devices_again() {
@@ -599,21 +662,24 @@ pub(crate) mod ktests {
             // What is attached below it.
             let below = || {
                 m.wait_idle(&s);
-                let (mut n, mut todo) = (0, alloc::vec![xhci]);
+                let (mut names, mut todo) = (alloc::vec::Vec::new(), alloc::vec![xhci]);
                 while let Some(id) = todo.pop() {
-                    n += usize::from(m.state(id, &s) == Some(bus::NodeState::Attached));
+                    if m.state(id, &s) == Some(bus::NodeState::Attached) {
+                        names.extend(m.nameunit(id, &s));
+                    }
                     todo.extend(m.children(id, &s));
                 }
-                n
+                names.sort();
+                names
             };
             let before = below();
-            assert!(before > 2, "{before}");
+            assert!(before.len() > 2, "{before:?}");
             // It has no suspended state of its own.
             assert_eq!(ask(DEV_SUSPEND, "usbus0"), Err(Errno::EOPNOTSUPP));
             for _ in 0..3 {
                 assert_eq!(ask(DEV_SUSPEND, "xhci0"), Ok(()));
                 assert!(m.is_suspended(xhci, &s));
-                assert_eq!(below(), 1);
+                assert_eq!(below(), ["xhci0"]);
                 assert_eq!(ask(DEV_RESUME, "xhci0"), Ok(()));
                 for _ in 0..200 {
                     if below() == before {
@@ -623,8 +689,99 @@ pub(crate) mod ktests {
                 }
                 assert_eq!(below(), before);
             }
-            kprintln!("ktest: xhci0 has its {before} devices again");
+            kprintln!("ktest: xhci0 has its {} devices again", before.len());
             let _ = m.take_events();
+        }
+    }
+
+    ktest! {
+        /// `devctl reset` leaves the drivers attached: a disk under constant
+        /// writes and reads loses nothing over resets of its function, and of
+        /// the bus behind its port.
+        fn devctl_reset_under_load() {
+            use alloc::sync::Arc;
+            use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+            const BLOCK: usize = 16384;
+            let s = cx();
+            let m = bus::manager();
+            let d2 = open(&s, b"devctl2").unwrap();
+            let ask = |req: u32, name: &str| d2.ioctl(&s, req, &mut devreq(name, 0));
+            let find = |name: &str| crate::devices::find_named(m, &s, crate::devices::nexus(), name);
+            for (dev, disk) in [("nvme0", "nda0"), ("ahci0", "ada0"), ("vtblk0", "vtbd0")] {
+                let (Some(d), Some((above, id))) = (storage::find(disk), find(dev)) else {
+                    continue;
+                };
+                let quit = Arc::new(AtomicBool::new(false));
+                // Each writes its own blocks at the disk's end what they held,
+                // and a pattern of its own between.
+                let blocks = d.sectors() * u64::from(d.sector_size()) / BLOCK as u64;
+                let threads: alloc::vec::Vec<_> = (0..4u8)
+                    .map(|n| {
+                        let (d, quit) = (Arc::clone(&d), Arc::clone(&quit));
+                        let rounds = Arc::new(AtomicU32::new(0));
+                        let count = Arc::clone(&rounds);
+                        let t = sched::spawn("ktest-io", sched::Priority::KERNEL, move |s| {
+                            let at = (blocks - 1 - u64::from(n)) * BLOCK as u64;
+                            let old = d.read(s, at, BLOCK).unwrap();
+                            let mut i = 0u8;
+                            while !quit.load(Ordering::Acquire) {
+                                i = i.wrapping_add(1);
+                                let new = alloc::vec![i ^ n << 6; BLOCK];
+                                d.write(s, at, &new).unwrap();
+                                assert!(d.read(s, at, BLOCK).unwrap() == new, "{n}: {i}");
+                                count.fetch_add(1, Ordering::AcqRel);
+                            }
+                            d.write(s, at, &old).unwrap();
+                        })
+                        .unwrap();
+                        (t, rounds)
+                    })
+                    .collect();
+                // The function, by its driver's or its transport's name; then
+                // the bus it is on, where that is behind a port.
+                let function = if dev.starts_with("vt") { above } else { id };
+                let mut names = alloc::vec![m.nameunit(function, &s).unwrap()];
+                let bus = m.nameunit(m.parent(function, &s).unwrap(), &s).unwrap();
+                match ask(DEV_RESET, &bus) {
+                    Ok(()) => names.push(bus),
+                    // Not behind a port, or something on it stays awake.
+                    Err(e) => assert!(matches!(e, Errno::ENXIO | Errno::EOPNOTSUPP), "{bus}: {e:?}"),
+                }
+                let mut resets = 0;
+                for name in names {
+                    match ask(DEV_RESET, &name) {
+                        Ok(()) => {}
+                        // QEMU's controller has no reset.
+                        Err(Errno::EOPNOTSUPP) => {
+                            kprintln!("ktest: {name} has no reset");
+                            continue;
+                        }
+                        e => panic!("{name}: {e:?}"),
+                    }
+                    for _ in 0..8 {
+                        let before: alloc::vec::Vec<u32> =
+                            threads.iter().map(|t| t.1.load(Ordering::Acquire)).collect();
+                        assert_eq!(ask(DEV_RESET, &name), Ok(()), "{name}");
+                        assert!(m.state(id, &s) == Some(bus::NodeState::Attached));
+                        // Each goes on.
+                        for ((_, now), was) in threads.iter().zip(before) {
+                            for _ in 0..1000 {
+                                if now.load(Ordering::Acquire) > was {
+                                    break;
+                                }
+                                m.sleep_ms(&s, 5);
+                            }
+                            assert!(now.load(Ordering::Acquire) > was, "{name}: a writer hangs");
+                        }
+                        resets += 1;
+                    }
+                }
+                quit.store(true, Ordering::Release);
+                for (t, _) in threads {
+                    t.join(&s);
+                }
+                kprintln!("ktest: {disk} went on over {resets} resets");
+            }
         }
     }
 
@@ -656,6 +813,18 @@ pub(crate) mod ktests {
                     let events = m.take_events();
                     assert!(events.iter().any(|e| e.starts_with("-vtrnd0 at ")), "{events:?}");
                     assert!(events.iter().any(|e| e.starts_with("+vtrnd0 at ")), "{events:?}");
+                    assert_eq!(kept(), before, "{name}");
+                    let mut buf = [0u8; 32];
+                    assert_eq!(virtio_random::read(&s, &mut buf), Some(32));
+                }
+            }
+            // The same with the driver suspended instead.
+            for _ in 0..3 {
+                for name in [&bus_name, &m.nameunit(find().0, &s).unwrap()] {
+                    let _ = m.take_events();
+                    assert_eq!(ask(DEV_RESET, name, 0), Ok(()), "{name}");
+                    let events = m.take_events();
+                    assert!(!events.iter().any(|e| e.contains("vtrnd0 at ")), "{events:?}");
                     assert_eq!(kept(), before, "{name}");
                     let mut buf = [0u8; 32];
                     assert_eq!(virtio_random::read(&s, &mut buf), Some(32));

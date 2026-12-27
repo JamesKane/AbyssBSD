@@ -1274,14 +1274,18 @@ impl Controller {
 
     /// `nvme_ctrlr_resume`: a reset, after which what waited is sent. One
     /// that does not reset is failed.
-    fn wake(&self, s: &Sleepable) -> Result<(), ()> {
+    fn wake(&self, s: &Sleepable, answers: bool) -> Result<(), ()> {
         let _power = self.power.lock(s);
         if self.failed.load(Ordering::Acquire) {
             self.asleep.store(false, Ordering::Release);
         } else {
             let admin = self.admin.lock(s);
             self.watch.reset_wanted.store(false, Ordering::Release);
-            let r = self.hw_reset(s).map_err(|()| "it did not reset");
+            let r = if answers {
+                self.hw_reset(s).map_err(|()| "it did not reset")
+            } else {
+                Err("it did not come back")
+            };
             self.come_back(s, admin, r);
         }
         self.watch.settled.wake_all();
@@ -2242,7 +2246,11 @@ impl Driver for Nvme {
     }
 
     fn resume(&self, s: &Sleepable) -> Result<(), Errno> {
-        self.ctrl.wake(s).map_err(|()| Errno::EIO)
+        self.ctrl.wake(s, true).map_err(|()| Errno::EIO)
+    }
+
+    fn lost(&self, s: &Sleepable) {
+        let _ = self.ctrl.wake(s, false);
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {

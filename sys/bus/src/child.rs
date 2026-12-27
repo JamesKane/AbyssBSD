@@ -29,7 +29,8 @@ pub trait ChildOps: Send + Sync {
     }
 
     /// Undoes [`Self::power_off`], and has the device's registers as at
-    /// [`Self::suspending`], but for its driver's.
+    /// [`Self::suspending`], but for its driver's. Also before a driver
+    /// attaches, when there is usually nothing to undo.
     ///
     /// # Errors
     ///
@@ -40,8 +41,8 @@ pub trait ChildOps: Send + Sync {
     }
 
     /// Resets the device and all below it (`BUS_RESET_CHILD`), and has it as
-    /// before but for what its driver set. `quiet` stops the drivers of the
-    /// device and of all below it; an implementation calls it once it knows
+    /// before but for what its driver set. `quiet` detaches or suspends the
+    /// drivers of the device and of all below it; an implementation calls it once it knows
     /// that it can reset the device, and touches the device only if it
     /// succeeds. Nothing below the device is attached or resumed before this
     /// returns, with an error or not.

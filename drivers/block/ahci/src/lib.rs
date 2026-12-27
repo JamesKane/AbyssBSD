@@ -1178,6 +1178,11 @@ impl Driver for AhciCh {
         self.port.wake(s)
     }
 
+    fn lost(&self, s: &Sleepable) {
+        self.port.state.lock(s).power = Power::Lost;
+        self.port.kick(s);
+    }
+
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         let s = cx.sleepable();
         // CAM's device and bus first. Each taken in its own statement: no

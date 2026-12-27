@@ -484,7 +484,7 @@ impl Shared {
                 drop(g);
                 self.deliver(frames, &mut lro);
                 g = self.core.lock(s);
-                if !more {
+                if !more || self.state() != State::Running {
                     break;
                 }
                 // A full budget: service the rest masked, as above.

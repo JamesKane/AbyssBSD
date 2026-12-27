@@ -35,6 +35,7 @@ pub mod bus;
 pub mod caps;
 pub mod config;
 pub mod enumerate;
+pub mod fault;
 pub mod header;
 pub mod hostb;
 pub mod msi;

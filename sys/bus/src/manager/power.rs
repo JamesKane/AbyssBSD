@@ -73,10 +73,11 @@ impl Manager {
 
     /// Marks `id` suspended, unless something that depends on it is not, or
     /// is attaching or detaching. From here a detach below it waits for the
-    /// suspend to end, and resumes it ([`Self::wake`]).
+    /// suspend to end, and resumes it ([`Self::wake`]). A lost device is
+    /// `ENXIO`.
     fn begin_suspend(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
         let mut t = self.topo.write(s);
-        let n = t.node(id).ok_or(Errno::ENXIO)?;
+        let n = t.node(id).filter(|n| !n.lost).ok_or(Errno::ENXIO)?;
         let busy = n.children.iter().filter_map(|&c| t.id(c)).any(|c| {
             t.node(c)
                 .is_some_and(|n| matches!(n.state, NodeState::Attaching | NodeState::Detaching(_)))
@@ -99,8 +100,9 @@ impl Manager {
         }
     }
 
-    /// Suspends `id` and what depends on it. The caller holds `changing`.
-    pub(super) fn suspend(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
+    /// Suspends `id` and what depends on it, and gives those that were not
+    /// suspended already, in order. The caller holds `changing`.
+    pub(super) fn suspend(&self, id: DeviceId, s: &Sleepable) -> Result<Vec<DeviceId>, Errno> {
         self.wait_settled(id, s);
         let order: Vec<(DeviceId, bool)> = {
             let t = self.topo.read(s);
@@ -128,7 +130,7 @@ impl Manager {
         order: &[(DeviceId, bool)],
         detached: &mut Vec<DeviceId>,
         s: &Sleepable,
-    ) -> Result<(), Errno> {
+    ) -> Result<Vec<DeviceId>, Errno> {
         let mut done = Vec::new();
         for &(d, detaches) in order {
             let r = if detaches {
@@ -158,15 +160,20 @@ impl Manager {
                 }
             }
         }
-        Ok(())
+        Ok(done)
     }
 
     /// Resumes `id` and what depends on it, and reports the first that did
     /// not come back. The caller holds `changing`.
     pub(super) fn resume(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
         let order = self.topo.read(s).dependents_first(id);
+        self.resume_all(&order, s)
+    }
+
+    /// Resumes each device of `order`, the last first.
+    pub(super) fn resume_all(&self, order: &[DeviceId], s: &Sleepable) -> Result<(), Errno> {
         let mut result = Ok(());
-        for d in order.into_iter().rev() {
+        for &d in order.iter().rev() {
             result = result.and(self.resume_one(d, s));
         }
         result
@@ -201,18 +208,37 @@ impl Manager {
         })
     }
 
-    /// Resumes one device, if it is suspended. The driver is told even if
-    /// the device does not answer: it has work waiting to fail.
+    /// Resumes one device, if it is suspended. If it, or what it is below,
+    /// does not come back, its driver is told so, and it is lost.
     fn resume_one(&self, id: DeviceId, s: &Sleepable) -> Result<(), Errno> {
         let ops = self.child_ops(id, s);
         self.with_binding(id, s, |b| {
             if !self.is_suspended(id, s) {
                 return Ok(());
             }
-            let power = ops.as_ref().map_or(Ok(()), |o| o.power_on(s));
-            b.quiet_handlers(false);
-            let r = power.and(b.resume(s));
-            self.end_suspend(id, s);
+            let power = if self.parent_lost(id, s) {
+                Err(Errno::ENXIO)
+            } else {
+                ops.as_ref().map_or(Ok(()), |o| o.power_on(s))
+            };
+            let r = match power {
+                Ok(()) => {
+                    b.quiet_handlers(false);
+                    let r = b.resume(s);
+                    if r.is_err() {
+                        b.quiet_handlers(true);
+                    }
+                    r
+                }
+                e => {
+                    b.lost(s);
+                    e
+                }
+            };
+            if let Some(n) = self.topo.write(s).node_mut(id) {
+                n.suspended = false;
+                n.lost = r.is_err();
+            }
             if let Err(e) = r {
                 let name = self.nameunit(id, s).unwrap_or_default();
                 self.platform
@@ -221,6 +247,12 @@ impl Manager {
             r
         })
         .unwrap_or(Ok(()))
+    }
+
+    fn parent_lost(&self, id: DeviceId, s: &Sleepable) -> bool {
+        let t = self.topo.read(s);
+        let parent = t.node(id).and_then(|n| n.parent).and_then(|p| t.id(p));
+        parent.and_then(|p| t.node(p)).is_some_and(|n| n.lost)
     }
 
     /// `id` and what it is below, from the top down, that are suspended.
@@ -246,6 +278,11 @@ impl Manager {
 
     /// Resumes `id`, and before it what it is below, for its detach.
     pub(super) fn wake(&self, id: DeviceId, s: &Sleepable) {
+        if self.suspended_above(id, s).is_empty() {
+            return;
+        }
+        // Not in the middle of a reset.
+        let _reset = self.resetting.lock(s);
         for d in self.suspended_above(id, s) {
             let _ = self.resume_one(d, s);
         }

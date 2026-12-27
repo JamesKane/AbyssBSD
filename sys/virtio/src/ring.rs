@@ -440,7 +440,7 @@ impl Virtqueue {
     /// See [`Ring::has_used`].
     #[must_use]
     pub fn has_used(&self) -> bool {
-        self.ring.has_used()
+        !self.asleep && self.ring.has_used()
     }
 
     /// See [`Ring::pop`].
@@ -452,8 +452,10 @@ impl Virtqueue {
     }
 
     /// See [`Ring::rearm`].
+    ///
+    /// Asleep, there is nothing to take, whatever the ring says.
     pub fn rearm(&self) -> bool {
-        self.ring.rearm()
+        self.asleep || self.ring.rearm()
     }
 
     /// See [`Ring::set_interrupts`].

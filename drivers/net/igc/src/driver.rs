@@ -367,7 +367,7 @@ impl Shared {
                 drop(g);
                 self.deliver(frames);
                 g = self.core.lock(s);
-                if !more {
+                if !more || self.state() != State::Running {
                     break;
                 }
                 self.chip.mask();

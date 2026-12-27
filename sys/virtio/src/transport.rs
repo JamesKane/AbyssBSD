@@ -252,8 +252,20 @@ impl VirtioDevice {
     }
 
     /// Resets the device: it stops using every queue and forgets the
-    /// features and vectors set.
+    /// features and vectors set. Asleep, it has been reset, and may be gone.
     pub fn reset(&self) {
+        if *self.awake.lock() {
+            self.reset_now();
+        }
+    }
+
+    /// Whether it has done what [`Self::reset`] asked: it uses no memory.
+    #[must_use]
+    pub fn has_reset(&self) -> bool {
+        !*self.awake.lock() || self.status() == 0
+    }
+
+    fn reset_now(&self) {
         self.set_status(0);
         // A modern device may take a while; reading 0 says it is done
         // (§4.1.4.3.2). A legacy device resets at once.
@@ -562,7 +574,7 @@ impl VirtioDevice {
     /// are suspended first ([`Virtqueue::suspend`]).
     pub fn suspend(&self) {
         *self.awake.lock() = false;
-        self.reset();
+        self.reset_now();
     }
 
     /// Negotiates again the `features` in effect before

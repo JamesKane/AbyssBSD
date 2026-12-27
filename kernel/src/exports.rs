@@ -71,6 +71,7 @@ pub(crate) fn keep() {
         drm::syncobj::SyncObj::fence,
         drm::syncobj::SyncObj::find,
         drm::syncobj::SyncObj::set,
+        irq::Installed::drain,
         irq::Installed::remove,
         sysctl::Tree::add_node,
         sysctl::Tree::add_value,

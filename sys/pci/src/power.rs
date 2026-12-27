@@ -239,6 +239,33 @@ impl PciChild {
         pause(POLL_MS);
     }
 
+    /// Whether a reset under way, or one that failed, keeps it from answering.
+    pub(crate) fn is_cut_off(&self) -> bool {
+        self.unlinked.load(Ordering::Relaxed)
+    }
+
+    /// [`bus::ChildOps::power_off`], its registers kept.
+    pub(crate) fn put_to_sleep(&self, pause: Pause<'_>) {
+        crate::msi::sleep(self.function.addr);
+        self.away.store(true, Ordering::Relaxed);
+        if !self.is_bridge() {
+            self.set_power(false, pause);
+        }
+    }
+
+    /// [`bus::ChildOps::power_on`].
+    pub(crate) fn wake_up(&self, pause: Pause<'_>) -> Result<(), Errno> {
+        if self.away.load(Ordering::Relaxed) {
+            if self.is_cut_off() || crate::fault::take_lost() {
+                return Err(Errno::ENXIO);
+            }
+            self.set_power(true, pause);
+            self.wait_ready(pause)?;
+            self.restore();
+        }
+        Ok(())
+    }
+
     fn has_flr(&self) -> bool {
         let i = &self.function.header.ident;
         let listed = |l: &[(u16, u16)]| l.contains(&(i.vendor, i.device));
@@ -334,7 +361,7 @@ fn behind(domain: u32, buses: (u8, u8)) -> Vec<Arc<PciChild>> {
 ///
 /// `reset`'s, with nothing put back below what it failed to bring up; else
 /// `ETIMEDOUT` if one did not answer again.
-fn around(
+pub(crate) fn around(
     functions: &[Arc<PciChild>],
     pause: Pause<'_>,
     reset: impl FnOnce() -> Result<(), Errno>,
@@ -342,11 +369,23 @@ fn around(
     for f in functions {
         f.put_away();
     }
-    reset()?;
+    for f in functions {
+        f.unlinked.store(true, Ordering::Relaxed);
+    }
+    let r = reset();
+    for f in functions {
+        f.unlinked.store(r.is_err(), Ordering::Relaxed);
+    }
+    r?;
     let mut result = Ok(());
     for f in functions {
         match f.wait_ready(pause) {
-            Ok(()) => f.restore(),
+            Ok(()) => {
+                // Only what was asleep and kept its state through the reset
+                // is not on.
+                f.set_power(true, pause);
+                f.restore();
+            }
             e => result = result.and(e),
         }
     }
@@ -355,6 +394,8 @@ fn around(
 
 impl bus::ChildOps for PciChild {
     fn suspending(&self) {
+        // Its driver works with it.
+        self.unlinked.store(false, Ordering::Relaxed);
         self.save();
     }
 
@@ -362,23 +403,13 @@ impl bus::ChildOps for PciChild {
     /// without a driver behind it can still be asked for their registers,
     /// which not every machine survives if nothing answers.
     fn power_off(&self, s: &Sleepable) {
-        crate::msi::sleep(self.function.addr);
-        self.away.store(true, Ordering::Relaxed);
-        if !self.is_bridge() {
-            self.set_power(false, &pause(s));
-        }
+        self.put_to_sleep(&pause(s));
     }
 
     /// `pci_resume_child`. One that a reset of what is above it brought back
     /// already is as it should be.
     fn power_on(&self, s: &Sleepable) -> Result<(), Errno> {
-        if self.away.load(Ordering::Relaxed) {
-            let pause = pause(s);
-            self.set_power(true, &pause);
-            self.wait_ready(&pause)?;
-            self.restore();
-        }
-        Ok(())
+        self.wake_up(&pause(s))
     }
 
     fn present(&self) -> bool {

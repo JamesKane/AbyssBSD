@@ -512,6 +512,7 @@ fn drivers_write_only_device_registers() {
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
         away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -831,6 +832,7 @@ fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild 
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
         away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -1158,6 +1160,7 @@ fn child_on(
         vpd: sync::Once::new(),
         saved: sync::SpinLock::new(None),
         away: false.into(),
+        unlinked: false.into(),
         cfg,
         function,
         bus: Arc::new(PciBusData {
@@ -1398,6 +1401,55 @@ fn a_reset_function_gets_its_registers_back() {
         // One that never answers again.
         cfg.silent.store(u32::MAX, Relaxed);
         assert_eq!(child.reset_alone(&pause), Err(abi::errno::Errno::ETIMEDOUT));
+    }
+}
+
+/// A function asleep comes out of a reset, its own or one of what is above
+/// it, awake and as it was; and is left alone if that did not end.
+#[test]
+fn a_sleeping_function_is_reset() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let pause = |_| {};
+    for (flr, keeps) in [(true, true), (true, false), (false, false), (false, true)] {
+        let cfg = Resets::new(flr, keeps);
+        let child = alloc::sync::Arc::new(cfg.child());
+        let a = child.function.addr;
+        cfg.write32(a, 0x10, 0xfe00_0000);
+        cfg.write16(a, COMMAND, 0x0406);
+        let before = *cfg.regs.lock().unwrap();
+        let sleep = || {
+            child.save();
+            child.put_to_sleep(&pause);
+            assert_eq!(child.read16(0x84) & 3, 3);
+        };
+        if child.can_reset() {
+            sleep();
+            assert_eq!(child.reset_alone(&pause), Ok(()));
+            child.restore();
+            assert_eq!(*cfg.regs.lock().unwrap(), before);
+            // Nothing is left to do for its resume.
+            cfg.write16(a, COMMAND, 0x0400);
+            assert_eq!(child.wake_up(&pause), Ok(()));
+            assert_eq!(child.read16(COMMAND), 0x0400);
+            cfg.write16(a, COMMAND, 0x0406);
+        }
+        // What is above it is reset, and it only wakes.
+        let below = [alloc::sync::Arc::clone(&child)];
+        sleep();
+        assert_eq!(crate::power::around(&below, &pause, || Ok(())), Ok(()));
+        assert_eq!(*cfg.regs.lock().unwrap(), before);
+        // The link did not come back.
+        sleep();
+        let asleep = *cfg.regs.lock().unwrap();
+        let resets = cfg.count.load(Relaxed);
+        let lost = Err(abi::errno::Errno::ETIMEDOUT);
+        assert_eq!(crate::power::around(&below, &pause, || lost), lost);
+        assert_eq!(child.wake_up(&pause), Err(abi::errno::Errno::ENXIO));
+        assert_eq!(*cfg.regs.lock().unwrap(), asleep);
+        assert_eq!(cfg.count.load(Relaxed), resets);
+        // A later one brings it.
+        assert_eq!(crate::power::around(&below, &pause, || Ok(())), Ok(()));
+        assert_eq!(*cfg.regs.lock().unwrap(), before);
     }
 }
 
