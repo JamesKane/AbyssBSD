@@ -7,9 +7,13 @@
 //! (unit N is the CPU's), and that device publishes, as FreeBSD's does:
 //!
 //! - `dev.cpu.N.freq`: the current frequency in MHz. Writing it sets every
-//!   `cpufreq` device to its level nearest the value, at user priority
-//!   (`cpufreq_curr_sysctl`: all CPUs, for the MP systems that need it).
-//!   `powerd(8)` drives the system through `dev.cpu.0.freq`.
+//!   `cpufreq` device, at user priority (`cpufreq_curr_sysctl`: all CPUs, for
+//!   the MP systems that need it): those with CPU N's levels to the one
+//!   nearest the value, and those with others to the one nearest the same
+//!   share of their highest ([`share`]). FreeBSD takes the value itself for
+//!   both, so that `powerd(8)`, which drives the system through
+//!   `dev.cpu.0.freq`, holds faster cores below their highest level where
+//!   CPU 0 is a slow one.
 //! - `dev.cpu.N.freq_levels`: the levels, `freq/power` pairs, highest
 //!   first.
 //! - `dev.cpufreq.N.freq_driver`: the driver behind it.
@@ -189,6 +193,22 @@ pub fn nearest(settings: &[Setting], freq: i32) -> Option<i32> {
     best.map(|(f, _)| f)
 }
 
+/// What `freq` MHz, asked of a device with the levels `asked`, is for one with
+/// `levels`: the same where the levels are the same, else the same share of
+/// its highest frequency.
+#[must_use]
+pub fn share(asked: &[Setting], levels: &[Setting], freq: i32) -> i32 {
+    let same =
+        asked.len() == levels.len() && asked.iter().zip(levels).all(|(a, b)| a.freq == b.freq);
+    match (asked.first(), levels.first()) {
+        (Some(a), Some(b)) if !same && a.freq > 0 => {
+            let f = i64::from(freq) * i64::from(b.freq) / i64::from(a.freq);
+            i32::try_from(f).unwrap_or(if f < 0 { i32::MIN } else { i32::MAX })
+        }
+        _ => freq,
+    }
+}
+
 /// The `freq/power` list of `dev.cpu.N.freq_levels` and a driver's
 /// `freq_settings`: `0` when there are none.
 #[must_use]
@@ -319,18 +339,29 @@ pub fn all() -> Vec<Arc<Cpufreq>> {
     DEVICES.lock().clone()
 }
 
-/// Sets every device to its level nearest `freq` MHz at `priority`, as a
-/// write of `dev.cpu.N.freq` does. Returns the last error.
+/// Sets every device to its level nearest `freq` MHz at `priority`. Returns
+/// the last error.
 ///
 /// # Errors
 ///
 /// As [`Cpufreq::set`].
 pub fn set_all(s: &Sleepable, freq: i32, priority: i32) -> Result<(), Errno> {
+    set_each(s, priority, |_| freq)
+}
+
+/// Sets every device as a write of `freq` to the `dev.cpu.N.freq` of the
+/// device with the levels `asked` does ([`share`]).
+fn set_shares(s: &Sleepable, asked: &[Setting], freq: i32) -> Result<(), Errno> {
+    set_each(s, PRIO_USER, |levels| share(asked, levels, freq))
+}
+
+/// Sets each device to its level nearest what `want` makes of its levels.
+fn set_each(s: &Sleepable, priority: i32, want: impl Fn(&[Setting]) -> i32) -> Result<(), Errno> {
     let mut r = Ok(());
     for c in all() {
         if c.info_only() {
             r = Err(Errno::EOPNOTSUPP);
-        } else if let Some(f) = nearest(c.levels(), freq) {
+        } else if let Some(f) = nearest(c.levels(), want(c.levels())) {
             r = c.set(s, Target::Level(f), priority);
         }
     }
@@ -454,7 +485,7 @@ impl Driver for CpufreqDevice {
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             add_globals(t);
             if let Some(cpu) = bus::device_node(t, "cpu", cf.cpu) {
-                let rd = Arc::clone(&cf);
+                let (rd, wr) = (Arc::clone(&cf), Arc::clone(&cf));
                 if cf.info_only() {
                     // Measured on its CPU at each read; nothing to set.
                     if let Ok(n) = t.add_query(
@@ -487,7 +518,7 @@ impl Driver for CpufreqDevice {
                         // (the syscall path), after the kernel drops the
                         // tree's lock.
                         let s = unsafe { Sleepable::assume() };
-                        set_all(&s, f, PRIO_USER)
+                        set_shares(&s, wr.levels(), f)
                     }),
                 ) {
                     nodes.push(n);
@@ -611,5 +642,62 @@ mod tests {
         assert_eq!(nearest(&[], 1000), None);
         assert_eq!(levels_string(&l[..2]), "2600/-1 2500/-1");
         assert_eq!(levels_string(&[]), "0");
+    }
+
+    /// What a write of `freq` to a CPU of the group `asked` sets each group to.
+    fn written(groups: &[Vec<Setting>], asked: usize, freq: i32) -> Vec<i32> {
+        groups
+            .iter()
+            .map(|g| nearest(g, share(&groups[asked], g, freq)).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn groups_of_other_cores_get_the_same_share_of_their_own_highest() {
+        // The Radxa Dragon Q8B's small and big cores (dev.cpu.0 and .4).
+        let q8b = [
+            levels(&[
+                2438, 2342, 2227, 2112, 1996, 1881, 1785, 1670, 1555, 1440, 1324, 1209, 1113, 1017,
+                902, 806, 691, 595, 499, 403, 300,
+            ]),
+            levels(&[
+                2995, 2899, 2803, 2688, 2592, 2496, 2400, 2284, 2169, 2073, 1977, 1862, 1747, 1632,
+                1516, 1401, 1286, 1171, 1056, 940, 825,
+            ]),
+        ];
+        assert_eq!(written(&q8b, 0, 2438), [2438, 2995]);
+        assert_eq!(written(&q8b, 0, 1209), [1209, 1516]);
+        assert_eq!(written(&q8b, 0, 300), [300, 825]);
+        assert_eq!(written(&q8b, 1, 2995), [2438, 2995]);
+        // Every step of the one is some step of the other, never a slower one for a faster.
+        let big: Vec<i32> = q8b[0].iter().map(|l| written(&q8b, 0, l.freq)[1]).collect();
+        assert!(big.is_sorted_by(|a, b| a >= b));
+
+        // The Orange Pi 6 Plus: 100 MHz apart, from five highest levels to 800.
+        let opi: Vec<_> = [2600, 1800, 2300, 2200, 2500]
+            .iter()
+            .map(|&top| levels(&(8..=top / 100).rev().map(|f| f * 100).collect::<Vec<_>>()))
+            .collect();
+        for asked in 0..opi.len() {
+            // Asking any group for its highest gives each its own.
+            let top = opi[asked][0].freq;
+            assert_eq!(written(&opi, asked, top), [2600, 1800, 2300, 2200, 2500]);
+        }
+        assert_eq!(written(&opi, 0, 800), [800; 5]);
+    }
+
+    #[test]
+    fn groups_with_the_same_levels_get_the_value_itself() {
+        let l = levels(&[4700, 3000, 545]);
+        for f in [i32::MIN, 0, 1, 2999, 4701, i32::MAX] {
+            assert_eq!(share(&l, &l, f), f);
+        }
+        // Nothing to take a share of.
+        assert_eq!(share(&[], &l, 3000), 3000);
+        assert_eq!(share(&l, &[], 3000), 3000);
+        // Out of range either way, and no overflow.
+        let slow = levels(&[1000]);
+        assert_eq!(share(&slow, &l, i32::MAX), i32::MAX);
+        assert_eq!(share(&slow, &l, i32::MIN), i32::MIN);
     }
 }
