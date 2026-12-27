@@ -267,7 +267,6 @@ impl Kind {
 /// One entry.
 pub struct Stat {
     slot: usize,
-    listed: bool,
     state: SpinLock<Devstat>,
 }
 
@@ -303,11 +302,10 @@ fn alloc_slot() -> Option<usize> {
 }
 
 impl Stat {
-    fn new(d: Devstat, listed: bool) -> Option<Arc<Self>> {
+    fn new(d: Devstat) -> Option<Arc<Self>> {
         let slot = alloc_slot()?;
         let s = Arc::new(Self {
             slot,
-            listed,
             state: SpinLock::new(d),
         });
         s.store_all(&d);
@@ -318,16 +316,13 @@ impl Stat {
     /// A GEOM provider's entry (`g_new_providerf`: unit -1, its `id`).
     #[must_use]
     pub fn provider(id: u64) -> Option<Arc<Self>> {
-        Self::new(
-            Devstat {
-                allocated: 1,
-                unit_number: -1,
-                id,
-                creation_time: Bintime::from_ns(now()),
-                ..Devstat::default()
-            },
-            false,
-        )
+        Self::new(Devstat {
+            allocated: 1,
+            unit_number: -1,
+            id,
+            creation_time: Bintime::from_ns(now()),
+            ..Devstat::default()
+        })
     }
 
     /// A device's entry in the list (`devstat_new_entry` with a unit),
@@ -343,23 +338,22 @@ impl Stat {
             b.next_number += 1;
             n
         };
-        let s = Self::new(
-            Devstat {
-                allocated: 1,
-                device_number: number,
-                device_name,
-                unit_number: i32::try_from(unit).unwrap_or(i32::MAX),
-                block_size: kind.block_size.unwrap_or(block_size),
-                flags: kind.flags,
-                device_type: kind.device_type,
-                priority: kind.priority,
-                creation_time: Bintime::from_ns(now()),
-                ..Devstat::default()
-            },
-            true,
-        )?;
-        LIST.lock().push(Arc::clone(&s));
+        let s = Self::new(Devstat {
+            allocated: 1,
+            device_number: number,
+            device_name,
+            unit_number: i32::try_from(unit).unwrap_or(i32::MAX),
+            block_size: kind.block_size.unwrap_or(block_size),
+            flags: kind.flags,
+            device_type: kind.device_type,
+            priority: kind.priority,
+            creation_time: Bintime::from_ns(now()),
+            ..Devstat::default()
+        })?;
+        let mut list = LIST.lock();
+        list.push(Arc::clone(&s));
         NUM_DEVS.fetch_add(1, Ordering::Relaxed);
+        drop(list);
         Some(s)
     }
 
@@ -463,17 +457,21 @@ impl Drop for Stat {
         let zero = Devstat::default();
         self.store_all(&zero);
         BOOK.lock().used[self.slot] = false;
-        if self.listed {
-            NUM_DEVS.fetch_sub(1, Ordering::Relaxed);
-        }
         GENERATION.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-/// Removes a device's entry from the list; it goes when the last request
-/// holding it ends.
+/// Removes a device's entry from the list, and from the count
+/// (`devstat_remove_entry`); its memory goes with the last that holds it, a
+/// request or whoever has the disk open.
 pub fn unlist(s: &Arc<Stat>) {
-    LIST.lock().retain(|e| !Arc::ptr_eq(e, s));
+    let mut list = LIST.lock();
+    let had = list.len();
+    list.retain(|e| !Arc::ptr_eq(e, s));
+    if list.len() < had {
+        NUM_DEVS.fetch_sub(1, Ordering::Relaxed);
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// The entries on a request's path, ended together when it completes.
