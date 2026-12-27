@@ -47,8 +47,8 @@ Wi-Fi/Bluetooth (M.2 E-key slot; PCIe root ports 5, 6) and camera (`camss@ac5a00
   I/O-voltage requests in `PWRCTL_STATUS` (`+0x240`) after power-control, reset and host-control-2 writes and stalls
   until cleared (`+0x248`) and acknowledged (`+0x24c`): poll after those writes.
 - UEFI leaves clocks (GCC `0x14004`, `0x14008`) and rails on at 3 V: no regulator control, no 1.8 V, no UHS.
-- Card detect is TLMM GPIO 131, active low; its interrupt on both edges handles swaps (one reinsertion of three found no
-  card, probably bounce; detach/attach recovers).
+- Card detect is TLMM GPIO 131, active low; its interrupt on both edges handles swaps. The switch closes before the card
+  is fully seated: such a card is noticed but not identified, and has to be put in again.
 - Capabilities `0x3629c8b2`: ADMA2 but no SDMA. **Forcing SDMA hangs the SoC at boot.** ADMA2 with 32-bit descriptors
   and a bounce buffer below 4 GB: 24 MB/s at 50 MHz × 4.
 - UEFI puts SD's apps-SMMU stream `0x4e0` (SMR 2) in context bank 2 with translation off: DMA addresses are physical.
