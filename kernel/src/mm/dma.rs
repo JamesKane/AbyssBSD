@@ -131,6 +131,17 @@ unsafe impl DmaMemory for KernelDma {
         Some(pfn?.addr().get())
     }
 
+    fn to_spare(&self, bytes: u64, align: u64) -> bool {
+        let class = super::pageout::kernel_class();
+        order_for(bytes, align).is_some_and(|order| {
+            super::thresholds().allows(super::free_count(), class, order.pages())
+        })
+    }
+
+    fn reclaim(&self, bytes: u64, align: u64, tries: u32) -> bool {
+        order_for(bytes, align).is_some_and(|order| super::reclaim_for_block(order, tries))
+    }
+
     unsafe fn free(&self, pa: u64, bytes: u64) {
         // The same order `alloc` chose (alignment only ever raised it to
         // at least the size, which `for_bytes` of the size reproduces when

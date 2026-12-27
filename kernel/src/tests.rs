@@ -8902,6 +8902,80 @@ mod user_memory {
         }
     }
 
+    /// With two files read by turns filling memory, a driver still gets its
+    /// blocks, up to 1 MiB, and a controller comes back after a detach.
+    fn blocks_while_files_fill_memory(s: &sched::Sleepable, disk: &str, ram_mib: u64) {
+        let fill = alloc::format!(
+            "mount -t ufs {disk} /mnt || exit 1; \
+             dd if=/dev/zero of=/mnt/a bs=1m count={ram_mib} 2>/dev/null || exit 2; \
+             dd if=/dev/zero of=/mnt/b bs=1m count={ram_mib} 2>/dev/null || exit 3; sync; \
+             dd if=/mnt/a of=/dev/null bs=16k 2>/dev/null & \
+             dd if=/mnt/b of=/dev/null bs=16k 2>/dev/null || exit 4; wait; exit 7"
+        );
+        assert_eq!(rescue(s, &fill), crate::proc::Exit::Code(7));
+        let largest = || {
+            let mut out = alloc::string::String::new();
+            crate::mm::blocks::free(&mut out);
+            out
+        };
+        kprintln!("lowmem: files fill memory:{}", largest());
+        let tag = vm::dma::DmaTag::new(
+            &crate::mm::dma::KERNEL_DMA,
+            vm::dma::DmaConstraints::UNLIMITED,
+            crate::mm::dma::top_of_ram(),
+        );
+        for kib in [16, 64, 256, 1024] {
+            let blocks: alloc::vec::Vec<_> = (0..4)
+                .map(|n| {
+                    tag.coherent::<u8>(kib << 10)
+                        .unwrap_or_else(|e| panic!("block {n} of {kib} KiB: {e:?}"))
+                })
+                .collect();
+            drop(blocks);
+        }
+        // Held together, more than is free: the files' pages must go for them.
+        let blocks: alloc::vec::Vec<_> = (0..256)
+            .map_while(|_| tag.coherent::<u8>(64 << 10).ok())
+            .collect();
+        kprintln!("lowmem: {} of 256 blocks of 64 KiB", blocks.len());
+        assert_eq!(blocks.len(), 256);
+        drop(blocks);
+        let mut failures = alloc::string::String::new();
+        crate::mm::blocks::failures(&mut failures);
+        assert!(
+            failures.contains("\ndevice 64K: "),
+            "every block was free: {failures}"
+        );
+        // Of the largest, as many as the files' pages leave in a row.
+        let large: alloc::vec::Vec<_> = (0..16)
+            .map_while(|_| tag.coherent::<u8>(1 << 20).ok())
+            .collect();
+        kprintln!("lowmem: {} of 16 blocks of 1 MiB", large.len());
+        drop(large);
+        let m = bus::manager();
+        for name in ["xhci0", "nvme0"] {
+            let Some((_, node)) = super::find_named(m, s, crate::devices::nexus(), name) else {
+                kprintln!("lowmem: no {name}");
+                continue;
+            };
+            for _ in 0..3 {
+                m.detach(node, bus::DetachReason::Requested, s)
+                    .unwrap_or_else(|e| panic!("{name} detach: {e:?}"));
+                m.probe_and_attach(node, s)
+                    .unwrap_or_else(|e| panic!("{name} attach: {e:?}"));
+                m.wait_idle(s);
+            }
+        }
+        let _ = m.take_events();
+        let mut failures = alloc::string::String::new();
+        crate::mm::blocks::failures(&mut failures);
+        kprintln!("lowmem: drivers' blocks found; first tries that found none:{failures}");
+        assert_eq!(
+            rescue(s, "umount /mnt || exit 6; exit 7"),
+            crate::proc::Exit::Code(7)
+        );
+    }
+
     /// The low-memory cases' disk (`xtask`'s `LOWMEM_DISK`), which tells
     /// it apart.
     const LOWMEM_DISK: u64 = 1536 << 20;
@@ -8984,6 +9058,7 @@ mod user_memory {
             let target = crate::mm::thresholds().free_target;
             kprintln!("lowmem: {free} pages free at the kill, of a target of {target}");
             assert!(free <= target, "{free} pages were free, {target} are enough");
+            blocks_while_files_fill_memory(&s, &alloc::format!("/dev/{}", disk.name()), ram_mib);
         }
     }
 

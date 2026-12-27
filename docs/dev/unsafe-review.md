@@ -616,6 +616,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Test: a fake `DmaMemory`, a bump allocator over a leaked arena whose allocations are disjoint and never reused.
 
 ### sys/vm/src/dma.rs
+- `reclaim` and `to_spare` hand out nothing: that a block is exclusive rests on `alloc` and `alloc_within` alone. `coherent` and `DmaPool::new` may reclaim, and so sleep where their caller may, with no lock of the pool's held; bounce pages never do.
 - `DmaMemory` (unsafe trait): `alloc` gives exclusive, mapped, contiguous memory below `below`; `alloc_within` the same at or above `above` (its default refuses a floor it cannot honour). `virt`/`phys` translate within it, and `free` takes what either returned. Every allocation of a translated tag (`coherent`, bounce pages, pool chunks) asks for the domain's floor.
 - `FixedWindow::map` maps one physically contiguous run wholly inside the window, checked without overflow; `new` is checked.
 - `DmaCoherent`: `n` elements in `bytes` of zeroed memory (size computed with checked arithmetic), page-aligned base, accesses index- or offset-checked and volatile; freed, after the IOMMU unmap, at drop.
@@ -632,6 +633,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Memory is freed or counted outside the phase's spin lock.
 
 ### sys/vm/src/dma/tests.rs
+- `Short` hands out zeroed `std` allocations at their own addresses and frees them with the same size and an alignment of 4096. It does not look at `below`: only tags without a limit, asking for a page's alignment, may get memory from it.
 - Tests: fake `DmaMemory` over a leaked arena with a page bitmap; buffers and bounce pages are arena bytes the test reserved. `alloc_within` hands out arena pages inside the window; `NoFloor` hands out nothing. The owners are the tests' own, with no device; `Counted` passes on arena ranges, so moving or leaking it moves nothing. A test writes as the device would into the bounce page of a mapping it holds.
 
 ### sys/vm/src/map/tests.rs
@@ -841,6 +843,7 @@ None is known to be a memory error that current code can reach unless stated.
 - The `unsafe` code is the tests': the words are of blocks the test allocated, used only as atomics until the workers are joined.
 
 ### kernel/src/mm/dma.rs
+- `reclaim` is called with neither `PHYS` nor `UNCACHED` held, and sleeps only where `pageout::may_wait` allows.
 - `DmaMemory`: blocks are buddy blocks, exclusive until freed, reached through the
   DMAP; `free` recomputes the order from the size, which is right because `vm::dma` always passes a
   size that is a multiple of the alignment, and the buddy

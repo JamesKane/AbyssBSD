@@ -7,7 +7,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::*;
@@ -937,4 +937,90 @@ fn few_mapped_bytes_across_a_page_boundary_are_two_ranges() {
     // Memory in the direct map is in a row wherever it begins.
     let plain = core::ptr::without_provenance::<u8>(0x2_0E00);
     assert_eq!(ranges(plain, 1536), [(0x2_0E00, 1536)]);
+}
+
+/// Memory with no block until it was reclaimed from `needs` times.
+struct Short {
+    needs: AtomicUsize,
+    asked: AtomicUsize,
+    /// Blocks there are, and none to spare for keeping.
+    low: bool,
+}
+
+// SAFETY: blocks come from `std`'s allocator, zeroed and page-aligned, at their own addresses, for
+// tags that reach any (`below` is not looked at) and ask for no more than a page's alignment.
+unsafe impl DmaMemory for Short {
+    fn alloc(&self, bytes: u64, align: u64, _below: u64) -> Option<u64> {
+        if self.needs.load(Ordering::Relaxed) > 0 {
+            return None;
+        }
+        let l = std::alloc::Layout::from_size_align(bytes as usize, align as usize).unwrap();
+        // SAFETY: a size over zero.
+        Some(unsafe { std::alloc::alloc_zeroed(l) } as u64)
+    }
+    fn to_spare(&self, _bytes: u64, _align: u64) -> bool {
+        !self.low
+    }
+    fn reclaim(&self, _bytes: u64, _align: u64, tries: u32) -> bool {
+        assert_eq!(self.asked.fetch_add(1, Ordering::Relaxed), tries as usize);
+        self.needs
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+    }
+    unsafe fn free(&self, pa: u64, bytes: u64) {
+        let l = std::alloc::Layout::from_size_align(bytes as usize, 4096).unwrap();
+        // SAFETY: from `alloc`, page-aligned as every test here asks.
+        unsafe { std::alloc::dealloc(pa as *mut u8, l) };
+    }
+    fn virt(&self, pa: u64) -> NonNull<u8> {
+        NonNull::new(pa as *mut u8).unwrap()
+    }
+    fn phys(&self, va: *const u8) -> Option<u64> {
+        Some(va as u64)
+    }
+    fn clean(&self, _: *const u8, _: usize) {}
+    fn invalidate(&self, _: *const u8, _: usize) {}
+}
+
+#[test]
+fn memory_to_keep_is_reclaimed_for_and_a_bounce_is_not() {
+    let short = |needs: usize| -> &'static Short {
+        Box::leak(Box::new(Short {
+            needs: needs.into(),
+            asked: 0.into(),
+            low: false,
+        }))
+    };
+    for (needs, asked, found) in [(0, 0, true), (1, 1, true), (3, 3, true), (4, 3, false)] {
+        let m = short(needs);
+        let tag = DmaTag::new(m, DmaConstraints::UNLIMITED, u64::MAX);
+        assert_eq!(tag.coherent::<u32>(4096).is_ok(), found, "{needs}");
+        assert_eq!(m.asked.load(Ordering::Relaxed), asked);
+    }
+    // Out of the device's reach, so bounced: with no page for that, no.
+    let m = short(1);
+    let tag = DmaTag::new(m, bits(22), u64::MAX);
+    assert!(tag.map::<dir::ToDevice, _>(vec![0u8; 100]).is_err());
+    assert_eq!(m.asked.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn memory_kept_back_is_refused_to_keep_and_not_to_a_transfer() {
+    let m: &'static Short = Box::leak(Box::new(Short {
+        needs: 0.into(),
+        asked: 0.into(),
+        low: true,
+    }));
+    let any = DmaTag::new(m, DmaConstraints::UNLIMITED, u64::MAX);
+    assert_eq!(any.coherent::<u32>(16).err(), Some(DmaError::NoMemory));
+    // What a device that does not snoop writes to a small buffer goes by way of a page for the
+    // transfer alone.
+    let apart = DmaConstraints {
+        coherency: Coherency::NonCoherent,
+        ..DmaConstraints::UNLIMITED
+    };
+    let tag = DmaTag::new(m, apart, u64::MAX);
+    let map = tag.map::<dir::FromDevice, _>(vec![0u8; 100]).unwrap();
+    assert!(map.bounced());
+    drop(map.unmap());
 }

@@ -33,7 +33,8 @@ pub(crate) struct KernelStack {
 }
 
 impl KernelStack {
-    /// A stack of `pages` pages.
+    /// A stack of `pages` pages. From a thread that may wait for the other CPUs: short of memory
+    /// part way, it unmaps what it has.
     pub(crate) fn new(pages: u64) -> Result<Self, StackError> {
         if pages == CACHED_PAGES
             && let Some(guard) = CACHE.lock().take()

@@ -385,6 +385,30 @@ pub(crate) fn alloc_single_pages_block(order: Order) -> Option<PhysAddr> {
     page.map(Pfn::addr)
 }
 
+/// Frees memory for a block of `order` that a driver found none of; whether
+/// there is reason to look again. Waits for the page daemon if there is
+/// nothing to be had without it and the caller may sleep.
+///
+/// FreeBSD picks a run of pages and empties it (`vm_page_reclaim_contig`). Here
+/// the oldest clean pages go wherever they lie, so each of the `tries` frees
+/// four times what the one before did, an eighth of memory at most.
+fn reclaim_for_block(order: Order, tries: u32) -> bool {
+    if hal::interrupt::active() {
+        return false;
+    }
+    let before = free_count();
+    heap_reclaim();
+    if pageout::may_wait() {
+        reserv::reclaim(space::page_ops(), order.pages());
+    }
+    let batch = (order.pages() * 4).max(PageMagazine::BATCH as u64);
+    let most = (phys_stats().managed / 8).max(batch);
+    let want = usize::try_from((batch << (2 * tries)).min(most)).unwrap_or(usize::MAX);
+    let freed = vm::object::reclaim_clean(want);
+    drain_page_cache();
+    freed > 0 || free_count() > before || pageout::wait_for_heap()
+}
+
 /// Returns the pages this CPU's cache holds to the buddy allocator, so
 /// they can merge into larger blocks. Not from interrupt context.
 pub(crate) fn drain_page_cache() {
