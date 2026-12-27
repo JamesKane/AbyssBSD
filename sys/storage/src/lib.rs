@@ -27,7 +27,7 @@ pub use bio::{Bio, BioError, BioOp, Completion};
 pub use disk::{
     CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rotation, Table, Use,
     alloc_bus, alloc_unit, bio_errno, disks, find, find_named, free_bus, partitions, publish,
-    relabel, reserve_unit, resize, retaste, set_table, withdraw,
+    publish_announced, relabel, reserve_unit, resize, retaste, set_table, withdraw,
 };
 pub use hold::{Hold, Named, Watcher, Who, set_foot_shooting};
 

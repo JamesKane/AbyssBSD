@@ -1026,6 +1026,38 @@ impl<'a> AttachCx<'a> {
         })
     }
 
+    /// The interrupt of `pins`' `i`th pin, for a line firmware gives as I/O
+    /// ([`AttachCx::gpio`]) and the driver wants to be told about: a card's
+    /// detection switch (FreeBSD's `gpio_alloc_intr_resource`). The driver
+    /// has made the pin an input, and keeps `pins` for as long as it lives.
+    pub fn pin_interrupt(
+        &mut self,
+        pins: &GpioPins,
+        i: usize,
+        trigger: irq::Trigger,
+        polarity: irq::Polarity,
+    ) -> Result<IrqLine, ResourceError> {
+        if self.injected() {
+            return Err(ResourceError::NoSuchLine);
+        }
+        let hw = pins.pin(i).ok_or(ResourceError::NoSuchLine)?;
+        let domain = pins
+            .source()
+            .interrupts()
+            .ok_or(ResourceError::NoProvider)?;
+        self.ledger.issue();
+        Ok(IrqLine {
+            resource: Resource::Irq {
+                domain,
+                hw,
+                trigger,
+                polarity,
+            },
+            ledger: Arc::clone(&self.ledger),
+            pin: None,
+        })
+    }
+
     /// The device's `index`th I2C connection (ACPI `I2cSerialBusV2`), in
     /// firmware's order: the device at its address on its bus.
     pub fn i2c(&mut self, index: usize) -> Result<I2cDevice, ResourceError> {

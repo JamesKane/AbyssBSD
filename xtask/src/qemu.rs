@@ -954,6 +954,22 @@ impl Vm {
                     {
                         println!("  (could not unplug the USB audio device: {e})");
                     }
+                    // `sd_card_pulled_and_put_back` has the SD card pulled out, and put back.
+                    for (asked, id) in [("sdcard: pull", "eject -f"), ("sdcard: insert", "change")]
+                    {
+                        if let Some(sock) = qmp.as_ref().filter(|_| line.contains(asked)) {
+                            let image = if id == "change" {
+                                format!(" {} raw", sd_card(&self.disk).display())
+                            } else {
+                                String::new()
+                            };
+                            match qmp_command(sock, &format!("{id} sdcard0{image}")) {
+                                Ok(r) if r.contains("rror") => println!("  (SD card: {r})"),
+                                Ok(_) => {}
+                                Err(e) => println!("  (could not reach the SD card: {e})"),
+                            }
+                        }
+                    }
                     if let Some(sock) = qmp
                         .as_ref()
                         .filter(|_| line.contains(ktest::POWER_BUTTON_MARKER))
@@ -1125,6 +1141,11 @@ fn backtrace(sock: &Path, cpu: u32, mut fp: u64) -> Vec<u64> {
         fp = next;
     }
     out
+}
+
+/// The image of the card in the SD cases' first controller, beside `disk`.
+pub(crate) fn sd_card(disk: &Path) -> PathBuf {
+    disk.with_extension("sdcard0")
 }
 
 /// Runs a human monitor command through the QMP socket; returns its

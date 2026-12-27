@@ -469,6 +469,9 @@ None is known to be a memory error that current code can reach unless stated.
 - Layouts: each zone's size is a nonzero multiple of 16 (the five statics; `alloc`/`free` are `pub(crate)`); a buffer is freed to the zone it came from.
   Per-CPU credit is plain atomics changed in a critical section, so nothing there is memory-unsafe.
 
+### sys/mmc/src/tests.rs
+- Host tests run on OS threads that may block (`Sleepable::assume`).
+
 ### sys/module/src/lib.rs
 - `abyss_module_entry` and the allocator-marker stand-in are `no_mangle`, one of each in a module's image.
 - The `extern` block matches the kernel's definitions, and both sides are one build.
@@ -1117,6 +1120,12 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### drivers/bus/i2c/geni-iic/src/tests.rs
 - Host tests run on OS threads that may block (`Sleepable::assume`).
+
+### drivers/block/sdhci/src/tests.rs
+- Host tests run on OS threads that may block (`Sleepable::assume`).
+- The simulated controller's memory is a leaked arena; every access is checked against its size, and allocations are
+  disjoint pages of it. Addresses past it are the heap's own, which the mapping code copies from while the owner lends
+  them.
 
 ### drivers/gpio/tlmm/src/tests.rs
 - Host tests run on OS threads that may block (`Sleepable::assume`).

@@ -8645,6 +8645,153 @@ mod user_memory {
         }
     }
 
+    /// Runs `script` in `/rescue/sh`.
+    fn rescue(s: &sched::Sleepable, script: &str) -> crate::proc::Exit {
+        crate::proc::Process::spawn(
+            s,
+            b"/rescue/sh",
+            &[b"sh", b"-c", script.as_bytes()],
+            &[b"PATH=/rescue", b"HOME=/"],
+            None,
+        )
+        .unwrap()
+        .wait(s)
+    }
+
+    /// Whether `cond` holds within ten seconds.
+    fn soon(s: &sched::Sleepable, cond: impl Fn() -> bool) -> bool {
+        for _ in 0..200 {
+            if cond() {
+                return true;
+            }
+            crate::time::sleep_ns(s, 50_000_000);
+        }
+        cond()
+    }
+
+    ktest! {
+        /// SD cards on PCI controllers, one moving data by descriptors and
+        /// one through its port (`cargo xtask test`'s `*-sdcard` cases;
+        /// skipped without them): random data written to the raw card
+        /// reads back the same, in blocks of several sizes; the UFS2
+        /// read-write workload passes, deletes erasing the card; and the
+        /// controllers detach and attach again.
+        fn sd_card_file_systems() {
+            let s = cx();
+            let m = bus::manager();
+            if storage::find("mmcsd0").is_none() {
+                kprintln!("sdcard: no mmcsd0; skipped");
+                return;
+            }
+            let how = "for c in 0:DMA 1:PIO; do \
+                 case \"$(sysctl -n dev.sdhci_pci.${c%:*}.slot0.debug.dumpcaps)\" in \
+                 *\" ${c#*:} \"*) ;; *) exit 1;; esac; done";
+            assert_eq!(rescue(&s, how), crate::proc::Exit::Code(0), "how data goes");
+            for d in ["mmcsd0", "mmcsd1"] {
+                assert!(storage::find(d).is_some(), "{d}");
+                // Each word through the port leaves the virtual machine:
+                // little data there.
+                let (mib, sizes) = if d == "mmcsd0" {
+                    (8, "512 4k 128k 1m")
+                } else {
+                    (1, "512 128k")
+                };
+                let script = alloc::format!(
+                    "dd if=/dev/random of=/tmp/sd.in bs=1m count={mib} 2>/dev/null || exit 1; \
+                     want=$(md5 -q /tmp/sd.in); \
+                     for bs in {sizes}; do \
+                         dd if=/tmp/sd.in of=/dev/{d} bs=$bs seek=3 2>/dev/null || exit 2; \
+                         [ \"$(dd if=/dev/{d} bs=$bs skip=3 2>/dev/null | head -c $(({mib} * 1048576)) | md5 -q)\" = $want ] || exit 3; \
+                     done; \
+                     rm /tmp/sd.in; exit 7"
+                );
+                assert_eq!(rescue(&s, &script), crate::proc::Exit::Code(7), "{d}");
+            }
+            ufs_workload(&s, "/dev/mmcsd0", true, 2000);
+            let script = "f=/rescue/rescue; want=$(md5 -q $f); \
+                newfs -U /dev/mmcsd1 > /dev/null || exit 1; mkdir -p /tmp/sd; \
+                mount /dev/mmcsd1 /tmp/sd && cp $f /tmp/sd/a || exit 2; \
+                /usr/tests/fsx/fsx -q -N 300 -S 5 /tmp/sd/f > /dev/null || exit 3; \
+                umount /tmp/sd && mount /dev/mmcsd1 /tmp/sd || exit 4; \
+                [ \"$(md5 -q /tmp/sd/a)\" = $want ] || exit 5; \
+                rm /tmp/sd/a && umount /tmp/sd || exit 6; \
+                fsck_ffs -f -n /dev/mmcsd1 > /dev/null || exit 8";
+            assert_eq!(rescue(&s, script), crate::proc::Exit::Code(0), "mmcsd1");
+            let controllers = ["sdhci_pci0", "sdhci_pci1"].map(|c| {
+                super::find_named(m, &s, crate::devices::nexus(), c)
+                    .expect(c)
+                    .1
+            });
+            for _ in 0..3 {
+                for c in controllers {
+                    m.detach(c, bus::DetachReason::Requested, &s).expect("detach");
+                }
+                assert!(storage::find("mmcsd0").is_none() && storage::find("mmcsd1").is_none());
+                for c in controllers {
+                    m.probe_and_attach(c, &s).expect("attach");
+                }
+                m.wait_idle(&s);
+                assert!(soon(&s, || storage::find("mmcsd0").is_some()
+                    && storage::find("mmcsd1").is_some()));
+            }
+            let _ = m.take_events();
+            kprintln!("sdcard: file systems, and the controllers detached and attached");
+        }
+    }
+
+    ktest! {
+        /// The first controller's card pulled out while fsx runs on it: fsx
+        /// fails, the disk goes, UFS is unmounted forcibly; put back, the
+        /// card is found and works. `cargo xtask test` pulls it and puts it
+        /// back at the lines printed here. Skipped without the card.
+        fn sd_card_pulled_and_put_back() {
+            use crate::proc::Process;
+            const BYTES: u64 = 64 << 20;
+            let s = cx();
+            let card = || find_disk(&cx(), "mmcsd", |_, d| d.bytes() == BYTES);
+            let Some(disk) = card() else {
+                kprintln!("sdcard: no card to pull; skipped");
+                return;
+            };
+            let dev = alloc::string::String::from(disk.name());
+            drop(disk);
+            let script = alloc::format!(
+                "newfs -U /dev/{dev} > /dev/null || exit 1; mkdir -p /tmp/sd && \
+                 mount /dev/{dev} /tmp/sd || exit 2; : > /tmp/sd.up; \
+                 /usr/tests/fsx/fsx -q -N 100000000 -S 6 /tmp/sd/f > /dev/null 2>&1; exit 7"
+            );
+            let p = Process::spawn(
+                &s,
+                b"/rescue/sh",
+                &[b"sh", b"-c", script.as_bytes()],
+                &[b"PATH=/rescue", b"HOME=/"],
+                None,
+            )
+            .unwrap();
+            let mounted = || {
+                crate::fs::namespace()
+                    .mounts()
+                    .iter()
+                    .any(|x| x.on() == b"/tmp/sd")
+            };
+            assert!(soon(&s, mounted), "mounted on /tmp/sd");
+            crate::time::sleep_ns(&s, 1_000_000_000);
+            kprintln!("sdcard: pull");
+            assert_eq!(p.wait(&s), crate::proc::Exit::Code(7));
+            assert!(soon(&s, || card().is_none()), "the disk withdrawn");
+            assert!(soon(&s, || !mounted()), "/tmp/sd forcibly unmounted");
+            kprintln!("sdcard: insert");
+            assert!(soon(&s, || card().is_some()), "the card is found");
+            let dev = alloc::string::String::from(card().unwrap().name());
+            let script = alloc::format!(
+                "newfs /dev/{dev} > /dev/null && fsck_ffs -f -n /dev/{dev} > /dev/null"
+            );
+            assert_eq!(rescue(&s, &script), crate::proc::Exit::Code(0));
+            let _ = bus::manager().take_events();
+            kprintln!("sdcard: back in");
+        }
+    }
+
     /// The read-write workload on the 32 MiB test disk, made by FreeBSD's
     /// `newfs` (with soft updates if `soft`).
     fn ufs_read_write(soft: bool) {
