@@ -248,10 +248,12 @@ impl Driver for Adsp {
         let Some(aml::Value::String(firmware)) = name else {
             return Err(AttachError::Device("no firmware known for this board"));
         };
-        let windows = cx.resources().iter().copied();
-        let windows = windows.filter(|r| matches!(r, Resource::Memory { .. }));
+        // The first window and the first interrupt are the DSP's own.
+        let all = cx.resources().iter().copied();
+        let windows = all.clone().filter(|r| matches!(r, Resource::Memory { .. }));
+        let lines = all.filter(|r| matches!(r, Resource::Irq { .. }));
         Ok(Self {
-            sound: windows.skip(1).collect(),
+            sound: windows.skip(1).chain(lines.skip(1)).collect(),
             dsp: Arc::new(Dsp {
                 unit: cx.unit(),
                 firmware,

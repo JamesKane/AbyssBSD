@@ -5,6 +5,9 @@
 //! The values and the waits are those of a system that played. What single bits do is known for
 //! few of them.
 
+use qcom_spf::gpr::Error;
+use qcom_spf::resource::Resource;
+
 use crate::blocks::{Io, Powered, Trouble};
 use crate::soundwire::Link;
 
@@ -129,6 +132,15 @@ const OFF: [Step; 20] = [
     (0x3408, 0x10, 0),
 ];
 
+/// The jack: what is watched for, whether it is empty, and that the switch in it moved.
+const JACK: u16 = 0x3014;
+const WATCH_INSERTION: u8 = 1 << 5;
+const JACK_STATE: u16 = 0x3019;
+const EMPTY: u8 = 1 << 4;
+const NEWS: u16 = 0x346e;
+const NEWS_CLEAR: u16 = 0x3471;
+const MOVED: u8 = 1 << 4;
+
 /// The chip, its settings made.
 #[derive(Debug)]
 pub struct Chip<'a, I> {
@@ -170,6 +182,42 @@ impl<'a, I: Io> Chip<'a, I> {
             }
         }
         Ok(())
+    }
+
+    /// Whether something is in the jack. The chip is told to watch for the opposite.
+    pub fn plugged(&self) -> Result<bool, Trouble> {
+        let link = &self.registers;
+        let news = link.read(NEWS)?;
+        let empty = link.read(JACK_STATE)? & EMPTY != 0;
+        let watch = link.read(JACK)?;
+        if news & MOVED != 0 {
+            link.write(NEWS_CLEAR, MOVED)?;
+            link.write(NEWS_CLEAR, 0)?;
+        }
+        let other = if empty { WATCH_INSERTION } else { 0 };
+        link.write(JACK, watch & !WATCH_INSERTION | other)?;
+        Ok(!empty)
+    }
+
+    /// Stops the links and the clocks, the headphones being off. The chip then asks for the clock
+    /// when the jack changes; `quiet` is called once such a request counts, as the line also moves
+    /// while the clock stops.
+    pub fn sleep(
+        &self,
+        quiet: impl FnOnce(),
+        release: impl FnMut(Resource) -> Result<(), Error>,
+    ) -> Result<(), Trouble> {
+        self.samples.stop()?;
+        self.registers.stop()?;
+        quiet();
+        self.hw.stop_clocks(release)
+    }
+
+    /// Starts them again.
+    pub fn wake(&self, request: impl FnMut(Resource) -> Result<(), Error>) -> Result<(), Trouble> {
+        self.hw.restart_clocks(request)?;
+        self.registers.restart()?;
+        self.samples.restart()
     }
 
     /// Opens the way from the DSP's samples to the jack.

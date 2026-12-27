@@ -12,7 +12,8 @@
 //! block's carries the samples. Then it adds the sound device ([`pcm`]), and while a program plays
 //! it runs the DSP's graphs ([`route`]) and keeps them in sound ([`playback`]).
 //!
-//! The links and their clocks run on when nothing plays. A plug in the jack is not looked for.
+//! When nothing plays, the links and the clocks stop. The chip then says by an interrupt that a
+//! plug went into the jack or out of it; while they run, the driver looks once a second.
 //!
 //! FreeBSD has no driver for it. Behavior reference: the clean-room `qcom-sc8280xp` specification,
 //! chapter 05 §3.4 and §4 to §8; the MIPI Alliance's SoundWire names for device registers; the

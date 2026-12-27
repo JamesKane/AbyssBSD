@@ -140,6 +140,16 @@ fn the_sound_hardware() {
     let at = |p: &str| i.lookup(&aml::AmlPath::parse(p).unwrap()).unwrap();
     let (adsp, tlmm) = (at("\\_SB.ADSP"), at("\\_SB.GIO0"));
     let d = PLATFORM.extract(&mut i, &mut h, &[adsp, tlmm]).description;
+    let [wake] = d.extra_interrupts.as_slice() else {
+        panic!("one interrupt: {:?}", d.extra_interrupts);
+    };
+    assert_eq!(wake.device, adsp);
+    let link = dts.split("soundwire@3330000 {").nth(1).unwrap();
+    let line = format!(
+        "interrupts = <0x00 0x3bf 0x04 0x00 {:#x} 0x04>;",
+        wake.gsi - 32
+    );
+    assert!(link.split("};").next().unwrap().contains(&line));
     let [reset] = d.gpio_lines.as_slice() else {
         panic!("one pin: {:?}", d.gpio_lines);
     };

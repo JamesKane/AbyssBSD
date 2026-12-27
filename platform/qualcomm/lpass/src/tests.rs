@@ -26,6 +26,8 @@ const TX_ID: [u8; 6] = [0x23, 0x02, 0x17, 0x01, 0x0d, 0x00];
 struct Wire {
     /// The reset bit was set, and cleared after.
     pulsed: bool,
+    /// The clock was stopped: the device hears nothing.
+    stopped: bool,
     answers: VecDeque<u32>,
     /// Answers that come only once the next command was sent.
     late: VecDeque<u32>,
@@ -78,7 +80,10 @@ impl Model {
     fn runs(&self, b: Block) -> bool {
         let first = if b == Block::PlaybackLink { 3 } else { 0 };
         let pins = (0..3).map(|p| self.reg(Block::Pins, 0x1000 * (first + p)) & 0x1ff);
-        self.wires.borrow().get(&b).is_some_and(|w| w.pulsed)
+        self.wires
+            .borrow()
+            .get(&b)
+            .is_some_and(|w| w.pulsed && !w.stopped)
             && pins.eq([4, 6, 6])
             && self.reg(b, 0x4) == 3
             && self.reg(b, 0x1044) == 2
@@ -136,6 +141,25 @@ impl Io for &Model {
             let w = wires.entry(link).or_default();
             w.pulsed = self.reg(b, at) & 2 != 0 && v & 2 == 0;
         }
+        let clock = match (b, at) {
+            (Block::Playback, 0x108) => Some(Block::PlaybackLink),
+            (Block::Recording | Block::Voice, 0x08) => Some(Block::RecordingLink),
+            _ => None,
+        };
+        if let Some(link) = clock
+            && self.reg(b, at) & 1 != 0
+            && v & 1 == 0
+        {
+            let stopped = self.wires.borrow().get(&link).is_some_and(|w| w.stopped);
+            assert!(stopped, "{link:?} lost its clock while it ran");
+        }
+        if at == 0x1044 && matches!(b, Block::PlaybackLink | Block::RecordingLink) {
+            let mut wires = self.wires.borrow_mut();
+            let w = wires.entry(b).or_default();
+            if w.pulsed {
+                w.stopped = false;
+            }
+        }
         if at == 0x300 {
             assert!(v & 0xffff < 0x8000);
             let (to, value) = (u16::try_from(v & 0xffff).unwrap(), v.to_le_bytes()[3]);
@@ -162,7 +186,7 @@ impl Io for &Model {
             let w = wires.entry(b).or_default();
             let late = core::mem::take(&mut w.late);
             w.answers.extend(late);
-            if self.mute.get() {
+            if self.mute.get() || w.stopped {
             } else if self.slow.get() > 0 {
                 self.slow.set(self.slow.get() - 1);
                 w.late.push_back(answer);
@@ -219,14 +243,25 @@ impl Model {
         if at == 0x3009 && v & 0xc0 == 0xc0 {
             assert!(self.flows(), "the amplifiers came on with nothing to play");
         }
-        self.device.borrow_mut().insert((b, at), v);
+        assert!(!self.wires.borrow()[&b].stopped, "nobody hears that");
+        let mut all = self.device.borrow_mut();
+        if at == 0x3471 && v & 0x10 != 0 {
+            all.insert((b, 0x346e), 0);
+        }
+        all.insert((b, at), v);
     }
 
     /// Every device was told to change over to another bank.
     fn switched(&self, b: Block, at: u16, v: u8) {
-        assert_eq!((b, v), (Block::PlaybackLink, 0x0f));
         let amplified = self.of_chip(0x3009) & 0xc0 != 0;
         assert!(!amplified, "the samples ended under the amplifiers");
+        if (at, v) == (0x44, 2) {
+            let mut wires = self.wires.borrow_mut();
+            let w = wires.get_mut(&b).unwrap();
+            (w.stopped, w.pulsed) = (true, false);
+            return;
+        }
+        assert_eq!((b, v), (Block::PlaybackLink, 0x0f));
         self.bank.set(match at {
             0x60 => 0,
             0x70 => 1,
@@ -646,4 +681,76 @@ fn the_modules_agree_on_the_format() {
     assert_eq!((second.parameter, bytes), (0x0800_1008, want));
     let level = |v| route::volume(v).value[0];
     assert_eq!([level(100), level(0)], [0x2000, 0]);
+}
+
+/// Asleep, nothing is touched and only the blocks keep their power; awake again, it plays as
+/// before, its settings kept.
+#[test]
+fn the_chip_sleeps_and_wakes() {
+    let m = Model::default();
+    let hw = power(&m);
+    let chip = chip(&hw).unwrap();
+    for _ in 0..3 {
+        let quiet = Cell::new(false);
+        chip.sleep(
+            || quiet.set(m.wires.borrow().values().all(|w| w.stopped)),
+            |r| {
+                assert_eq!(m.supplies.borrow_mut().pop(), Some(r));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(quiet.get(), "both links had stopped");
+        for (b, at) in [
+            (Block::Playback, 0x108),
+            (Block::Playback, 0x100),
+            (Block::Recording, 0x08),
+            (Block::Recording, 0x00),
+            (Block::Voice, 0x08),
+            (Block::Voice, 0x00),
+        ] {
+            assert_eq!(m.reg(b, at) & 1, 0, "{b:?} {at:#x} is off");
+        }
+        assert_eq!(*m.supplies.borrow(), SUPPLIES[..2]);
+        let writes = m.writes.borrow().len();
+        assert_eq!(chip.plugged(), Err(Trouble::Asleep));
+        assert_eq!(chip.headphones_on(), Err(Trouble::Asleep));
+        assert_eq!(m.writes.borrow().len(), writes);
+
+        let got = |r| {
+            m.supplies.borrow_mut().push(r);
+            Ok(())
+        };
+        chip.wake(got).unwrap();
+        chip.headphones_on().unwrap();
+        assert!(m.flows());
+        chip.headphones_off().unwrap();
+        assert!(m.quiet());
+    }
+    // No clock, no register.
+    let off = |r| {
+        m.supplies.borrow_mut().retain(|have| *have != r);
+        Ok(())
+    };
+    chip.sleep(|| (), off).unwrap();
+    let e = chip.wake(|_| Err(Error::Timeout)).unwrap_err();
+    assert_eq!(e, Trouble::NoPower(SUPPLIES[2], Error::Timeout));
+    assert_eq!(chip.plugged(), Err(Trouble::Asleep));
+}
+
+/// Each look has the chip watch for what is not the case.
+#[test]
+fn the_jack_is_watched() {
+    let m = Model::default();
+    let hw = power(&m);
+    let chip = chip(&hw).unwrap();
+    let set = |at, v| m.device.borrow_mut().insert((Block::RecordingLink, at), v);
+    set(0x3019, 0x10);
+    assert_eq!(chip.plugged(), Ok(false));
+    assert_eq!(m.of_chip(0x3014), 0xad, "for a plug to go in");
+    set(0x3019, 0x00);
+    set(0x346e, 0x10);
+    assert_eq!(chip.plugged(), Ok(true));
+    assert_eq!(m.of_chip(0x3014), 0x8d, "for it to come out");
+    assert_eq!((m.of_chip(0x346e), m.of_chip(0x3471)), (0, 0), "said once");
 }

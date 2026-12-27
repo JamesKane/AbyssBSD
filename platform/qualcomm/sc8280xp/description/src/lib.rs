@@ -24,7 +24,9 @@
 
 use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::{DeviceLink, DmaStreams, ExtraMemory, FirmwareAgent, GpioLine};
+use devtree::platform::{
+    DeviceLink, DmaStreams, ExtraInterrupt, ExtraMemory, FirmwareAgent, GpioLine,
+};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -99,6 +101,10 @@ pub const SOUND_MEMORY: [(u64, u64, &str); 9] = [
         "the slew rates of the sound hardware's pins",
     ),
 ];
+
+/// The interrupt by which the sound chip asks for the clock of the recording block's link while
+/// that is stopped: the second one of the devicetree's `swr2`, SPI 520.
+pub const SOUND_WAKE: u32 = 32 + 520;
 
 /// The pin controller's `_HID`, and its pin that holds the sound chip in reset while low: the
 /// devicetree's `reset-gpios`.
@@ -211,6 +217,11 @@ impl PlatformSource for Sc8280xp {
                     why,
                 });
             }
+            x.description.extra_interrupts.push(ExtraInterrupt {
+                device,
+                gsi: SOUND_WAKE,
+                why: "the sound chip's wake-up line, which no object names",
+            });
             x.description
                 .gpio_lines
                 .extend(tlmm.map(|controller| GpioLine {

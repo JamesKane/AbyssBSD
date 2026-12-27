@@ -2,6 +2,8 @@
 //! The sound hardware's register blocks, their power and their clocks (specification 05 §3.4,
 //! §5.1, §5.2).
 
+use core::cell::Cell;
+
 use qcom_spf::gpr::Error;
 use qcom_spf::resource::{self, Clock, Resource};
 
@@ -40,6 +42,8 @@ pub enum Trouble {
     NoPower(Resource, Error),
     /// The DSP went down, and the power with it.
     Gone,
+    /// The clocks are off.
+    Asleep,
     /// Not a link controller this driver knows: its version.
     Version(u32),
     /// The link makes no frames.
@@ -67,10 +71,16 @@ pub const SUPPLIES: [Resource; 6] = [
     Resource::Clock(Clock::PlaybackRecordDouble, RATE),
 ];
 
-/// The blocks' clocks: the register, the bits to clear, those to set. The frame clock starts
-/// from zero in the voice block, which hands it to the others; the links are held in reset
-/// while their clocks start.
-const CLOCKS: [(Block, usize, u32, u32); 19] = [
+/// How many of them are kept for good: they keep the settings of the blocks and of the chip, and
+/// let the chip ask for its link's clock.
+const KEPT: usize = 2;
+
+/// Bits of a register: those to clear, and those to set.
+type Change = (Block, usize, u32, u32);
+
+/// The blocks' clocks. The frame clock starts from zero in the voice block, which hands it to the
+/// others.
+const CLOCKS: [Change; 10] = [
     (Block::Voice, 0x00, 0, 1),
     (Block::Voice, 0x04, 0, 3),
     (Block::Voice, 0x04, 2, 0),
@@ -81,15 +91,25 @@ const CLOCKS: [(Block, usize, u32, u32); 19] = [
     (Block::Recording, 0x90, 0, 1),
     (Block::Recording, 0x00, 0, 1),
     (Block::Recording, 0x04, 0, 1),
-    (Block::Playback, 0x108, 0, 2),
-    (Block::Recording, 0x08, 0, 2),
-    (Block::Voice, 0x08, 0, 2),
-    (Block::Playback, 0x108, 0, 1),
-    (Block::Recording, 0x08, 0, 1),
-    (Block::Voice, 0x08, 0, 1),
-    (Block::Playback, 0x108, 2, 0),
-    (Block::Recording, 0x08, 2, 0),
-    (Block::Voice, 0x08, 2, 0),
+];
+
+/// The links' clocks. The first time, the links are held in reset while they start.
+const LINKS: [(Block, usize); 3] = [
+    (Block::Playback, 0x108),
+    (Block::Recording, 0x08),
+    (Block::Voice, 0x08),
+];
+
+/// All of them off, after those of the links.
+const CLOCKS_OFF: [Change; 8] = [
+    (Block::Recording, 0x04, 1, 0),
+    (Block::Recording, 0x00, 1, 0),
+    (Block::Playback, 0x104, 1, 0),
+    (Block::Playback, 0x104, 0, 2),
+    (Block::Playback, 0x100, 3, 0),
+    (Block::Voice, 0x00, 1, 0),
+    (Block::Voice, 0x04, 1, 0),
+    (Block::Voice, 0x80, 2, 0),
 ];
 
 /// The way of 48 kHz stereo through the playback block to the headphones' ports: a register, its
@@ -133,9 +153,12 @@ const PATHS: [(usize, u32, u32); 30] = [
 #[derive(Debug)]
 pub struct Unpowered<I>(I);
 
-/// The hardware with its power on.
+/// The hardware with its power on. Its registers are reached only while its clocks run too.
 #[derive(Debug)]
-pub struct Powered<I>(I);
+pub struct Powered<I> {
+    io: I,
+    clocked: Cell<bool>,
+}
 
 impl<I: Io> Unpowered<I> {
     pub fn new(io: I) -> Self {
@@ -151,24 +174,34 @@ impl<I: Io> Unpowered<I> {
         for r in SUPPLIES {
             request(r).map_err(|e| Trouble::NoPower(r, e))?;
         }
-        Ok(Powered(self.0))
+        Ok(Powered {
+            io: self.0,
+            clocked: Cell::new(true),
+        })
     }
 }
 
 impl<I: Io> Powered<I> {
+    fn reachable(&self) -> Result<(), Trouble> {
+        if !self.io.alive() {
+            Err(Trouble::Gone)
+        } else if self.clocked.get() {
+            Ok(())
+        } else {
+            Err(Trouble::Asleep)
+        }
+    }
+
     /// A register, if the hardware still has its power.
     pub(crate) fn read(&self, block: Block, at: usize) -> Result<u32, Trouble> {
-        self.0
-            .alive()
-            .then(|| self.0.read(block, at))
-            .ok_or(Trouble::Gone)
+        self.reachable()?;
+        Ok(self.io.read(block, at))
     }
 
     pub(crate) fn write(&self, block: Block, at: usize, v: u32) -> Result<(), Trouble> {
-        self.0
-            .alive()
-            .then(|| self.0.write(block, at, v))
-            .ok_or(Trouble::Gone)
+        self.reachable()?;
+        self.io.write(block, at, v);
+        Ok(())
     }
 
     /// Clears and sets bits of a register, leaving the others.
@@ -184,7 +217,7 @@ impl<I: Io> Powered<I> {
     }
 
     pub(crate) fn wait_us(&self, us: u64) {
-        self.0.wait_us(us);
+        self.io.wait_us(us);
     }
 
     /// Looks at a register at most `tries` times, `us` apart, until `done` accepts it: its value.
@@ -223,9 +256,53 @@ impl<I: Io> Powered<I> {
 
     /// Starts the clocks of the blocks, and those of the links, for the first time.
     pub fn start_clocks(&self) -> Result<(), Trouble> {
-        for (block, at, clear, set) in CLOCKS {
+        self.change(&CLOCKS)?;
+        self.links(0, 2)?;
+        self.links(0, 1)?;
+        self.links(2, 0)
+    }
+
+    fn change(&self, all: &[Change]) -> Result<(), Trouble> {
+        for &(block, at, clear, set) in all {
             self.update(block, at, clear, set)?;
         }
         Ok(())
+    }
+
+    fn links(&self, clear: u32, set: u32) -> Result<(), Trouble> {
+        for (block, at) in LINKS {
+            self.update(block, at, clear, set)?;
+        }
+        Ok(())
+    }
+
+    /// Stops the clocks, the links having stopped, and gives them back with `release`. No register
+    /// can be reached afterwards.
+    pub fn stop_clocks(
+        &self,
+        mut release: impl FnMut(Resource) -> Result<(), Error>,
+    ) -> Result<(), Trouble> {
+        self.links(1, 0)?;
+        self.change(&CLOCKS_OFF)?;
+        self.clocked.set(false);
+        for r in SUPPLIES.into_iter().skip(KEPT).rev() {
+            // One that is not taken back runs on, and does no harm.
+            let _ = release(r);
+        }
+        Ok(())
+    }
+
+    /// Starts them again: the blocks have kept their settings.
+    pub fn restart_clocks(
+        &self,
+        mut request: impl FnMut(Resource) -> Result<(), Error>,
+    ) -> Result<(), Trouble> {
+        self.clocked.set(false);
+        for r in SUPPLIES.into_iter().skip(KEPT) {
+            request(r).map_err(|e| Trouble::NoPower(r, e))?;
+        }
+        self.clocked.set(true);
+        self.change(&CLOCKS)?;
+        self.links(0, 1)
     }
 }

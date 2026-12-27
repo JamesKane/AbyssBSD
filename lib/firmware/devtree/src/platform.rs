@@ -194,6 +194,19 @@ pub struct ExtraMemory<N> {
     pub why: &'static str,
 }
 
+/// An interrupt a driver needs that the device's own firmware description leaves out (a wake-up line
+/// of the SC8280XP's sound hardware). The bus appends it to the device's resources, after those of
+/// its `_CRS`. It is taken on its rising edge.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExtraInterrupt<N> {
+    /// The device that is given it.
+    pub device: N,
+    /// Its global system interrupt.
+    pub gsi: u32,
+    /// Why firmware's description lacks it: the hardware fact it reflects.
+    pub why: &'static str,
+}
+
 /// The streams of a device's DMA on an IOMMU, where firmware's own description of them must not
 /// be taken as it stands (the SC8280XP's IORT, whose list of streams the hypervisor refuses).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -248,6 +261,8 @@ pub struct Description<N> {
     pub power_sequences: Vec<PowerSequence<N>>,
     /// Memory ranges added to devices' resources.
     pub extra_memory: Vec<ExtraMemory<N>>,
+    /// Interrupts added to devices' resources.
+    pub extra_interrupts: Vec<ExtraInterrupt<N>>,
     /// Streams of devices' DMA.
     pub dma_streams: Vec<DmaStreams<N>>,
     /// Pins added to devices' lines.
@@ -267,6 +282,7 @@ impl<N> Default for Description<N> {
             power_domains: Vec::new(),
             power_sequences: Vec::new(),
             extra_memory: Vec::new(),
+            extra_interrupts: Vec::new(),
             dma_streams: Vec::new(),
             gpio_lines: Vec::new(),
         }
@@ -287,6 +303,7 @@ impl<N: PartialEq> Description<N> {
             && self.power_domains.is_empty()
             && self.power_sequences.is_empty()
             && self.extra_memory.is_empty()
+            && self.extra_interrupts.is_empty()
             && self.dma_streams.is_empty()
             && self.gpio_lines.is_empty()
     }

@@ -56,6 +56,12 @@ const NUMBERS: u32 = 15;
 /// The device registers that hold its identity, the highest byte first (`SCP_DevId_0`..`5`).
 pub const SCP_DEVICE_ID: u16 = 0x50;
 
+/// Of the device: the clock is about to stop.
+const SCP_CONTROL: u16 = 0x44;
+const STOP_NOW: u8 = 2;
+/// The controller's word of it: the bus clashed, as it may when the clock comes back.
+const CLASH: u32 = 1 << 3;
+
 /// Of the device, for bank 0; bank 1's are 0x10 on. The first makes the bank the active one.
 const SCP_FRAME: u16 = 0x60;
 const SCP_CLOCK_SCALE: u16 = 0xe0;
@@ -200,11 +206,19 @@ impl fmt::Debug for DeviceId {
     }
 }
 
+/// Resets what gates a controller's clock.
+fn pulse<I: Io>(hw: &Powered<I>, reset: Block) -> Result<(), Trouble> {
+    hw.update(reset, 0, 0, 2)?;
+    hw.wait_us(1);
+    hw.update(reset, 0, 2, 0)
+}
+
 /// A link that runs, with a device on it.
 #[derive(Debug)]
 pub struct Link<'a, I> {
     hw: &'a Powered<I>,
     controller: Block,
+    reset: Block,
     /// Commands the controller holds.
     depth: u32,
     number: Cell<u32>,
@@ -218,9 +232,7 @@ impl<'a, I: Io> Link<'a, I> {
             hw.update(Block::Pins, 0x1000 * pin, PIN_BITS, bits)?;
         }
         hw.update(Block::PinSlew, 0, place.slew.0, place.slew.1)?;
-        hw.update(place.reset, 0, 0, 2)?;
-        hw.wait_us(1);
-        hw.update(place.reset, 0, 2, 0)?;
+        pulse(hw, place.reset)?;
 
         let c = place.controller;
         let version = hw.read(c, VERSION)?;
@@ -249,9 +261,40 @@ impl<'a, I: Io> Link<'a, I> {
         Ok(Self {
             hw,
             controller: c,
+            reset: place.reset,
             depth,
             number: Cell::new(0),
         })
+    }
+
+    /// Stops the link's clock. The device keeps its number and its settings.
+    pub fn stop(&self) -> Result<(), Trouble> {
+        self.waiting(|n| n == 0)?;
+        self.broadcast(SCP_CONTROL, STOP_NOW)?;
+        self.hw.wait_us(300);
+        Ok(())
+    }
+
+    /// Starts it again, the blocks' clocks running.
+    pub fn restart(&self) -> Result<(), Trouble> {
+        let (hw, c) = (self.hw, self.controller);
+        pulse(hw, self.reset)?;
+        hw.write(c, BUS_CONTROL, 2)?;
+        hw.write(c, INTERRUPT_CLEAR, CLASH)?;
+        hw.write(c, INTERRUPT_MASK, INTERRUPTS)?;
+        hw.wait_us(100);
+        hw.poll((c, STATUS), (100, 500), |v| v & 1 != 0)?
+            .ok_or(Trouble::NoFrames)?;
+        // The device needs a while to follow the clock again.
+        let mut last = Trouble::NoAnswer;
+        for _ in 0..20 {
+            match self.read(SCP_DEVICE_ID) {
+                Ok(_) => return Ok(()),
+                Err(e @ (Trouble::NoAnswer | Trouble::Stuck)) => last = e,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last)
     }
 
     /// The device's identity as the controller saw it.

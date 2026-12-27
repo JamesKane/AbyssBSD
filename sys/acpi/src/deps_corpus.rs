@@ -1003,6 +1003,13 @@ fn a_platform_states_a_devices_streams_and_pins() {
                     coherent: false,
                     why: "a test",
                 });
+            x.description
+                .extra_interrupts
+                .push(devtree::platform::ExtraInterrupt {
+                    device,
+                    gsi: 552,
+                    why: "a test",
+                });
             x.description.gpio_lines.push(devtree::platform::GpioLine {
                 consumer: device,
                 controller: i
@@ -1026,6 +1033,17 @@ fn a_platform_states_a_devices_streams_and_pins() {
     assert_eq!((s.unit, s.streams), (0x1500_0000, &[0xc01][..]));
 
     let adsp = w.found.iter().find(|f| f.device.path == s.device).unwrap();
+    let irqs = adsp.device.crs.iter().filter_map(|r| match r {
+        aml::resource::Resource::ExtendedIrq(e) => Some(e),
+        _ => None,
+    });
+    let irqs: Vec<_> = irqs.collect();
+    let [_, wake] = irqs.as_slice() else {
+        panic!("its own, and one more: {irqs:?}");
+    };
+    assert_eq!(wake.interrupts, [552]);
+    assert_eq!(wake.trigger, aml::resource::Trigger::Edge);
+
     let pins = adsp.lines.iter().filter(|l| l.0 == bus::LineKind::Gpio);
     let pins: Vec<_> = pins.map(|l| (l.2.as_str(), l.3)).collect();
     assert_eq!(pins, [("\\_SB_.GIO0", 106)]);

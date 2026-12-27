@@ -339,6 +339,22 @@ pub(crate) fn walk(
                 }));
         }
     }
+    // Interrupts likewise.
+    for x in &p.extra_interrupts {
+        if let Some(f) = found.iter_mut().find(|f| f.device.node == x.device) {
+            f.device
+                .crs
+                .push(AmlResource::ExtendedIrq(aml::resource::ExtendedIrq {
+                    consumer: true,
+                    trigger: aml::resource::Trigger::Edge,
+                    polarity: aml::resource::Polarity::ActiveHigh,
+                    shared: false,
+                    wake: false,
+                    interrupts: alloc::vec![x.gsi],
+                    source: None,
+                }));
+        }
+    }
     // The register windows the applying platforms say `_DSD` references.
     let region_names: Vec<&'static str> = platforms
         .iter()

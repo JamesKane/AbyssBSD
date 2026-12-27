@@ -5,14 +5,14 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use abi::sysctl::{ctlflag, ctltype};
 use bus::gpio::{GpioPins, PinMode, Pull};
 use bus::{
-    AttachCx, AttachError, Busy, DeviceId as Node, Driver, DriverDecl, Ident, Ids, MmioGrant,
-    StartCx, StopCx, StopReason,
+    AttachCx, AttachError, Busy, DeviceId as Node, Driver, DriverDecl, Ident, Ids, IrqLine,
+    MmioGrant, StartCx, StopCx, StopReason,
 };
 use qcom_spf::gpr::{self, Error, Packet};
 use qcom_spf::memory::{self, Mapped};
@@ -52,6 +52,10 @@ const STALLED_NS: u64 = 1_000_000_000;
 /// How long silence is played after the last program closed the device: its last sound still
 /// comes out, and the amplifiers are not switched between two short ones.
 const LINGER_NS: u64 = 1_000_000_000;
+/// How long after the last use the links and the clocks stop.
+const SLEEP_NS: u64 = 5_000_000_000;
+/// How often the jack is looked at while they run: the chip does not say anything then.
+const LOOK_NS: u64 = 1_000_000_000;
 
 /// How far it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +97,13 @@ struct Shared {
     state: SpinLock<State>,
     playing: SpinLock<Playing>,
     face: Arc<Face>,
+    /// Whether something is in the jack, if that is known.
+    plugged: SpinLock<Option<bool>>,
+    /// The links and the clocks are stopped; the chip has asked for them; and how often its line
+    /// has moved.
+    asleep: AtomicBool,
+    woken: AtomicBool,
+    calls: AtomicU32,
     stop: AtomicBool,
 }
 
@@ -246,36 +257,103 @@ impl Shared {
         Ok(())
     }
 
-    /// Plays what programs give the sound device.
+    /// Plays what programs give the sound device, and watches the jack. The links and the clocks
+    /// stop when there is nothing to play.
     fn serve<I: Io>(&self, s: &Sleepable, dsp: &Dsp<'_>, chip: &Chip<'_, I>, back: &Returned) {
         let mut mixed = alloc::vec![0; BLOCK_FRAMES * 2];
         let mut stream = 0u32;
         // Tried for the programs that have the device open now, and did not work.
         let mut failed = false;
+        let mut asleep = false;
+        let mut used = sched::now_ns();
+        let mut looked = 0;
         while !self.stopping() {
             bus::manager().wait_timeout(
                 s,
                 &self.face.wake,
-                &mut || self.stopping(),
+                &mut || self.stopping() || asleep && self.woken.load(Ordering::Acquire),
                 if failed { BUSY_NS } else { IDLE_NS },
             );
             let wanted = self.face.pcm().filter(|p| p.wants().1);
-            let Some(pcm) = wanted else {
+            if wanted.is_none() {
                 failed = false;
-                continue;
-            };
-            pcm.refuse(Dir::Play, failed);
-            if failed {
-                continue;
             }
-            stream = stream.wrapping_add(1);
-            let result = self.play(s, (dsp, chip, back), stream, &pcm, &mut mixed);
+            let called = asleep && self.woken.swap(false, Ordering::AcqRel);
+            let mut result = Ok(());
+            if called || asleep && wanted.is_some() && !failed {
+                result = chip
+                    .wake(|r| self.request(s, r))
+                    .map_err(|e| Failure::Hardware("waking the chip", e));
+                asleep = result.is_err();
+                used = sched::now_ns();
+                looked = 0;
+            }
+            if let Some(pcm) = wanted {
+                pcm.refuse(Dir::Play, failed);
+                if !failed && result.is_ok() {
+                    stream = stream.wrapping_add(1);
+                    result = self.play(s, (dsp, chip, back), stream, &pcm, &mut mixed);
+                    used = sched::now_ns();
+                }
+                failed |= result.is_err();
+            }
             if let Err(e) = result {
                 self.log(format_args!("playback failed: {e:?}"));
                 *self.playing.lock() = Playing::Failed(e);
-                failed = true;
             }
+            let now = sched::now_ns();
+            let tired = now.saturating_sub(used) > SLEEP_NS;
+            if !asleep && (tired || now.saturating_sub(looked) > LOOK_NS) {
+                self.look(chip);
+                looked = now;
+            }
+            if !asleep && tired {
+                let quiet = || self.woken.store(false, Ordering::Release);
+                let slept = chip.sleep(quiet, |r| self.spf.release(s, r));
+                if let Err(e) = slept {
+                    self.log(format_args!("the links did not stop: {e:?}"));
+                }
+                // Even then: the next use starts them anew.
+                asleep = true;
+            }
+            self.asleep.store(asleep, Ordering::Release);
         }
+    }
+
+    /// Looks at the jack, and tells `devd` that there is a new place for the sound to go, as the
+    /// HD Audio driver does (`devctl_notify("SND", "CONN", ...)`), if this is the sound device in
+    /// use.
+    fn look<I: Io>(&self, chip: &Chip<'_, I>) {
+        let is = chip.plugged().ok();
+        let was = core::mem::replace(&mut *self.plugged.lock(), is);
+        if is != Some(true) || was == is {
+            return;
+        }
+        let Some(pcm) = self.face.pcm() else { return };
+        let unit = pcm.config().unit;
+        if u32::try_from(sound::registry::default_unit()) == Ok(unit) {
+            let target = alloc::format!("cdev=dsp{unit}");
+            bus::manager().notify("SND", "CONN", "OUT", Some(&target));
+        }
+    }
+
+    fn describe_jack(&self, out: &mut Vec<u8>) {
+        let text: &[u8] = match *self.plugged.lock() {
+            Some(true) => b"plugged",
+            Some(false) => b"empty",
+            None => b"unknown",
+        };
+        out.extend_from_slice(text);
+    }
+
+    fn describe_links(&self, out: &mut Vec<u8>) {
+        let asleep = self.asleep.load(Ordering::Acquire);
+        let text = alloc::format!(
+            "{}, the chip called {} times",
+            if asleep { "stopped" } else { "running" },
+            self.calls.load(Ordering::Relaxed)
+        );
+        out.extend_from_slice(text.as_bytes());
     }
 
     /// Plays one stream: until nobody has had the device open for [`LINGER_NS`].
@@ -295,6 +373,7 @@ impl Shared {
         let mut p = Playback::start(dsp, chip, back, stream, volume, &mut fill)?;
         let mut wanted = sched::now_ns();
         let mut moved = wanted;
+        let mut looked = wanted;
         let result = loop {
             *self.playing.lock() = Playing::Now(p.blocks, p.dry);
             bus::manager().wait_timeout(
@@ -319,6 +398,10 @@ impl Shared {
                 if let Err(e) = p.volume(volume) {
                     break Err(e);
                 }
+            }
+            if now.saturating_sub(looked) > LOOK_NS {
+                self.look(chip);
+                looked = now;
             }
             if pcm.wants().1 {
                 wanted = now;
@@ -365,6 +448,8 @@ impl Shared {
 /// `qcom_lpassN`.
 pub struct Lpass {
     shared: Arc<Shared>,
+    /// The line the chip asks for its clock by, until it is listened to.
+    line: SpinLock<Option<IrqLine>>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -373,6 +458,15 @@ impl core::fmt::Debug for Lpass {
         f.debug_struct("Lpass")
             .field("state", &*self.shared.state.lock())
             .finish_non_exhaustive()
+    }
+}
+
+impl Lpass {
+    /// The chip's line rose.
+    fn called(&self, _: usize, _: &Sleepable) {
+        self.shared.calls.fetch_add(1, Ordering::Relaxed);
+        self.shared.woken.store(true, Ordering::Release);
+        self.shared.face.wake.wake_all();
     }
 }
 
@@ -402,13 +496,22 @@ impl Driver for Lpass {
                 playing: SpinLock::new(Playing::Idle),
                 face: Arc::new(Face::new(cx.unit())),
                 node: cx.node(),
+                plugged: SpinLock::new(None),
+                asleep: AtomicBool::new(false),
+                woken: AtomicBool::new(false),
+                calls: AtomicU32::new(0),
                 stop: AtomicBool::new(false),
             }),
+            line: SpinLock::new(Some(cx.irq(0)?)),
             thread: SpinLock::new(None),
         })
     }
 
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
+        let line = self.line.lock().take();
+        if let Some(line) = line {
+            cx.interrupt(line, None, Some(Self::called), 0)?;
+        }
         let shared = Arc::clone(&self.shared);
         let thread = sched::spawn("qcom_lpass", sched::Priority::KERNEL, move |s| {
             shared.run(s);
@@ -444,6 +547,12 @@ impl Driver for Lpass {
                 "playback",
                 "What the headphones play",
                 Shared::describe_playback,
+            );
+            add("jack", "The headphone jack", Shared::describe_jack);
+            add(
+                "links",
+                "The links to the sound chip",
+                Shared::describe_links,
             );
         });
         Ok(())
