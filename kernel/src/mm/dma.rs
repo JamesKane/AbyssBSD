@@ -15,6 +15,7 @@ use vm::dma::DmaMemory;
 use vm::{Order, Pfn};
 
 use super::PHYS;
+use super::blocks::{self, Asker};
 use super::combining::may_retype;
 use crate::arch::mmu::Mmu;
 
@@ -104,6 +105,9 @@ unsafe impl DmaMemory for KernelDma {
             phys.alloc_below(order, Pfn::containing(PhysAddr::new(below)))
         };
         super::publish(phys);
+        if pfn.is_none() {
+            blocks::failed(Asker::Device, order);
+        }
         Some(pfn?.addr().get())
     }
 
@@ -121,6 +125,9 @@ unsafe impl DmaMemory for KernelDma {
             Pfn::containing(PhysAddr::new(below.min(top_of_ram_locked(phys)))),
         );
         super::publish(phys);
+        if pfn.is_none() {
+            blocks::failed(Asker::Device, order);
+        }
         Some(pfn?.addr().get())
     }
 

@@ -15,6 +15,7 @@
 //! nobody has used yet to the buddy allocator, and retires the boot
 //! allocator.
 
+pub(crate) mod blocks;
 mod combining;
 pub(crate) mod dma;
 mod heap;
@@ -45,6 +46,7 @@ use vm::{Order, Pfn};
 use crate::arch;
 use crate::vmmeter::{COUNTS, Count};
 use arch::mmu::Mmu;
+use blocks::Asker;
 use hal::mmu::Paging as _;
 
 #[cfg(feature = "ktest")]
@@ -319,6 +321,16 @@ fn alloc_locked(order: Order, class: AllocClass) -> Option<PhysAddr> {
         a.alloc_only(order, KERNEL_ZONE)
             .or_else(|| user_ok.then(|| a.alloc_only(order, USER_ZONE)).flatten())
     };
+    if page.is_none() {
+        blocks::failed(
+            if class == AllocClass::Interrupt {
+                Asker::Interrupt
+            } else {
+                Asker::Thread
+            },
+            order,
+        );
+    }
     publish(a);
     page.map(Pfn::addr)
 }

@@ -8918,6 +8918,7 @@ mod user_memory {
                  dd if=/dev/zero of=/dev/null bs={big}m count=1; \
                  [ $? -eq 137 ] || exit 10; wait $! || exit 11; \
                  stats \"out of memory\"; rm /mnt/big; \
+                 sysctl vm.phys_free vm.block_failures; \
                  umount /mnt || exit 6; exit 7",
                 dev = disk.name(),
                 // One file alone larger than memory: all there is to free while it is read.
