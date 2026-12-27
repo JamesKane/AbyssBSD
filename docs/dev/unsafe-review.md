@@ -129,6 +129,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `ap_start` gets a live `ApStart` and a `CpuBlock` dedicated to this CPU, at kernel addresses, with interrupts masked.
 - PSCI calls follow SMCCC with the function's effects vouched for by the caller. `psci_call` declares `x4` to `x17` clobbered, since SMCCC 1.0 lets the callee change them.
 - `psci_cpu_on` is an `unsafe fn`: it starts a CPU executing at the caller's physical entry with the caller's context.
+- `secure_call` has `x0` to `x7` as operands and `x8` to `x17` as clobbers, which covers every SMCCC version. Its `dsb` orders this CPU's stores only. The caller vouches for the monitor's existence, the effects and the memory named.
 
 ### arch/aarch64/src/trap.rs
 - The vectors run on `SP_EL1` with interrupts masked, save a whole 304-byte `TrapFrame` (a multiple of 16) and restore it on exit. Entries from EL0 swap `SP_EL0` (user stack pointer and running thread from the `TPIDR_EL1` block).
@@ -735,6 +736,8 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### kernel/src/firmware_call.rs
 - The SiP call's only memory effect is on the SCMI shared-memory window its arguments name. The call is refused if the 128-byte window overlaps memory that is the kernel's to use (firmware memory in the direct map is allowed: the Orange Pi's window is such).
+- `Monitor::smc` is private and is handed only to `qcom_scm::start`'s three functions, which issue five fixed calls. The image's memory is whole pages of reserved regions, none of them sensitive, so in no mapping of the kernel's; the driver's `load` unmaps it (a duty the trait states) before the call that gives it away, and unmapping waits for the stores. Once that call was made, nothing is loaded there again.
+- `Metadata` is a buddy block below 4 GiB, zeroed before a reference to it exists, cleaned, and freed once, after the last call made has returned. It assumes the firmware does not protect those pages from the CPU, as the FreeBSD port's driver does on the same board.
 
 ### kernel/src/fs/cd9660.rs
 - `Sleepable::assume`: pagers fill in thread context with no map lock held.

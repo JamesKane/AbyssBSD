@@ -63,6 +63,8 @@ timers = { path = "../../drivers/time/timers" }
 [target.'cfg(any(target_arch = "aarch64", not(target_os = "none")))'.dependencies]
 cix-sky1 = { path = "../../platform/cix/sky1/description" }
 epss = { path = "../../platform/qualcomm/sc8280xp/epss" }
+qcom-adsp = { path = "../../platform/qualcomm/adsp" }
+qcom-scm = { path = "../../platform/qualcomm/scm" }
 tsens = { path = "../../drivers/monitoring/tsens" }
 qcom-sc8280xp = { path = "../../platform/qualcomm/sc8280xp/description" }
 acpi-tad = { path = "../../drivers/time/acpi-tad" }

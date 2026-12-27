@@ -120,6 +120,37 @@ pub unsafe fn psci_call(conduit: Conduit, fid: u64, a1: u64, a2: u64, a3: u64) -
     ret
 }
 
+/// A secure monitor call with the registers `x0` to `x7` that `regs` holds; what they hold
+/// after it (SMC Calling Convention 1.2 §2.4, for calls that return more than `x0`). The
+/// firmware sees every store this CPU made before the call. One made on another CPU, before the
+/// thread moved, is seen if something waited for it since, as unmapping device memory does.
+///
+/// # Safety
+///
+/// The machine must have a secure monitor: without one the instruction is undefined. The
+/// call's effects must be ones the caller accepts, and any memory it names must be the
+/// firmware's to read or write as the call does.
+pub unsafe fn secure_call(regs: &[u64; 8]) -> [u64; 8] {
+    let mut r = *regs;
+    let [x0, x1, x2, x3, x4, x5, x6, x7] = &mut r;
+    // SAFETY: a firmware call whose effects the caller vouched for. x0-x7 are results here;
+    // x8-x17 are declared changed for the reason `psci_call` gives, and x18-x30 and the stack
+    // pointer are preserved by every version of the convention.
+    unsafe {
+        asm!(
+            "dsb sy",
+            "smc #0",
+            inout("x0") *x0, inout("x1") *x1, inout("x2") *x2, inout("x3") *x3,
+            inout("x4") *x4, inout("x5") *x5, inout("x6") *x6, inout("x7") *x7,
+            lateout("x8") _, lateout("x9") _, lateout("x10") _, lateout("x11") _,
+            lateout("x12") _, lateout("x13") _, lateout("x14") _, lateout("x15") _,
+            lateout("x16") _, lateout("x17") _,
+            options(nostack),
+        );
+    }
+    r
+}
+
 /// PSCI `CPU_ON` (64-bit): starts the CPU with affinity `mpidr` at
 /// physical `entry` with `x0` = `context`. Returns the PSCI status (0 is
 /// success), which is an `int32`: what firmware leaves in the upper half of

@@ -7,6 +7,8 @@
 //! - No device stands for the temperature sensors: they are the business of
 //!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
 //!   ([`EPSS`]).
+//! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
+//!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
 //!
 //! Matched by the root table's OEM fields, whose revision is the chip's
 //! number: every board with Qualcomm's firmware for this chip.
@@ -14,9 +16,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use acpi_platform::{Extracted, FirmwareIdentity, PlatformSource};
+use acpi_platform::{DeviceProperty, Extracted, FirmwareIdentity, PlatformSource, PropertyValue};
 use aml::{Host, Interpreter, NodeId};
-use devtree::platform::FirmwareAgent;
+use devtree::platform::{ExtraMemory, FirmwareAgent};
 
 /// The platform's name in diagnostics.
 pub const NAME: &str = "qcom-sc8280xp";
@@ -63,6 +65,22 @@ pub const EPSS: [FirmwareAgent; 2] = [
     epss(&[(0x1859_2000, 0x1000)]),
 ];
 
+/// The audio DSP's `_HID`.
+pub const ADSP_HID: &str = "QCOM061B";
+
+/// The memory the UEFI map reserves for the audio DSP, base and length: the devicetree's
+/// `adsp-region` of the same firmware.
+pub const ADSP_MEMORY: (u64, u64) = (0x86c0_0000, 0x200_0000);
+
+/// The Radxa Dragon Q8B's (SMBIOS maker and product) audio DSP firmware, by its name in
+/// linux-firmware. Radxa's own image, which also runs the board's fan.
+pub const DRAGON_Q8B: &[DeviceProperty] = &[DeviceProperty {
+    hid: ADSP_HID,
+    name: "firmware-name",
+    value: PropertyValue::String("qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn"),
+    why: "no _DSD names the firmware signed for the board",
+}];
+
 /// The platform, for `kernel/table`.
 pub static PLATFORM: Sc8280xp = Sc8280xp;
 
@@ -93,11 +111,31 @@ impl PlatformSource for Sc8280xp {
         Self::matches(id)
     }
 
-    fn extract(&self, _: &mut Interpreter, _: &mut dyn Host, _: &[NodeId]) -> Extracted {
+    fn extract(&self, i: &mut Interpreter, h: &mut dyn Host, devices: &[NodeId]) -> Extracted {
         let mut x = Extracted::default();
         x.description.agents.extend(TSENS);
         x.description.agents.extend(EPSS);
+        let adsp = devices
+            .iter()
+            .find(|&&d| i.hid(d, h).ok().flatten().as_deref() == Some(ADSP_HID));
+        if let Some(&device) = adsp {
+            x.description.extra_memory.push(ExtraMemory {
+                device,
+                base: ADSP_MEMORY.0,
+                len: ADSP_MEMORY.1,
+                why: "the audio DSP's memory, which its _CRS leaves out",
+            });
+        }
         x
+    }
+
+    fn properties(&self, id: &FirmwareIdentity) -> &'static [DeviceProperty] {
+        let radxa = id.system.maker == "Radxa Computer Co., Ltd.";
+        if Self::matches(id) && radxa && id.system.product == "Radxa Dragon Q8B" {
+            DRAGON_Q8B
+        } else {
+            &[]
+        }
     }
 
     fn kept_smmus(&self, id: &FirmwareIdentity) -> &'static [u64] {

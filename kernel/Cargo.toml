@@ -90,6 +90,8 @@ epoch = { path = "../sys/epoch" }
 mbuf = { path = "../sys/mbuf" }
 net = { path = "../sys/net" }
 sky1-pd = { path = "../platform/cix/sky1/pd" }
+qcom-adsp = { path = "../platform/qualcomm/adsp" }
+qcom-scm = { path = "../platform/qualcomm/scm" }
 hda-driver = { path = "../drivers/sound/hda/driver" }
 snd-dummy = { path = "../drivers/sound/dummy" }
 sound = { path = "../sys/sound" }

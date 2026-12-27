@@ -34,7 +34,7 @@ Evidence is one of:
 | Dell OptiPlex 3060 | Partly | Runs from the USB stick, 2026-12-24: network, graphics, processor clock, temperature sensor, SMBus, TPM. Its disk has only been read. No install: none is approved on it |
 | Ryzen 7 9700X, ASRock B650E Taichi Lite | Not verified | Surveyed from Linux only |
 | Mac Pro (Late 2013) | Partly | Runs from a USB disk: network, the fan policy, 30 minutes of full processor load in the open, Sway on a D700, the speaker and DisplayPort sound, 2026-12-24 to 26. Not installed on its internal disk ([macpro.md](macpro.md)) |
-| Radxa Dragon Q8B (Qualcomm SC8280XP) | Partly | Runs from a USB stick to multi-user, 2026-12-26: serial, the firmware's display, USB-A, Ethernet, the SD card slot, temperatures, CPU frequency, the clock. Its NVMe has only been read. No GPU, sound or power management |
+| Radxa Dragon Q8B (Qualcomm SC8280XP) | Partly | Runs from a USB stick to multi-user, 2026-12-26: serial, the firmware's display, USB-A, Ethernet, the SD card slot, temperatures, CPU frequency, the clock, the audio DSP's start (which runs the fan). Its NVMe has only been read. No GPU, sound or power management |
 | Other UEFI and ACPI machines | Untested | The drivers match by class where the hardware has one (PCI, NVMe, AHCI, xHCI, HD Audio) |
 
 ## 3. Storage
@@ -117,4 +117,5 @@ The Radxa Dragon Q8B's own blocks:
 | Qualcomm EPSS CPU frequency control (SC8280XP) | `epss` | Radxa Dragon Q8B, 2026-12-26, every step. Set with `dev.cpu.0.freq`; `powerd` does not suit two kinds of core |
 | Qualcomm GENI I²C (SC8280XP) | `geniiic` | Radxa Dragon Q8B, 2026-12-26, with its clock chip only, at 400 kHz |
 | Qualcomm TLMM pins (SC8280XP) | `gpio` | Radxa Dragon Q8B, 2026-12-26: every pin read; the SD card slot uses one and its interrupt |
+| Qualcomm audio DSP start (SC8280XP) | `qcom_scm`, `qcom_adsp` | Radxa Dragon Q8B, 2026-12-26: started by hand and at boot, with Radxa's image in `/boot/firmware`, which is not shipped. No sound, USB-C services or crash recovery |
 | ACPI Time and Alarm Device | `acpi_tad` | Radxa Dragon Q8B, 2026-12-26: read, set, and right after a restart. No alarms |
