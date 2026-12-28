@@ -40,7 +40,9 @@ use ::tcp::syncache::{Expand, Listener, Reply, SynCache};
 use ::tcp::{Chain, Conf, Ctx, Fate, Inc, Path, Seg, Segment, Sock, Stats, Tcpcb, TwVerdict, tf};
 use abi::errno::Errno;
 use abi::inet::{INP_IPV4, INP_IPV6, inp, ss};
-use abi::socket::{SHUT_RD, SHUT_RDWR, SHUT_WR, SO_ACCEPTCONN, SO_LINGER, SO_OOBINLINE};
+use abi::socket::{
+    SHUT_RD, SHUT_RDWR, SHUT_WR, SO_ACCEPTCONN, SO_LINGER, SO_OOBINLINE, SO_REUSEPORT_LB,
+};
 use mbuf::{Packet, csum};
 use net::Vnet;
 use sync::SpinLock;
@@ -1056,6 +1058,9 @@ impl Socket {
             }
         }
         self.options.fetch_or(SO_ACCEPTCONN, Ordering::Relaxed);
+        // The table's lock before the socket's, never with it.
+        drop(i);
+        TCB.lock().listens(self.id);
         Ok(())
     }
 
@@ -1141,6 +1146,9 @@ impl Socket {
                     }
                 }
             }
+        }
+        if self.so_options() & SO_REUSEPORT_LB != 0 {
+            return Err(Errno::EOPNOTSUPP);
         }
         let (inc, flow) = {
             let mut t = TCB.lock();
@@ -1338,6 +1346,11 @@ impl Socket {
     /// until that ends.
     pub(crate) fn tcp_close(self: &Arc<Self>) {
         let linger0 = self.so_options() & SO_LINGER != 0 && self.inner.lock().linger == 0;
+        let balanced = self.so_options() & SO_REUSEPORT_LB != 0;
+        if self.is_listening() {
+            // Out of the lookups before its queue goes: another may listen here too.
+            TCB.lock().drop_hash(self.id);
+        }
         let (listen, dropped) = {
             let mut i = self.inner.lock();
             let Some(t) = i.tcp.as_mut() else {
@@ -1348,7 +1361,10 @@ impl Socket {
         };
         let st = state::of(&self.vnet);
         if let Some(q) = listen {
-            st.tcp.syncache.drop_listener(&st.tcp.stats, self.id);
+            // Another of its group may finish what it began.
+            if !balanced {
+                st.tcp.syncache.drop_listener(&st.tcp.stats, self.id);
+            }
             let _ = self.run_tcp(None, |tp, so, cx| ((), tp.close(so, cx)));
             TCB.lock().free(self.id);
             for s in q.comp {
@@ -2115,8 +2131,12 @@ fn input(vnet: &Arc<Vnet>, st: &state::State, m: Packet, a: &Arrival) {
                 (Family::Inet6, false) => {
                     tb.lookup6(vnet.id, &a.foreign, t.sport, &a.local, t.dport, true)
                 }
-                (Family::Inet, true) => tb.lookup4_listener(vnet.id, a4(&a.local), t.dport),
-                (Family::Inet6, true) => tb.lookup6_listener(vnet.id, &a.local, t.dport),
+                (Family::Inet, true) => {
+                    tb.lookup4_listener(vnet.id, a4(&a.foreign), t.sport, a4(&a.local), t.dport)
+                }
+                (Family::Inet6, true) => {
+                    tb.lookup6_listener(vnet.id, &a.foreign, t.sport, &a.local, t.dport)
+                }
             };
             p.and_then(|p| {
                 lp = Some(ListenerPcb::of(p));
@@ -2147,7 +2167,8 @@ fn input(vnet: &Arc<Vnet>, st: &state::State, m: Packet, a: &Arrival) {
         let mut reset = false;
         let mut recycle = false;
         let gate = |x: &Tcb| {
-            if x.dropped {
+            // A listener whose socket is just closing has let go of its queue.
+            if x.dropped || x.listen.is_none() && x.tp.state == Tstate::Listen {
                 Err(Not::Dropped)
             } else if x.listen.is_some() {
                 Err(Not::Listening)

@@ -152,6 +152,10 @@ pub mod tcp {
     pub const TCP_KEEPINTVL: i32 = 512;
     pub const TCP_KEEPCNT: i32 = 1024;
     pub const TCP_FASTOPEN: i32 = 1025;
+    /// The memory domain a listener of a `SO_REUSEPORT_LB` group is for.
+    pub const TCP_REUSPORT_LB_NUMA: i32 = 1026;
+    pub const TCP_REUSPORT_LB_NUMA_NODOM: i32 = -2;
+    pub const TCP_REUSPORT_LB_NUMA_CURDOM: i32 = -1;
     pub const TCP_FUNCTION_BLK: i32 = 8192;
     /// `TCP_MSS` (`tcp_mssdflt`), `TCP_MAXWIN`.
     pub const TCP_MSS: i32 = 536;
@@ -688,6 +692,21 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("TCP_KEEPINTVL", "netinet/tcp.h", tcp::TCP_KEEPINTVL as i64),
     c("TCP_KEEPCNT", "netinet/tcp.h", tcp::TCP_KEEPCNT as i64),
     c("TCP_FASTOPEN", "netinet/tcp.h", tcp::TCP_FASTOPEN as i64),
+    c(
+        "TCP_REUSPORT_LB_NUMA",
+        "netinet/tcp.h",
+        tcp::TCP_REUSPORT_LB_NUMA as i64,
+    ),
+    c(
+        "TCP_REUSPORT_LB_NUMA_NODOM",
+        "netinet/tcp.h",
+        tcp::TCP_REUSPORT_LB_NUMA_NODOM as i64,
+    ),
+    c(
+        "TCP_REUSPORT_LB_NUMA_CURDOM",
+        "netinet/tcp.h",
+        tcp::TCP_REUSPORT_LB_NUMA_CURDOM as i64,
+    ),
     c(
         "TCP_FUNCTION_BLK",
         "netinet/tcp.h",

@@ -305,8 +305,7 @@ does SLAAC.
 ## 14. The socket API
 
 INET and INET6 options follow FreeBSD, including multicast options, `IP_BINDANY` (privileged), `IP_RECVIF` and
-`SO_SETFIB`. `SO_REUSEPORT_LB` is accepted but has no load-balancing groups. Accept filters are not built
-(`SO_ACCEPTFILTER` returns `EINVAL`). See [compatibility.md](../overview/compatibility.md).
+`SO_SETFIB`. Accept filters are not built (`SO_ACCEPTFILTER` returns `EINVAL`). See [compatibility.md](../overview/compatibility.md).
 
 - **Sockets.** `AF_INET` and `AF_INET6`, `SOCK_DGRAM` (UDP), `SOCK_STREAM` (TCP) and `SOCK_RAW` (§8.1).
 - **Bind and connect** follow `in_pcbbind_avail`, `in_pcb_lport_dest`, `in_pcbconnect` and their IPv6 twins: a wildcard
@@ -314,6 +313,11 @@ INET and INET6 options follow FreeBSD, including multicast options, `IP_BINDANY`
   `IP_PORTRANGE`; reserved ports need `PRIV_NETINET_RESERVEDPORT` (`EACCES`); `EADDRINUSE` as `SO_REUSEADDR` and
   `SO_REUSEPORT` decide in FreeBSD; another user's port is refused. `IPV6_V6ONLY` (`net.inet6.ip6.v6only`, 1) decides
   whether an `AF_INET6` socket takes IPv4 as mapped addresses. The routing table decides reachability and the source.
+- **Load balancing** (`SO_REUSEPORT_LB`, `sys/inet/src/lbgroup.rs`). Sockets with the option on one address, port and
+  jail make a group of up to 256. The sender's address and port pick the member that a datagram or a new connection
+  goes to; a TCP socket is picked once it listens, and a UDP socket leaves the group when it connects. A listener with
+  the option cannot connect (`EOPNOTSUPP`). When a member closes, the others finish the handshakes it began.
+  `TCP_REUSPORT_LB_NUMA` knows one memory domain.
 - **Options and readiness.** `poll` and kqueue are the socket layer's generic ones. The levels are the socket's,
   `IPPROTO_IP` on `AF_INET`, `IPPROTO_IPV6` on `AF_INET6` (the other level is `EINVAL`) and `IPPROTO_TCP`; also
   `FIONREAD`, `FIONWRITE`, `FIONSPACE`.
@@ -393,5 +397,5 @@ See [platforms.md](../hardware/platforms.md) for which machine has which.
 - `ipfw`, `ipf`, `divert`, IPsec, SCTP (`sctp_*` return `ENOSYS`), CARP, `pfsync`, MAC.
 - Cloned interfaces `gre`, `stf`, `ovpn`, `geneve`.
 - TCP stacks other than `freebsd` (RACK, BBR), TCP offload engines, TCP Fast Open, `tcp_log`.
-- `SO_REUSEPORT_LB` groups; accept filters.
+- Accept filters.
 - `netmap`, Wi-Fi (`net80211`), InfiniBand, netgraph, multipath routing beyond `net.fibs` tables.

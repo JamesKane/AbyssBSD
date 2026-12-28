@@ -953,6 +953,7 @@ name = "inet"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "crypto",
  "event",
  "hal",
  "intmap",

@@ -12,7 +12,8 @@
 //! Behavior reference: sys/netinet/in_pcb.c (`in_pcbbind_avail`,
 //! `in_pcbbind_setup`, `in_pcb_lport_dest`, `in_pcbconnect`,
 //! `in_pcbdisconnect`, `in_pcblookup_local`, `in_pcblookup_hash_locked`),
-//! sys/netinet6/in6_pcb.c (the same for IPv6, `in6_pcbsetport`).
+//! sys/netinet6/in6_pcb.c (the same for IPv6, `in6_pcbsetport`). Load balancing groups are
+//! [`crate::lbgroup`]'s.
 
 use alloc::boxed::Box;
 #[cfg(test)]
@@ -22,7 +23,8 @@ use core::ops::{Deref, DerefMut};
 
 use abi::errno::Errno;
 use abi::inet::{INP_IPV4, INP_IPV6, INP_IPV6PROTO, inp};
-use abi::socket::{SO_REUSEADDR, SO_REUSEPORT, SO_REUSEPORT_LB};
+use abi::socket::{SO_ACCEPTCONN, SO_REUSEADDR, SO_REUSEPORT, SO_REUSEPORT_LB};
+use crypto::siphash::siphash24;
 use sync::SpinLock;
 
 use crate::addr::{
@@ -30,6 +32,7 @@ use crate::addr::{
     is_unspecified, is_v4mapped, v4_of,
 };
 use crate::jailnet::{Af, JailNet};
+use crate::lbgroup;
 use crate::{Cred, Family, Proto, Socket, tune};
 
 /// One PCB (`struct inpcb`).
@@ -75,6 +78,8 @@ pub struct Pcb {
     pub flow: u32,
     /// Where the table's lookup indices hold it, as of the last change.
     idx: Option<Indexed>,
+    /// `INP_INLBGROUP`: it is in one of the table's groups.
+    grouped: bool,
     /// Its entry in the table's connected hash for the packet paths, as
     /// last published.
     conn: Option<crate::pcbhash::Conn>,
@@ -163,6 +168,11 @@ pub struct Table {
     /// where a segment no connection takes finds its listener, however
     /// many connections share the port.
     wild: Index,
+    /// `SO_REUSEPORT_LB` groups by VNET and local port (`ipi_lbgrouphashbase`).
+    groups: intmap::IntMap<u64, lbgroup::Groups>,
+    /// What keeps a sender from choosing the member it reaches (`in_pcbhashseed`); made with
+    /// the first group.
+    seed: Option<[u8; 16]>,
     /// `ipi_gencnt`.
     pub gencnt: u64,
     /// `ipi_lastport`, `ipi_lasthi`, `ipi_lastlow`.
@@ -184,6 +194,8 @@ impl Table {
             ports: Index::new(),
             exact: Index::new(),
             wild: Index::new(),
+            groups: intmap::IntMap::new(),
+            seed: None,
             gencnt: 0,
             last: [0; 3],
             next_reap: u64::MAX,
@@ -397,6 +409,7 @@ impl Table {
                 },
                 flow: 0,
                 idx: None,
+                grouped: false,
                 conn: None,
             }),
         );
@@ -414,6 +427,7 @@ impl Table {
     pub(crate) fn free(&mut self, id: u64) {
         if let Some(p) = self.pcbs.remove(&id) {
             self.unhash(p.conn.as_ref());
+            self.ungroup(id, &p);
             self.unindex(id, p.idx);
             self.forget();
             self.gencnt += 1;
@@ -505,6 +519,7 @@ impl Table {
         for id in ids {
             if let Some(p) = self.pcbs.remove(&id) {
                 self.unhash(p.conn.as_ref());
+                self.ungroup(id, &p);
                 self.unindex(id, p.idx);
                 self.forget();
             }
@@ -571,6 +586,18 @@ impl Table {
             return;
         }
         let was = core::mem::replace(&mut p.idx, now);
+        // Out of its group unless it stays unconnected on its port, and into one only as it
+        // comes to the lookups unconnected (`in_pcbinshash`, `in_pcbrehash`).
+        let leaves = p.grouped && now.is_none_or(|i| i.connected);
+        let joins = was.is_none() && now.is_some_and(|i| !i.connected);
+        if leaves {
+            p.grouped = false;
+            if let Some(w) = was {
+                self.leave_group(port_key(w.vnet, w.lport), id);
+            }
+        } else if joins {
+            self.join_group(id, None);
+        }
         self.unindex(id, was);
         if let Some(i) = now {
             self.ports.insert(port_key(i.vnet, i.lport), id);
@@ -580,6 +607,120 @@ impl Table {
                 self.wild.insert(port_key(i.vnet, i.lport), id);
             }
         }
+    }
+
+    /// A PCB that left the map leaves its group.
+    fn ungroup(&mut self, id: u64, p: &Pcb) {
+        if let (true, Some(i)) = (p.grouped, p.idx) {
+            self.leave_group(port_key(i.vnet, i.lport), id);
+        }
+    }
+
+    /// Takes `id` out of its group on `port`; whether it was one that is picked, if it was in
+    /// one.
+    fn leave_group(&mut self, port: u64, id: u64) -> Option<bool> {
+        let g = self.groups.get_mut(&port)?;
+        let was = g.leave(id);
+        if g.is_empty() {
+            self.groups.remove(&port);
+        }
+        was
+    }
+
+    /// `in_pcbinslbgrouphash`: PCB `id`, unconnected and with a port, into the group its
+    /// address belongs to, if its socket has `SO_REUSEPORT_LB`.
+    fn join_group(&mut self, id: u64, domain: Option<u8>) {
+        let Some(p) = self.pcbs.get_mut(&id) else {
+            return;
+        };
+        let Some(so) = p.so.upgrade() else {
+            return;
+        };
+        if so.so_options() & SO_REUSEPORT_LB == 0 || matches!(so.proto, Proto::Raw(_)) {
+            return;
+        }
+        // An IPv6 socket that takes IPv4 too on every address balances neither.
+        if p.v4() && p.laddr4() == [0; 4] && p.family == Family::Inet6 {
+            return;
+        }
+        let key = lbgroup::Key {
+            prison: p.owner.as_ref().and_then(|o| o.jail()),
+            jail: p.jail.clone(),
+            vflag: p.vflag,
+            laddr: p.laddr,
+            zone: p.zone,
+            domain,
+        };
+        // A stream waits for `listen` ([`Table::listens`]).
+        let active = so.proto != Proto::Tcp || so.so_options() & SO_ACCEPTCONN != 0;
+        let port = port_key(p.vnet.id, p.lport);
+        if self.seed.is_none() {
+            let mut s = [0; 16];
+            for w in s.as_chunks_mut::<4>().0 {
+                *w = crate::random().to_ne_bytes();
+            }
+            self.seed = Some(s);
+        }
+        if self.groups.get(&port).is_none() {
+            self.groups.insert(port, lbgroup::Groups::default());
+        }
+        if let Some(g) = self.groups.get_mut(&port) {
+            p.grouped = g.join(key, id, active);
+        }
+    }
+
+    /// `in_pcblisten`: PCB `id`'s socket listens now.
+    pub(crate) fn listens(&mut self, id: u64) {
+        if let Some(p) = self.pcbs.get(&id)
+            && p.grouped
+            && let Some(g) = self.groups.get_mut(&port_key(p.vnet.id, p.lport))
+        {
+            g.listens(id);
+        }
+    }
+
+    /// `in_pcblbgroup_numa`: moves PCB `id` to the group for memory domain `domain`.
+    ///
+    /// # Errors
+    ///
+    /// `ENOENT` if it is in no group.
+    pub(crate) fn regroup(&mut self, id: u64, domain: Option<u8>) -> Result<(), Errno> {
+        let p = self.pcbs.get_mut(&id).ok_or(Errno::ENOENT)?;
+        if !core::mem::take(&mut p.grouped) {
+            return Err(Errno::ENOENT);
+        }
+        let port = port_key(p.vnet.id, p.lport);
+        self.leave_group(port, id);
+        self.join_group(id, domain);
+        Ok(())
+    }
+
+    /// The group member a packet from `faddr:fport` to `laddr:lport` goes to; the addresses in
+    /// PCB form, `sender` the bytes of the first.
+    fn balanced(
+        &self,
+        vnet: u32,
+        af: Af,
+        sender: &[u8],
+        fport: u16,
+        laddr: &In6,
+        lport: u16,
+    ) -> Option<&Pcb> {
+        if self.groups.is_empty() {
+            return None;
+        }
+        let g = self.groups.get(&port_key(vnet, lport))?;
+        let vflag = match af {
+            Af::Inet => INP_IPV4,
+            Af::Inet6 => INP_IPV6,
+        };
+        // `INP_PCBLBGROUP_PKTHASH`: the ports as they are, so that a sender's next port
+        // usually is the next member's.
+        let hash = || {
+            let h = siphash24(&self.seed.unwrap_or_default(), sender).to_le_bytes();
+            u32::from_le_bytes([h[0], h[1], h[2], h[3]]) ^ u32::from(lport ^ fport)
+        };
+        self.get(g.pick(af, vflag, laddr, hash)?)
     }
 
     /// Tests: the indices hold exactly what the PCBs say they should.
@@ -610,6 +751,21 @@ impl Table {
         assert_eq!(ports, self.ports.all(), "port index");
         assert_eq!(exact, self.exact.all(), "exact index");
         assert_eq!(wild, self.wild.all(), "wildcard index");
+        let grouped: BTreeSet<_> = self
+            .pcbs
+            .iter()
+            .filter(|(_, p)| p.grouped)
+            .map(|(&id, p)| {
+                assert!(p.hashed && p.wild(), "pcb {id} in a group");
+                (port_key(p.vnet.id, p.lport), id)
+            })
+            .collect();
+        let mut members = BTreeSet::new();
+        for (&k, g) in &self.groups {
+            assert!(!g.is_empty(), "no group");
+            members.extend(g.ids().map(|id| (k, id)));
+        }
+        assert_eq!(grouped, members, "groups");
         // The connected hash has each connected PCB, as it is now.
         if let Some(h) = self.hash {
             for (&id, p) in &self.pcbs {
@@ -808,14 +964,26 @@ impl Table {
         if exact.is_some() || !wildcard {
             return exact;
         }
-        self.lookup4_listener(vnet, laddr, lport)
+        self.lookup4_listener(vnet, faddr, fport, laddr, lport)
     }
 
     /// The unconnected PCB bound to `laddr` or the wildcard on `lport`,
     /// an IPv4 one before a mapped IPv6 one: [`Table::lookup4`] without
-    /// the connected PCBs, for a segment whose connection has just gone.
+    /// the connected PCBs, for a segment whose connection has just gone. A load balancing
+    /// group comes before them all, and `faddr:fport` picks the member.
     #[must_use]
-    pub fn lookup4_listener(&self, vnet: u32, laddr: [u8; 4], lport: u16) -> Option<&Pcb> {
+    pub fn lookup4_listener(
+        &self,
+        vnet: u32,
+        faddr: [u8; 4],
+        fport: u16,
+        laddr: [u8; 4],
+        lport: u16,
+    ) -> Option<&Pcb> {
+        let to = from_v4(laddr);
+        if let Some(p) = self.balanced(vnet, Af::Inet, &faddr, fport, &to, lport) {
+            return Some(p);
+        }
         // A jail's socket comes first (a jailed exact match at once, then a jailed wildcard),
         // and only for the addresses of its jail; then the others (`in_pcblookup_hash_wild_locked`).
         let (mut exact_l, mut wild, mut wild_mapped, mut jail_wild) = (None, None, None, None);
@@ -875,12 +1043,22 @@ impl Table {
         if exact.is_some() || !wildcard {
             return exact;
         }
-        self.lookup6_listener(vnet, laddr, lport)
+        self.lookup6_listener(vnet, faddr, fport, laddr, lport)
     }
 
     /// [`Table::lookup4_listener`] for IPv6.
     #[must_use]
-    pub fn lookup6_listener(&self, vnet: u32, laddr: &In6, lport: u16) -> Option<&Pcb> {
+    pub fn lookup6_listener(
+        &self,
+        vnet: u32,
+        faddr: &In6,
+        fport: u16,
+        laddr: &In6,
+        lport: u16,
+    ) -> Option<&Pcb> {
+        if let Some(p) = self.balanced(vnet, Af::Inet6, faddr, fport, laddr, lport) {
+            return Some(p);
+        }
         let (mut exact_l, mut wild, mut jail_wild) = (None, None, None);
         for p in self.on_port_wild(vnet, lport) {
             if p.vnet.id != vnet || !p.hashed || !p.v6() || !p.wild() || p.lport != lport {

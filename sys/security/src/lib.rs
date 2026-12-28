@@ -240,6 +240,14 @@ pub struct Owner {
     jails: Vec<i32>,
 }
 
+impl Owner {
+    /// Its jail's id, `None` in prison0.
+    #[must_use]
+    pub fn jail(&self) -> Option<i32> {
+        self.jails.first().copied()
+    }
+}
+
 impl Seen for Owner {
     fn real_uid(&self) -> u32 {
         self.ruid
@@ -254,7 +262,7 @@ impl Seen for Owner {
     }
 
     fn in_jail(&self) -> Option<i32> {
-        self.jails.first().copied()
+        self.jail()
     }
 }
 

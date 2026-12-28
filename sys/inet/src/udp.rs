@@ -1400,7 +1400,10 @@ fn multi_input6(
         ) {
             appends += 1;
         }
-        if so.so_options() & (abi::socket::SO_REUSEPORT | abi::socket::SO_REUSEADDR) == 0 {
+        if so.so_options()
+            & (abi::socket::SO_REUSEPORT | abi::socket::SO_REUSEPORT_LB | abi::socket::SO_REUSEADDR)
+            == 0
+        {
             break;
         }
     }

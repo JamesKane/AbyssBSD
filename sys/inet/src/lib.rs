@@ -55,6 +55,7 @@ pub mod in6;
 pub mod ip;
 pub mod ip6;
 pub mod jailnet;
+mod lbgroup;
 mod md5;
 pub mod mld6;
 pub mod nd6;

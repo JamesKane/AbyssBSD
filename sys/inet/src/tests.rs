@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use abi::errno::Errno;
 use abi::inet::{IPPROTO_IPV6, ipv6};
 use abi::socket::{
-    SHUT_WR, SO_ACCEPTFILTER, SO_LINGER, SO_OOBINLINE, SO_REUSEADDR, SO_REUSEPORT, SO_SNDLOWAT,
-    SOL_SOCKET,
+    SHUT_WR, SO_ACCEPTFILTER, SO_LINGER, SO_OOBINLINE, SO_REUSEADDR, SO_REUSEPORT, SO_REUSEPORT_LB,
+    SO_SNDLOWAT, SOL_SOCKET,
 };
 
 use crate::addr::{self, In6, LOOPBACK6, Sockaddr, sockaddr_in, sockaddr_in6, v4mapped};
@@ -572,6 +572,65 @@ fn tcp_close_with_linger_zero_resets() {
     assert_eq!(s.send_stream(b"x", false), Err(Errno::EPIPE));
     s.close();
     l.close();
+}
+
+/// How many connections each of `ls` got of `n` from 127.0.0.1 to `port`.
+fn spread(ls: &[&Arc<Socket>], port: u16, n: usize) -> std::vec::Vec<usize> {
+    let mut got = std::vec![0; ls.len()];
+    for _ in 0..n {
+        let c = tcp4();
+        c.connect(&sockaddr_in(LO, port), &user(), false).unwrap();
+        for (i, l) in ls.iter().enumerate() {
+            while let Ok(s) = l.accept() {
+                got[i] += 1;
+                s.close();
+            }
+        }
+        c.close();
+    }
+    got
+}
+
+#[test]
+fn a_load_balancing_group_shares_connections() {
+    let _g = setup();
+    let member = |addr: [u8; 4]| {
+        let l = tcp4();
+        set_int(&l, SOL_SOCKET, SO_REUSEPORT_LB, 1);
+        l.bind(&sockaddr_in(addr, 20140), &user()).unwrap();
+        l
+    };
+    let (a, b, c) = (member(LO), member(LO), member(LO));
+    // Bound is not enough.
+    a.listen(5, &user()).unwrap();
+    assert_eq!(spread(&[&a], 20140, 8), [8]);
+    b.listen(5, &user()).unwrap();
+    // Again is nothing new.
+    b.listen(6, &user()).unwrap();
+    let got = spread(&[&a, &b], 20140, 64);
+    assert_eq!(got[0] + got[1], 64);
+    assert!(got[0] > 8 && got[1] > 8, "{got:?}");
+    // The group of the address before that of the wildcard.
+    let any = member([0; 4]);
+    any.listen(5, &user()).unwrap();
+    assert_eq!(spread(&[&any], 20140, 0), [0]);
+    let got = spread(&[&a, &b, &any], 20140, 16);
+    assert_eq!((got[0] + got[1], got[2]), (16, 0));
+    // One that leaves takes nothing with it.
+    a.close();
+    assert_eq!(spread(&[&b], 20140, 16), [16]);
+    b.close();
+    c.close();
+    assert_eq!(spread(&[&any], 20140, 8), [8]);
+    any.close();
+    // A group takes 256; the next is bound all the same, and gets nothing.
+    let all: std::vec::Vec<_> = (0..257).map(|_| member(LO)).collect();
+    all[256].listen(5, &user()).unwrap();
+    all[0].listen(5, &user()).unwrap();
+    assert_eq!(spread(&[&all[0], &all[256]], 20140, 8), [8, 0]);
+    for l in all {
+        l.close();
+    }
 }
 
 #[test]

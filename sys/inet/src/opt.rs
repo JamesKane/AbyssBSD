@@ -664,6 +664,16 @@ impl Socket {
                         tp.cc = ::tcp::cc::Cc::new(a);
                     }
                 }
+                tcp::TCP_REUSPORT_LB_NUMA => {
+                    // One memory domain, as far as packets are concerned.
+                    let domain = match int(val)? {
+                        tcp::TCP_REUSPORT_LB_NUMA_NODOM => None,
+                        tcp::TCP_REUSPORT_LB_NUMA_CURDOM | 0 => Some(0),
+                        _ => return Err(Errno::EINVAL),
+                    };
+                    drop(i);
+                    return crate::pcb::TCB.lock().regroup(self.id, domain);
+                }
                 tcp::TCP_FASTOPEN => return Err(Errno::EINVAL),
                 tcp::TCP_INFO => return Err(Errno::EINVAL),
                 tcp::TCP_TXTLS_MODE => {
