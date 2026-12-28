@@ -8132,8 +8132,10 @@ mod user_memory {
             reserv::set_enabled(true);
             let space = AddressSpace::new().unwrap();
             enter(&space);
-            let at = VirtAddr::new(HINT.get().next_multiple_of(reserv::PAGES * PAGE));
-            let a = space.map_anonymous(&s, None, at, reserv::PAGES * PAGE, Prot::RW).unwrap().get();
+            // Not a whole 2 MiB, nor at the start of one: four runs are enough.
+            let at = VirtAddr::new(HINT.get().next_multiple_of(reserv::PAGES * PAGE) + 3 * RUN);
+            let a = space.map_anonymous(&s, None, at, PAGES * PAGE, Prot::RW).unwrap().get();
+            assert_eq!(a, at.get());
             let size = |space: &AddressSpace, page: u64| {
                 space.leaf(VirtAddr::new(a + page * PAGE)).unwrap().size
             };

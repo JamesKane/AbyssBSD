@@ -610,6 +610,7 @@ struct Memory {
     reserved: Mutex<std::collections::BTreeSet<u64>>,
     /// Hands out blocks for reservations.
     blocks: std::sync::atomic::AtomicBool,
+    least: AtomicU64,
     table: std::sync::OnceLock<reserv::Table>,
     spare: Mutex<std::vec::Vec<u64>>,
     /// Blocks handed out and neither split nor released.
@@ -625,6 +626,7 @@ impl Memory {
             reads: Mutex::default(),
             reserved: Mutex::default(),
             blocks: std::sync::atomic::AtomicBool::new(false),
+            least: AtomicU64::new(reserv::PAGES),
             table: std::sync::OnceLock::new(),
             spare: Mutex::default(),
             whole: Mutex::default(),
@@ -653,6 +655,10 @@ impl Memory {
 // where it is until the page is freed.
 unsafe impl PageOps for Memory {
     fn unmap(&self, _s: &sched::Sleepable, _cut: &[crate::object::Evicted]) {}
+
+    fn least_run(&self) -> u64 {
+        self.least.load(Ordering::Relaxed)
+    }
 
     fn alloc_zeroed(&self) -> Option<Pfn> {
         self.make(|_| {})
@@ -1279,6 +1285,38 @@ fn a_block_of_memory_serves_a_block_of_addresses() {
     assert_eq!(mem.reserved(), 509);
     // A mapping that does not line up with the colour takes none.
     assert!(fault_at(&o, zero + 4096, 2000, 600, None).0 < 1 << 40);
+    drop(o);
+    assert_eq!((mem.live(), mem.reserved()), (0, 0));
+}
+
+#[test]
+fn where_a_mapping_covers_less_that_much_is_worth_a_block() {
+    let mem = reserving();
+    mem.least.store(16, Ordering::Relaxed);
+    let o = Object::process_anonymous(mem);
+    // 40 pages from 3 before a multiple of 16, far into a 2 MiB.
+    let zero = 7 * BLOCK + (160 - 3) * 4096;
+    let a = fault_at(&o, zero, 40, 3, None);
+    assert_eq!(a.0 % reserv::PAGES, 160, "at its place in the block");
+    for i in 4..35 {
+        assert_eq!(fault_at(&o, zero, 40, i, None).0, a.0 + i - 3);
+    }
+    assert_eq!((mem.live(), mem.reserved()), (32, 480));
+    // What is left at both ends fills no 16.
+    for i in [2, 35] {
+        assert!(fault_at(&o, zero, 40, i, None).0 < BLOCKS);
+    }
+    // A page before index 0's own is nobody's; one that goes comes back.
+    o.free_range(20, 21);
+    assert_eq!(fault_at(&o, zero, 40, 20, None).0, a.0 + 17);
+    // The entry grown over the boundary: a second block, whole indices.
+    let far = fault_at(&o, zero, 600, 400, None);
+    assert_eq!(far.0 % reserv::PAGES, (157 + 400) % 512);
+    assert_eq!(mem.table.get().unwrap().stats().made, 2);
+    // Too small for one, and an object that ends too soon.
+    let small = Object::process_anonymous(mem);
+    assert!(fault_at(&small, 7 * BLOCK, 15, 0, None).0 < BLOCKS);
+    drop(small);
     drop(o);
     assert_eq!((mem.live(), mem.reserved()), (0, 0));
 }

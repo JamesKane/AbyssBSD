@@ -382,6 +382,14 @@ unsafe impl PageOps for KernelPages {
         Some(pfn)
     }
 
+    fn least_run(&self) -> u64 {
+        if <Format as pt::Format>::RUNS {
+            pt::RUN as u64
+        } else {
+            reserv::PAGES
+        }
+    }
+
     fn reservations(&self) -> Option<&reserv::Table> {
         super::reservation_table()
     }

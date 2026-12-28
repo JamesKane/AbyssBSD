@@ -223,6 +223,11 @@ pub unsafe trait PageOps: Sync {
     fn reserve_block(&self) -> Option<Pfn> {
         None
     }
+    /// How many pages in a row, a power of two, are worth a reservation: the
+    /// fewest that one mapping of more than a page can cover.
+    fn least_run(&self) -> u64 {
+        reserv::PAGES
+    }
     /// Where the reservations of the blocks it hands out are kept: the same
     /// table each time, and this memory's alone. [`Self::free`] gives each
     /// page to [`reserv::Table::unclaim`] first, and does as that says.

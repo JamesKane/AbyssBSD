@@ -4,7 +4,9 @@
 //! Reservations (`vm_reserv.c`): a process's own anonymous memory takes its
 //! pages from 2 MiB blocks of physical memory, each page at the place in the
 //! block that matches its place in 2 MiB of addresses, so that a block whose
-//! pages are all in use can be mapped by one large entry.
+//! pages are all in use can be mapped by one large entry. Where the CPU has a
+//! size between ([`PageOps::least_run`]), memory of that size is enough for a
+//! reservation, whose other frames wait for the object to grow, or go back.
 //!
 //! A reservation is found by its physical block ([`Table`], as
 //! `vm_reserv_array`), so that freeing a page finds it whichever object holds
@@ -41,7 +43,6 @@ use crate::{PAGE_SIZE, Pfn, VirtAddr};
 pub const ORDER: u32 = 9;
 /// Pages in one.
 pub const PAGES: u64 = 1 << ORDER;
-const BYTES: u64 = PAGES * PAGE_SIZE;
 const WORDS: usize = 1 << (ORDER - 6);
 /// Claims and returns between a changing reservation's moves to the queue's
 /// young end.
@@ -534,12 +535,20 @@ pub fn reclaim(ops: &dyn PageOps, want: u64) -> u64 {
 /// One may be gone from the table since, freed or broken.
 pub(super) type Blocks = BTreeMap<u64, Pfn>;
 
+/// The object indices of the reservation that starts at `base`, which may be
+/// before index 0 ([`Object::reservation_at`]).
+fn indices(base: u64) -> Range<u64> {
+    let end = base.wrapping_add(PAGES);
+    if end < base { 0..end } else { base..end }
+}
+
 impl Object {
     /// The index a reservation for a fault on page `index`, mapped at `page`
     /// by an entry covering `entry`, would start at: `None` if reservations
-    /// are off, the object takes none, or the 2 MiB of addresses around
-    /// `page` is not the entry's whole or does not line up with the object's
-    /// colour.
+    /// are off, the object takes none, or the addresses around `page` that one
+    /// mapping could cover ([`PageOps::least_run`], 2 MiB at most) are not the
+    /// entry's whole or do not line up with the object's colour. It may start
+    /// before index 0, wrapped: the frames before are for no page then.
     pub(crate) fn reservation_at(
         &self,
         page: VirtAddr,
@@ -564,12 +573,16 @@ impl Object {
             return None;
         }
         let at = index.wrapping_add(color) % PAGES;
-        let start = page.get().checked_sub(at * PAGE_SIZE)?;
-        if start < entry.start.get() || start.checked_add(BYTES)? > entry.end.get() {
+        let least = self.pages_ops.least_run();
+        let before = at % least;
+        let start = page.get().checked_sub(before * PAGE_SIZE)?;
+        if start < entry.start.get()
+            || start.checked_add(least * PAGE_SIZE)? > entry.end.get()
+            || index.checked_sub(before)?.checked_add(least)? > self.limit()
+        {
             return None;
         }
-        let base = index.checked_sub(at)?;
-        (base.checked_add(PAGES)? <= self.limit()).then_some(base)
+        Some(index.wrapping_sub(at))
     }
 
     /// This object's name in a [`Table`], given at its first use and no
@@ -592,7 +605,8 @@ impl Object {
     /// caller's, to fill ([`PageOps::claim`]) and then insert or free.
     pub(super) fn claim_reserved(&self, base: u64, index: u64) -> Option<Pfn> {
         let table = self.pages_ops.reservations()?;
-        let at = index - base;
+        let at = index.wrapping_sub(base);
+        let all = indices(base);
         {
             let mut inner = self.inner.lock();
             if let Some(claim) = inner.claim_in(table, self.owner(), base, at) {
@@ -600,7 +614,7 @@ impl Object {
             }
             // Pages there already: they are not in a block that this one
             // could be (`vm_reserv_alloc_page`'s look at the neighbours).
-            if inner.holds_any(base, base + PAGES) {
+            if inner.holds_any(all.clone()) {
                 return None;
             }
         }
@@ -614,9 +628,7 @@ impl Object {
             match inner.claim_in(table, self.owner(), base, at) {
                 // Lost a race: someone else made it.
                 Some(claim) => Err(claim),
-                None if !inner.holds_any(base, base + PAGES)
-                    && table.insert(first, self.owner(), base, at) =>
-                {
+                None if !inner.holds_any(all) && table.insert(first, self.owner(), base, at) => {
                     inner.reserved.insert(base, first);
                     Ok(Pfn(first.0 + at))
                 }
@@ -673,9 +685,9 @@ impl super::Inner {
         }
     }
 
-    /// Whether a page of `start..end` is here, in memory or on swap.
-    fn holds_any(&self, start: u64, end: u64) -> bool {
-        self.pages.range(start..end).next().is_some()
-            || self.swapped.range(start..end).next().is_some()
+    /// Whether one of `pages` is here, in memory or on swap.
+    fn holds_any(&self, pages: Range<u64>) -> bool {
+        self.pages.range(pages.clone()).next().is_some()
+            || self.swapped.range(pages).next().is_some()
     }
 }

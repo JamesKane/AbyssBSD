@@ -191,6 +191,8 @@ Tests: `pt`'s `marks_every_format`, `tests/user/mincore.c`.
 Between 4 KiB and 2 MiB, arm64 maps user memory in runs: 16 leaves of the last level with the contiguous
 bit, for which the CPU may keep one translation (FreeBSD's `L3C`; `Format::RUNS`, `PageSize::Size64K`).
 Reservations put the frames in a row, so memory touched in order comes to be mapped so without 2 MiB of it.
+On arm64 a mapping that holds one whole run is enough for a reservation (`PageOps::least_run`); elsewhere it
+must hold the whole 2 MiB. The frames it has no page for go back when memory is short.
 
 - **The rule:** the leaves of a run differ in nothing but their frames, which follow each other from one
   aligned to 64 KiB. No code changes one of them alone: `pt` takes the run apart first
