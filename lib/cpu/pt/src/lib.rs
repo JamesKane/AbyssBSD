@@ -442,7 +442,7 @@ impl<F: Format> PageTable<F> {
     }
 
     /// Maps `[va, va + len)` to `[pa, pa + len)`, using the largest leaves
-    /// that alignment and `max_leaf` allow.
+    /// that alignment, `max_leaf` and the tables there allow.
     ///
     /// On error, mappings made before the failure stay in place.
     pub fn map(
@@ -467,8 +467,16 @@ impl<F: Format> PageTable<F> {
         let mut done = 0;
         while done < len {
             let (v, p) = (va + done, pa + done);
-            let size = self.leaf_size(v, p, len - done);
-            self.map_one(mem, v, p, size, attrs)?;
+            let mut size = self.leaf_size(v, p, len - done);
+            // The table of mappings that were there before may be in the way of
+            // a large leaf: then smaller ones go in it.
+            while let Err(e) = self.map_one(mem, v, p, size, attrs) {
+                size = match (e, size) {
+                    (MapError::AlreadyMapped(_), PageSize::Size1G) => PageSize::Size2M,
+                    (MapError::AlreadyMapped(_), PageSize::Size2M) => PageSize::Size4K,
+                    _ => return Err(e),
+                };
+            }
             done += size.bytes();
         }
         Ok(())
@@ -548,12 +556,12 @@ impl<F: Format> PageTable<F> {
         Ok(())
     }
 
-    /// Removes the 4 KiB mappings covering `[va, va + len)`, passing each
-    /// unmapped physical page to `f`. Intermediate tables stay in place.
+    /// Removes the mappings covering `[va, va + len)`, passing each unmapped
+    /// 4 KiB physical page to `f`. Intermediate tables stay in place.
     ///
-    /// The range must be mapped entirely with 4 KiB leaves; on error,
-    /// pages before the failure are already unmapped. The caller flushes
-    /// the TLB.
+    /// The range must be mapped entirely, and hold the whole of each large
+    /// leaf in it, as one that [`Self::map`] made does; on error, pages
+    /// before the failure are already unmapped. The caller flushes the TLB.
     pub fn unmap(
         &mut self,
         mem: &mut impl Memory,
@@ -566,17 +574,26 @@ impl<F: Format> PageTable<F> {
             return Err(UnmapError::Misaligned);
         }
         let mut done = 0;
-        while done < len {
+        'leaves: while done < len {
             let v = va + done;
             let mut table = self.root;
             let mut level = F::root();
             while level.0 > 1 {
-                let e = mem.frame(table)[level.index(v)];
+                let slot = &mut mem.frame(table)[level.index(v)];
+                let e = *slot;
                 if !F::is_valid(e) {
                     return Err(UnmapError::NotMapped(v));
                 }
                 if !F::is_table(e, level) {
-                    return Err(UnmapError::LargePage(v));
+                    let size = level.span();
+                    if !v.is_aligned(size) || len - done < size {
+                        return Err(UnmapError::LargePage(v));
+                    }
+                    *slot = 0;
+                    let pa = F::address(e, level);
+                    (0..size / small).for_each(|n| f(pa + n * small));
+                    done += size;
+                    continue 'leaves;
                 }
                 table = F::address(e, level);
                 level = Level(level.0 - 1);
@@ -2568,6 +2585,56 @@ mod tests {
             pt.unmap(&mut mem, big, 0x1000, |_| {}),
             Err(UnmapError::LargePage(big))
         );
+    }
+
+    /// What `map` makes of a device's registers, `unmap` takes back, with
+    /// the 2 MiB leaves in the middle; part of one it leaves alone.
+    #[test]
+    fn unmaps_a_range_with_large_leaves_inside() {
+        for max in [PageSize::Size4K, PageSize::Size2M, PageSize::Size1G] {
+            let mut mem = VecMemory::default();
+            let mut pt = PageTable::<crate::aarch64::Aarch64>::new(&mut mem, max).unwrap();
+            let start = VirtAddr::new(0xffff_c000_0d41_0000);
+            let (pa, len) = (0x1501_0000, 0x48_0000);
+            pt.map(&mut mem, start, PhysAddr::new(pa), len, Attrs::KERNEL_RW)
+                .unwrap();
+            let large = start + 0x1f_0000;
+            if max != PageSize::Size4K {
+                assert_eq!(
+                    pt.unmap(&mut mem, large, 0x1000, |_| {}),
+                    Err(UnmapError::LargePage(large))
+                );
+            }
+            let mut freed = Vec::new();
+            pt.unmap(&mut mem, start, len, |p| freed.push(p.get()))
+                .unwrap();
+            assert!(freed.iter().copied().eq((pa..pa + len).step_by(4096)));
+            for at in (0..len).step_by(4096) {
+                assert_eq!(pt.translate(&mut mem, start + at), None);
+            }
+            // The addresses serve again, also where the tables of small leaves
+            // are and large ones would fit now.
+            pt.map(
+                &mut mem,
+                start,
+                PhysAddr::new(pa + 0x1000),
+                len,
+                Attrs::KERNEL_RW,
+            )
+            .unwrap();
+            pt.unmap(&mut mem, start, len, |_| {}).unwrap();
+            pt.map(&mut mem, start, PhysAddr::new(pa), len, Attrs::KERNEL_RW)
+                .unwrap();
+            for at in (0..len).step_by(4096) {
+                let t = pt.translate(&mut mem, start + at).unwrap();
+                assert_eq!(t.pa, PhysAddr::new(pa + at));
+            }
+            // What is mapped still is not mapped over.
+            assert!(matches!(
+                pt.map(&mut mem, large, PhysAddr::new(0), 2 << 20, Attrs::KERNEL_RW),
+                Err(MapError::AlreadyMapped(_))
+            ));
+        }
     }
 
     #[test]

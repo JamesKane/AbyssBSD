@@ -298,6 +298,45 @@ ktest! {
 }
 
 ktest! {
+    /// Registers whose place in the kernel's addresses lets the middle be
+    /// mapped by 2 MiB entries are unmapped again, and others can be mapped
+    /// where small entries were. Nothing is there: only the tables are looked
+    /// at.
+    fn a_device_mapped_large_is_unmapped() {
+        const LARGE: u64 = 2 << 20;
+        const LEN: u64 = 0x48_0000;
+        let far = 1u64 << 38;
+        let map = |off: u64| crate::mm::map_device(addr::PhysAddr::new(far + off), LEN).unwrap();
+        let middle = |va: VirtAddr| VirtAddr::new(va.get().next_multiple_of(LARGE));
+        let at = |va: VirtAddr| crate::mm::translate(middle(va));
+        // Kept until one is where the last one's end said it would be.
+        let mut kept = alloc::vec![map(0x1_0000)];
+        let large = loop {
+            assert!(kept.len() < 16, "no mapping came to line up with its registers");
+            let next = kept[kept.len() - 1].get() + LEN;
+            let va = map(next % LARGE);
+            kept.push(va);
+            if at(va).expect("mapped").size == pt::PageSize::Size2M {
+                break va;
+            }
+        };
+        for &va in &kept {
+            crate::mm::unmap_device(va, LEN);
+            assert!(at(va).is_none());
+        }
+        for off in [large.get() % LARGE, 0x1000, 0x1_0000, 0x1f_0000] {
+            let va = map(off);
+            let again = map(va.get() % LARGE);
+            crate::mm::unmap_device(va, LEN);
+            crate::mm::unmap_device(again, LEN);
+            let va = map(va.get() % LARGE);
+            assert!(at(va).is_some());
+            crate::mm::unmap_device(va, LEN);
+        }
+    }
+}
+
+ktest! {
     /// Nothing the kernel's tables map is both writable and executable,
     /// the direct map included, and nothing in them is open to user mode
     /// (FreeBSD: `vm.pmap.kernel_maps` shows no `rwx`). Some of it must be

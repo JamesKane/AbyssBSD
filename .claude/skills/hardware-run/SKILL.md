@@ -85,6 +85,8 @@ shell without a terminal is orphaned, so `SIGTSTP` is ignored, and `timeout` is 
 ## 5. Read before you ask
 
 - `dmesg`, `/var/log/messages`, and the serial log where there is a cable (one reader on the port at a time).
+- After scripted restarts, search the serial log for `panic:`. A panic during shutdown resets the machine, which then
+  comes back as if nothing had happened.
 - After a hang or panic: `EFI/ABYSS/PREVLOG.TXT` and `LOGRING.TXT` on the ESP; whether `/boot/nextboot.conf` was
   consumed says whether the boot reached our loader.
 - If a failure is silent, add the log line first, so that the next restart answers the question.
