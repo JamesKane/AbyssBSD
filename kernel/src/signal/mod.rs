@@ -693,6 +693,9 @@ fn send_as(
             (resumed, notify)
         }
     };
+    if resumed != Resumed::No {
+        p.go_on();
+    }
     if resumed == Resumed::Told {
         notify_parent(p, code::CLD_CONTINUED, SIGCONT.cast_signed());
     }
@@ -859,7 +862,7 @@ fn next(t: &UserThread) -> Option<Next> {
             // With the mask `sigreturn` restores and the alternate stack,
             // which `handle` needs: the lock is held here.
             let state = (ts.saved_mask.take().unwrap_or(ts.mask), ts.altstack);
-            return Some(Next::Handle(sig, info, action, state));
+            return Some(Next::Handle(sig, accepted(p, info), action, state));
         }
         let prop = prop(sig);
         if prop & STOP != 0 {
@@ -1617,5 +1620,17 @@ pub(crate) fn take_from(t: &UserThread, set: Sigset) -> Option<Siginfo> {
     let mut st = t.process().signals.lock();
     let mut ts = t.sig.lock();
     let drop = DISCARD_IGN.load(core::sync::atomic::Ordering::Relaxed);
-    st.take_in(&mut ts, set, drop)
+    let info = st.take_in(&mut ts, set, drop)?;
+    Some(accepted(t.process(), info))
+}
+
+/// A signal taken by a handler or `sigwait`, not one its debugger is shown: a POSIX timer's says how often the timer fired since it was sent
+/// (`itimer_accept`). The process's signals are locked.
+fn accepted(p: &Process, mut info: Siginfo) -> Siginfo {
+    if info.si_code == abi::signal::code::SI_TIMER
+        && let Some(n) = p.timers_if_any().and_then(|t| t.accept(info.si_trapno))
+    {
+        info._reason[0] = n;
+    }
+    info
 }

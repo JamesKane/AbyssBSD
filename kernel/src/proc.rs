@@ -723,6 +723,9 @@ pub(crate) struct Process {
     last_child: AtomicI32,
     /// Its interval and POSIX timers, made on first use (`p_itimers`).
     timers: sync::Once<Box<crate::timers::Timers>>,
+    held_timers: crate::timers::Held,
+    /// Calls of [`Process::go_on`] since the one under way began.
+    going_on: AtomicU32,
     /// Its asynchronous I/O requests, from its first (`p_aioinfo`).
     pub(crate) aio: SpinLock<Option<Arc<crate::aio::Kaio>>>,
     /// Block reads and writes and messages sent and received that
@@ -1225,6 +1228,8 @@ impl Process {
                 reaped: AtomicBool::new(false),
                 last_child: AtomicI32::new(0),
                 timers: sync::Once::new(),
+                held_timers: crate::timers::Held::new(Vec::new()),
+                going_on: AtomicU32::new(0),
                 aio: SpinLock::new(None),
                 io_counts: [const { AtomicU64::new(0) }; 4],
                 waiters: WaitQueue::new(),
@@ -1608,6 +1613,15 @@ impl Process {
             }
             let _ = self.timers.set(crate::timers::Timers::new(self));
         }
+    }
+
+    /// Its timers, if it ever had any.
+    pub(crate) fn timers_if_any(&self) -> Option<&crate::timers::Timers> {
+        self.timers.get().map(|t| &**t)
+    }
+
+    pub(crate) fn held_timers(&self) -> &crate::timers::Held {
+        &self.held_timers
     }
 
     /// The address space the process runs in now.
@@ -2158,7 +2172,7 @@ impl Process {
         if !kqueues.is_empty() {
             let table = child.files.lock(s);
             for (from, to) in &kqueues {
-                from.fork_into(to, &|fd| {
+                from.fork_into(to, &child, &|fd| {
                     i32::try_from(fd).is_ok_and(|fd| table.get(fd).is_ok())
                 });
             }
@@ -2729,7 +2743,7 @@ impl Process {
             job.end_stop();
             self.release_holds(&mut job);
         }
-        self.stop_wait.wake_all();
+        self.go_on();
         // One its debugger holds (`PT_SUSPEND`) parks by itself instead.
         if self.is_traced() {
             self.each_thread(|t| {
@@ -2738,6 +2752,29 @@ impl Process {
                 }
                 true
             });
+        }
+    }
+
+    /// After a stop ended, with nothing locked: its timers go on, then its threads. A timer may
+    /// stop it and continue it again: the timers are left to the call under way then, not gone
+    /// through inside it.
+    pub(crate) fn go_on(&self) {
+        let mut calls = self.going_on.fetch_add(1, Ordering::AcqRel) + 1;
+        if calls != 1 {
+            // Not left to the other call, whose thread may not get to run for long.
+            self.stop_wait.wake_all();
+            return;
+        }
+        loop {
+            crate::timers::go_on(self);
+            self.stop_wait.wake_all();
+            match self
+                .going_on
+                .compare_exchange(calls, 0, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return,
+                Err(more) => calls = more,
+            }
         }
     }
 
@@ -3178,17 +3215,12 @@ impl Process {
         self.layout.get()
     }
 
-    /// Ends a stop for `sig`, `SIGCONT` or `SIGKILL`.
+    /// Ends a stop for `sig`, `SIGCONT` or `SIGKILL`. If there was one, [`Self::go_on`] follows.
+    #[must_use]
     pub(crate) fn resume(&self, sig: u32) -> Resumed {
-        let resumed = {
-            let mut job = self.job.lock();
-            let resumed = job.resume(sig);
-            self.release_holds(&mut job);
-            resumed
-        };
-        if resumed != Resumed::No {
-            self.stop_wait.wake_all();
-        }
+        let mut job = self.job.lock();
+        let resumed = job.resume(sig);
+        self.release_holds(&mut job);
         resumed
     }
 

@@ -233,6 +233,12 @@ object type.
 `clock_nanosleep` with `TIMER_ABSTIME`, `settimeofday`, `clock_settime`, `adjtime`, `ntp_adjtime`
 (privileged, securelevel-limited), `clock_getcpuclockid2`.
 
+While a process is stopped, by a signal or its debugger, its interval timers, POSIX timers and `EVFILT_TIMER`s fire
+once more at most: the next expiry is worked out, but the callout stays unarmed (`held`). When it continues, what came
+due is told or counted before its threads are woken (`timers::go_on`). An expiry decides under the timer's lock, and
+the stop ends before `go_on` takes that lock, so no timer is left behind. A `timerfd` goes on, as FreeBSD's does. A
+POSIX timer's overruns are counted until its signal is delivered.
+
 The clock is disciplined as FreeBSD's: `ntp_adjtime`/`ntp_gettime` drive the PLL/FLL and leap-second
 state machine (kern_ntptime.c); `adjtime` slews at 500 ppm (5000 ppm while more than a second is
 left). Each windup crossing a second hands it to the discipline and rescales the counter. Kernel

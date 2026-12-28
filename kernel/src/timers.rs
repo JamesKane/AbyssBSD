@@ -15,8 +15,9 @@
 use alloc::boxed::Box;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
+use core::any::Any;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use abi::event::{
@@ -117,36 +118,55 @@ struct KqTimerState {
     next: u64,
     /// The period, 0 for an absolute timer.
     to: u64,
+    /// Due and its process stopped: not armed.
+    held: bool,
+    /// In its process's [`Held`], once at most (`KQ_TIMER_CB_ENQUEUED`). Only [`KqTimer::go_on`]
+    /// clears it.
+    listed: bool,
 }
 
 /// `EVFILT_TIMER`: `data` counts expiries since last reported; periodic
 /// unless `EV_ONESHOT` or `NOTE_ABSTIME`.
-struct KqTimer {
+pub(crate) struct KqTimer {
     callout: Pin<Box<Callout>>,
-    kn: AtomicPtr<Knote>,
+    kn: SpinLock<Weak<Knote>>,
+    /// Who made it: while that process is stopped, it rests.
+    p: Weak<Process>,
     st: SpinLock<KqTimerState>,
     /// A forked copy's `next` and period, which it resumes with.
     copied: Option<(u64, u64)>,
+    me: Weak<Self>,
 }
 
 /// The filter for a new `EVFILT_TIMER` knote.
 pub(crate) fn kevent_timer(_kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
-    Ok(Box::new(KqTimer::new(None)))
+    let p = Process::current().map_or_else(Weak::new, |p| Arc::downgrade(&p));
+    Ok(Box::new(KqTimerFilter(KqTimer::new(p, None))))
 }
 
+/// The knote's hold on its timer; a process that continues has another for a moment.
+struct KqTimerFilter(Arc<KqTimer>);
+
+/// A process's kqueue timers that rest while it is stopped (`p_kqtim_stop`).
+pub(crate) type Held = SpinLock<Vec<Weak<KqTimer>>>;
+
 impl KqTimer {
-    fn new(copied: Option<(u64, u64)>) -> Self {
-        Self {
+    fn new(p: Weak<Process>, copied: Option<(u64, u64)>) -> Arc<Self> {
+        Arc::new_cyclic(|me| Self {
+            me: Weak::clone(me),
             callout: Callout::new(),
-            kn: AtomicPtr::new(core::ptr::null_mut()),
+            kn: SpinLock::new(Weak::new()),
+            p,
             st: SpinLock::new(KqTimerState {
                 armed: false,
                 arming: 0,
                 next: 0,
                 to: 0,
+                held: false,
+                listed: false,
             }),
             copied,
-        }
+        })
     }
 
     /// `filt_timervalidate`: the period, or the absolute deadline in
@@ -179,6 +199,7 @@ impl KqTimer {
             st.to = to;
         }
         st.armed = true;
+        st.held = false;
         st.arming += 1;
         self.arm(st.next);
     }
@@ -190,15 +211,21 @@ impl KqTimer {
 
     /// `filt_timerexpire`, on the softclock thread.
     fn expire(_s: &Sleepable, arg: usize) {
-        // SAFETY: the timer's callout is drained before it goes.
+        // SAFETY: the timer's callout is drained before it goes, or it goes with `expired`'s last
+        // step.
         let me = unsafe { &*core::ptr::with_exposed_provenance::<Self>(arg) };
-        let kn = me.kn.load(Ordering::Acquire);
-        if kn.is_null() {
+        me.expired();
+    }
+
+    /// `filt_timerexpire_l`.
+    fn expired(&self) {
+        let me = self;
+        // Declared first, so let go of last: the knote may go with it, and the timer with that.
+        let Some(kn) = me.kn.lock().upgrade() else {
             return;
-        }
-        // SAFETY: the knote holds the filter, which drains its callout
-        // before the knote's other fields go.
-        let kn = unsafe { &*kn };
+        };
+        // Let go of after the lock.
+        let p = me.p.upgrade();
         let oneshot = kn.note().kev.flags & EV_ONESHOT != 0;
         let (delta, arming) = {
             let mut st = me.st.lock();
@@ -220,7 +247,7 @@ impl KqTimer {
                 if t >= st.next {
                     st.next = t + st.to;
                 }
-                me.arm(st.next);
+                me.arm_or_hold(p.as_deref(), &mut st);
                 (delta, st.arming)
             }
         };
@@ -238,33 +265,66 @@ impl KqTimer {
         });
     }
 
+    /// Arms it for its next time, or leaves that to [`go_on`] while its process is stopped.
+    fn arm_or_hold(&self, p: Option<&Process>, st: &mut KqTimerState) {
+        st.held = false;
+        if let Some(p) = p {
+            // The stop ends before `go_on` takes the list, so one seen here still finds the
+            // timer in it.
+            let mut held = p.held_timers().lock();
+            if p.is_stopped() {
+                st.held = true;
+                if !core::mem::replace(&mut st.listed, true) {
+                    held.push(Weak::clone(&self.me));
+                }
+                return;
+            }
+        }
+        self.arm(st.next);
+    }
+
+    /// Its process continues, and has taken it off its list: what came due is counted, and the
+    /// timer armed.
+    fn go_on(&self) {
+        {
+            let mut st = self.st.lock();
+            st.listed = false;
+            if !(st.armed && core::mem::take(&mut st.held)) {
+                return;
+            }
+            if now() < st.next {
+                self.arm(st.next);
+                return;
+            }
+        }
+        self.expired();
+    }
+
     fn stop(&self) {
         self.st.lock().armed = false;
         self.callout.stop();
     }
 }
 
-impl Filter for KqTimer {
+impl Filter for KqTimerFilter {
     fn attach(&self, kn: &Arc<Knote>) -> Result<(), Errno> {
-        self.kn.store(Arc::as_ptr(kn).cast_mut(), Ordering::Release);
-        if let Some((next, to)) = self.copied {
-            {
-                let mut st = self.st.lock();
-                st.next = next;
-                st.to = to;
-                st.armed = true;
-            }
-            self.arm(next);
+        *self.0.kn.lock() = Arc::downgrade(kn);
+        if let Some((next, to)) = self.0.copied {
+            let mut st = self.0.st.lock();
+            st.next = next;
+            st.to = to;
+            st.armed = true;
+            self.0.arm(next);
             return Ok(());
         }
         let mut r = Ok(());
         kn.trigger(|n| {
-            match Self::validate(n) {
+            match KqTimer::validate(n) {
                 Ok(to) => {
                     if n.sfflags & NOTE_ABSTIME == 0 {
                         n.kev.flags |= EV_CLEAR;
                     }
-                    self.start(n, to);
+                    self.0.start(n, to);
                 }
                 Err(e) => r = Err(e),
             }
@@ -274,8 +334,8 @@ impl Filter for KqTimer {
     }
 
     fn detach(&self, _kn: &Knote) {
-        self.st.lock().armed = false;
-        self.callout.drain();
+        self.0.st.lock().armed = false;
+        self.0.callout.drain();
     }
 
     fn event(&self, _kn: &Knote, note: &mut Note, _hint: u64) -> bool {
@@ -292,12 +352,12 @@ impl Filter for KqTimer {
         if kev.flags & abi::event::EV_ADD == 0 {
             return false;
         }
-        self.stop();
+        self.0.stop();
         note.kev.data = 0;
         note.sfflags = kev.fflags;
         note.sdata = kev.data;
-        match Self::validate(note) {
-            Ok(to) => self.start(note, to),
+        match KqTimer::validate(note) {
+            Ok(to) => self.0.start(note, to),
             Err(e) => {
                 note.kev.flags |= EV_ERROR;
                 note.kev.data = i64::from(e.get());
@@ -316,10 +376,24 @@ impl Filter for KqTimer {
         kev
     }
 
-    fn fork(&self, _kn: &Knote) -> Option<Box<dyn Filter>> {
-        let st = self.st.lock();
-        st.armed
-            .then(|| Box::new(Self::new(Some((st.next, st.to)))) as Box<dyn Filter>)
+    fn fork_for(&self, _kn: &Knote, child: &dyn Any) -> Option<Box<dyn Filter>> {
+        let st = self.0.st.lock();
+        let copied = st.armed.then_some((st.next, st.to))?;
+        drop(st);
+        let p = (child.downcast_ref::<Arc<Process>>()).map_or_else(Weak::new, Arc::downgrade);
+        Some(Box::new(Self(KqTimer::new(p, Some(copied)))))
+    }
+}
+
+/// `itimer_proc_continue` and `kqtimer_proc_continue`: `p`'s stop has ended. What came due
+/// meanwhile is told now, before its threads are woken, so that they find all of it at once.
+pub(crate) fn go_on(p: &Process) {
+    let held = core::mem::take(&mut *p.held_timers().lock());
+    for t in held.iter().filter_map(Weak::upgrade) {
+        t.go_on();
+    }
+    if let Some(t) = p.timers_if_any() {
+        t.go_on();
     }
 }
 
@@ -683,11 +757,16 @@ struct PosixState {
     interval: u64,
     overrun: i32,
     overrun_last: i32,
+    /// Due and its process stopped (`ITF_PSTOPPED`).
+    held: bool,
+    /// Its signal is being sent; it is armed after that (`it_usecount`).
+    firing: bool,
 }
 
 /// A POSIX timer (`struct itimer`).
 struct PosixTimer {
     callout: Pin<Box<Callout>>,
+    me: Weak<Self>,
     p: Weak<Process>,
     id: i32,
     clock: u32,
@@ -708,18 +787,33 @@ impl PosixTimer {
     fn expire(_s: &Sleepable, arg: usize) {
         // SAFETY: the callout is drained before the timer goes.
         let me = unsafe { &*core::ptr::with_exposed_provenance::<Self>(arg) };
+        // `fire` may let the process go on and delete the timer. (Without a hold on it left,
+        // its drop waits for this to return.)
+        let Some(me) = me.me.upgrade() else {
+            return;
+        };
+        me.expired();
+    }
+
+    fn expired(&self) {
+        let me = self;
+        let Some(p) = me.p.upgrade() else {
+            return;
+        };
         let Ok(cts) = crate::syscall::clock_ns(me.clock) else {
             return;
         };
         {
             let mut st = me.st.lock();
-            if st.value == 0 {
+            // One that is sending the signal arms it afterwards.
+            if st.value == 0 || st.firing {
                 return;
             }
             if cts < st.value {
-                me.arm(st.value);
+                me.arm_or_hold(&p, &mut st);
                 return;
             }
+            st.firing = true;
             if st.interval != 0 {
                 st.value = st.value.saturating_add(st.interval);
                 if cts >= st.value {
@@ -729,26 +823,51 @@ impl PosixTimer {
                         .saturating_add(i32::try_from(missed).unwrap_or(i32::MAX));
                     st.value = cts.saturating_add(st.interval) - (cts - st.value) % st.interval;
                 }
-                me.arm(st.value);
             } else {
                 st.value = 0;
             }
         }
-        me.fire();
+        // One at a time (`firing`) looks whether its signal still waits, and sends it.
+        me.fire(&p);
+        let mut st = me.st.lock();
+        st.firing = false;
+        if st.value != 0 {
+            me.arm_or_hold(&p, &mut st);
+        }
+    }
+
+    /// Arms it for its next time, or leaves that to [`Self::go_on`] while its process is
+    /// stopped. (The stop ends before `go_on` takes the lock held here.)
+    fn arm_or_hold(&self, p: &Process, st: &mut PosixState) {
+        st.held = p.is_stopped();
+        if !st.held {
+            self.arm(st.value);
+        }
+    }
+
+    /// As [`KqTimer::go_on`].
+    fn go_on(&self) {
+        if core::mem::take(&mut self.st.lock().held) {
+            self.expired();
+        }
+    }
+
+    /// It is out of its process's table: disarmed for good, its handler waited for. Only a
+    /// [`Self::go_on`] under way on another CPU may still send its signal after this.
+    fn remove(&self) {
+        self.st.lock().value = 0;
+        self.callout.drain();
     }
 
     /// `itimer_fire`: the signal, unless one from this timer still waits,
     /// which counts an overrun instead.
-    fn fire(&self) {
+    fn fire(&self, p: &Arc<Process>) {
         if self.sigev.notify == SIGEV_NONE {
             return;
         }
-        let Some(p) = self.p.upgrade() else {
-            return;
-        };
         let target = if self.sigev.notify == SIGEV_THREAD_ID {
             match crate::uthread::find(self.sigev.tid) {
-                Some(t) if Arc::ptr_eq(t.process(), &p) => Some(t),
+                Some(t) if Arc::ptr_eq(t.process(), p) => Some(t),
                 _ => {
                     let mut st = self.st.lock();
                     st.value = 0;
@@ -761,29 +880,19 @@ impl PosixTimer {
         } else {
             None
         };
-        if crate::signal::timer_queued(&p, self.id) {
+        if crate::signal::timer_queued(p, self.id) {
             let mut st = self.st.lock();
             st.overrun = st.overrun.saturating_add(1);
             return;
         }
-        let overrun = {
-            let mut st = self.st.lock();
-            st.overrun_last = st.overrun;
-            core::mem::take(&mut st.overrun)
-        };
         let mut info = crate::signal::user_info(self.sigev.signo, 0, abi::signal::code::SI_TIMER);
         info.si_pid = 0;
         info.si_value = self.sigev.value;
         info.si_trapno = self.id;
-        info._reason[0] = overrun;
         let _ = match &target {
             Some(t) => crate::signal::post_thread(t, info),
-            None => crate::signal::post(&p, info),
+            None => crate::signal::post(p, info),
         };
-        // The process may go with this, and the timer with it: nothing
-        // of `self` is used after.
-        drop(target);
-        drop(p);
     }
 }
 
@@ -798,6 +907,10 @@ struct Itimer {
 
 struct TimersState {
     itimers: [Itimer; 3],
+    /// The real one was due, or the others looked at, with the process stopped
+    /// (`P2_ITSTOPPED`).
+    real_held: bool,
+    cpu_held: bool,
 }
 
 /// A process's timers, made on first use.
@@ -807,11 +920,11 @@ pub(crate) struct Timers {
     cpu: Pin<Box<Callout>>,
     p: Weak<Process>,
     st: SpinLock<TimersState>,
-    posix: SpinLock<[Option<Pin<Box<PosixTimer>>>; TIMER_MAX]>,
+    posix: SpinLock<[Option<Arc<PosixTimer>>; TIMER_MAX]>,
 }
 
-/// When a CPU-time timer that was due at `value` is due again, `used` having
-/// been used: a whole number of intervals on, so that seeing it late does not
+/// When an interval timer that was due at `value` is due again, `used` having
+/// been used (or being the time): a whole number of intervals on, so that seeing it late does not
 /// make the period longer (`itimerdecr`); 0 if it does not repeat.
 fn next_due(value: u64, interval: u64, used: u64) -> u64 {
     if interval == 0 {
@@ -835,6 +948,8 @@ impl Timers {
             p: Arc::downgrade(p),
             st: SpinLock::new(TimersState {
                 itimers: [Itimer::default(); 3],
+                real_held: false,
+                cpu_held: false,
             }),
             posix: SpinLock::new([const { None }; TIMER_MAX]),
         })
@@ -896,6 +1011,7 @@ impl Timers {
         };
         let me = core::ptr::from_ref(self).expose_provenance();
         if which == 0 {
+            st.real_held = false;
             if value == 0 {
                 self.real.stop();
             } else {
@@ -911,35 +1027,77 @@ impl Timers {
         old
     }
 
+    fn arm_real(&self, at: u64) {
+        let me = core::ptr::from_ref(self).expose_provenance();
+        self.real.as_ref().reset(until(at), Self::real_expire, me);
+    }
+
+    /// As [`KqTimer::go_on`].
+    fn go_on(&self) {
+        let real = {
+            let mut st = self.st.lock();
+            if core::mem::take(&mut st.cpu_held) {
+                let me = core::ptr::from_ref(self).expose_provenance();
+                self.cpu.as_ref().reset(1, Self::cpu_expire, me);
+            }
+            core::mem::take(&mut st.real_held)
+        };
+        if real {
+            self.real_expired();
+        }
+        let all: Vec<_> = self.posix.lock().iter().flatten().cloned().collect();
+        for t in all {
+            t.go_on();
+        }
+    }
+
+    /// `itimer_accept`: timer `id`'s signal is delivered; how often it fired since it was sent.
+    pub(crate) fn accept(&self, id: i32) -> Option<i32> {
+        self.with_timer(id, |t| {
+            let mut st = t.st.lock();
+            st.overrun_last = core::mem::take(&mut st.overrun);
+            st.overrun_last
+        })
+        .ok()
+    }
+
     /// `realitexpire`: `SIGALRM`, and the next period, skipping those
     /// missed.
     fn real_expire(_s: &Sleepable, arg: usize) {
         // SAFETY: the callout is drained before the timers go.
         let me = unsafe { &*core::ptr::with_exposed_provenance::<Self>(arg) };
+        me.real_expired();
+    }
+
+    fn real_expired(&self) {
+        let me = self;
         let Some(p) = me.p.upgrade() else {
             return;
         };
         let fire = {
-            let mut st = me.st.lock();
+            let mut guard = me.st.lock();
+            let st = &mut *guard;
             let it = &mut st.itimers[0];
             let t = now();
             if it.value == 0 {
                 false
             } else if t < it.value {
-                me.real
-                    .as_ref()
-                    .reset(until(it.value), Self::real_expire, arg);
+                // The stop ends before `go_on` takes the lock held here.
+                st.real_held = p.is_stopped();
+                if !st.real_held {
+                    me.arm_real(it.value);
+                }
                 false
             } else {
                 if it.interval == 0 {
                     it.value = 0;
                 } else {
-                    while it.value <= t {
-                        it.value += it.interval;
+                    // At once: it may have been stopped for days.
+                    it.value = next_due(it.value, it.interval, t);
+                    st.real_held = p.is_stopped();
+                    if !st.real_held {
+                        me.arm_real(it.value);
                     }
-                    me.real
-                        .as_ref()
-                        .reset(until(it.value), Self::real_expire, arg);
                 }
                 true
             }
@@ -984,7 +1142,9 @@ impl Timers {
                     next = next.min(it.value - used.min(it.value));
                 }
             }
-            if next != u64::MAX {
+            // A stopped process uses no time.
+            st.cpu_held = next != u64::MAX && p.is_stopped();
+            if next != u64::MAX && !st.cpu_held {
                 me.cpu
                     .as_ref()
                     .reset(next.clamp(1, CPU_POLL), Self::cpu_expire, arg);
@@ -1033,7 +1193,8 @@ impl Timers {
             value: u64::from(id32.cast_unsigned()),
             tid: 0,
         });
-        all[id] = Some(Box::pin(PosixTimer {
+        all[id] = Some(Arc::new_cyclic(|me| PosixTimer {
+            me: Weak::clone(me),
             callout: Callout::new(),
             p: Weak::clone(&self.p),
             id: id32,
@@ -1044,6 +1205,8 @@ impl Timers {
                 interval: 0,
                 overrun: 0,
                 overrun_last: 0,
+                held: false,
+                firing: false,
             }),
         }));
         Ok(id32)
@@ -1065,8 +1228,7 @@ impl Timers {
             .filter(|&i| i < TIMER_MAX)
             .ok_or(Errno::EINVAL)?;
         let t = self.posix.lock()[i].take().ok_or(Errno::EINVAL)?;
-        // Dropping it drains its callout.
-        drop(t);
+        t.remove();
         Ok(())
     }
 
@@ -1113,13 +1275,16 @@ impl Timers {
             let cts = crate::syscall::clock_ns(t.clock)?;
             let mut st = t.st.lock();
             st.interval = interval;
+            st.held = false;
             if value != 0 {
                 st.value = if flags & abi::event::TIMER_ABSTIME == 0 {
                     cts.saturating_add(value)
                 } else {
                     value
                 };
-                t.arm(st.value);
+                if !st.firing {
+                    t.arm(st.value);
+                }
             } else {
                 st.value = 0;
                 t.callout.stop();
@@ -1138,6 +1303,7 @@ impl Timers {
         for which in 0..3 {
             self.setitimer(which, 0, 0);
         }
+        self.st.lock().cpu_held = false;
         self.real.drain();
         self.cpu.drain();
         self.exec();
@@ -1151,6 +1317,8 @@ impl Timers {
             .iter_mut()
             .filter_map(Option::take)
             .collect();
-        drop(gone);
+        for t in &gone {
+            t.remove();
+        }
     }
 }

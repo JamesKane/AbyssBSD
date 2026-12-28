@@ -392,12 +392,12 @@ fn fork_copies_what_copies() {
     q.register(&kev(3, EVFILT_USER, EV_ADD, 0, 0, 0), &t)
         .unwrap();
     let child = kq();
-    q.fork_into(&child, &|fd| fd == 0);
+    q.fork_into(&child, &(), &|fd| fd == 0);
     assert_eq!(child.knotes(), 2);
     let e = scan(&child, 8);
     assert_eq!((e.len(), e[0].udata), (1, 4));
     let child2 = kq();
-    q.fork_into(&child2, &|_| false);
+    q.fork_into(&child2, &(), &|_| false);
     assert_eq!(child2.knotes(), 1);
 }
 

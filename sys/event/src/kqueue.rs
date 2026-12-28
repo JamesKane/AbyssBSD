@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering, fence};
 
@@ -112,6 +113,13 @@ pub trait Filter: Send + Sync {
     fn fork(&self, kn: &Knote) -> Option<Box<dyn Filter>> {
         let _ = kn;
         None
+    }
+
+    /// [`Self::fork`], for a filter that has to know the forked process: `child`, which only
+    /// the kernel knows the type of.
+    fn fork_for(&self, kn: &Knote, child: &dyn Any) -> Option<Box<dyn Filter>> {
+        let _ = child;
+        self.fork(kn)
     }
 }
 
@@ -764,9 +772,9 @@ impl Kqueue {
     }
 
     /// Copies the knotes of this kqueue into `child`, a forked process's
-    /// copy (`kqueue_fork_copy`): those whose filters copy, and, for
+    /// copy, `process` (`kqueue_fork_copy`): those whose filters copy, and, for
     /// descriptors, whose descriptor `open` says the child has.
-    pub fn fork_into(&self, child: &Arc<Self>, open: &dyn Fn(u64) -> bool) {
+    pub fn fork_into(&self, child: &Arc<Self>, process: &dyn Any, open: &dyn Fn(u64) -> bool) {
         let all: Vec<Arc<Knote>> = {
             let st = self.st.lock();
             st.fds
@@ -781,7 +789,7 @@ impl Kqueue {
             if kn.fd && !open(kn.ident) {
                 continue;
             }
-            let Some(filt) = kn.filt.fork(&kn) else {
+            let Some(filt) = kn.filt.fork_for(&kn, process) else {
                 continue;
             };
             let note = kn.note();

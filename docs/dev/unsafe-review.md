@@ -1029,7 +1029,8 @@ None is known to be a memory error that current code can reach unless stated.
 - `reprogram` asserts interrupts are masked (debug kernels); `rearm` is safe and relies on it.
 
 ### kernel/src/timers.rs
-- Each handler's argument is the heap object owning the callout (a boxed filter, an `Arc<Timerfd>`, a pinned `PosixTimer`, a boxed `Timers`), which drains the callout before the rest goes; `Callout::drain` stops a handler re-arming it. The knote pointer is valid while the filter is (the knote's first field).
+- Each handler's argument is the heap object owning the callout (an `Arc<KqTimer>`, `Arc<Timerfd>` or `Arc<PosixTimer>`, a boxed `Timers`), which drains the callout before the rest goes; `Callout::drain` stops a handler re-arming it. `PosixTimer`'s handler holds a reference of its own, as sending the signal may lead to the timer's removal; a `KqTimer`'s holds the knote, which holds the timer. A handler that lets go of the last reference to its own object uses nothing of it afterwards.
+- A callout is armed from outside its handler (`go_on`, a new setting, a forked copy) only with the timer's state locked and by one that holds a reference to its owner, so the drain as the owner goes finds nobody but the handler left to arm it. The callout is the owner's first field: it is drained before the others go.
 
 ### kernel/src/tty/info.rs
 - `kinfo::sleepable()` in `status_line`: its one caller is `Tty::info`, which runs in thread context with no spin lock held (terminal input given a `Sleepable`, a pseudo-terminal write, an ioctl); the token stays a local.

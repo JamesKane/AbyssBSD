@@ -166,7 +166,7 @@ kernel/src/syscall/path.rs	90383cdd0043c352	1	46646038+	review agents (Claude Fa
 kernel/src/tests.rs	3e24dc350c17ca01	59	7a6ec7b8+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change; the second round's fixes by the author, tested, not reviewed again
 kernel/src/threads.rs	8a29d146d8b2a3cf	4	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 kernel/src/time.rs	39106e985aa2de00	19	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/timers.rs	17f74f90381a0cf5	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/timers.rs	91f09e10ee935ee6	5	3c9c6505+	a review agent (Claude Opus 5.6), reading only, four rounds; fixes by the author (Claude Opus 5.6), tested; after the last round only a comment changed
 kernel/src/tty/info.rs	8a3682f047fae2d8	1	534c878d+	the change's author (Claude Opus 5.6), reading; each calls Sleepable::assume where it called a function that only did so
 kernel/src/tty/mod.rs	a6f093a7f57696b6	4	534c878d+	the change's author (Claude Opus 5.6), reading; each calls Sleepable::assume where it called a function that only did so
 kernel/src/tty/pts.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
