@@ -104,8 +104,8 @@ USB4 and Thunderbolt tunneling have no driver.
 | Watchdog | Intel TCO (CI); not on the Z690-A or the Mac Pro. AMD and Arm SBSA watchdogs are experimental |
 | IOMMU | Arm SMMUv3 translates PCIe DMA on the Orange Pi. Intel VT-d and AMD-Vi are not used |
 | Temperature sensors | AMD (X870E); Intel chipsets (OptiPlex 3060); the Mac Pro's processor and system controller; the Dragon Q8B |
-| SMBus | Intel chipsets (CI; OptiPlex 3060, 2026-12-23). AMD chipsets are untested |
-| TPM 2.0 | The FIFO interface (CI; OptiPlex 3060, 2026-12-23) and the command-buffer interface (CI). AMD's firmware TPMs are untested |
+| SMBus | Intel chipsets (CI; OptiPlex 3060, 2026-12-23). AMD chipsets (X870E, 2026-12-28: reads) |
+| TPM 2.0 | The FIFO interface (CI; OptiPlex 3060, 2026-12-23) and the command-buffer interface (CI), with AMD's firmware TPM (X870E, 2026-12-28) |
 | Kernel dumps | Text dumps to NVMe (CI; Orange Pi, 2026-12-10) |
 | Real-time clock | CMOS, UEFI, and the Orange Pi's RX8900 |
 

@@ -101,9 +101,9 @@ Status words:
 | ACPI namespace | AML interpreter, `_STA`/`_CRS`/`_PRT`/`_DEP`, host bridges (`pcib`), power resources | `sys/acpi`, `lib/firmware/aml` | Supported (QEMU, bhyve, corpus, X870E, Orange Pi); Experimental (OptiPlex, Mac Pro) |
 | PCIe (`pci`, `pcib`) | ECAM (MCFG), bridges, capabilities, BARs, MSI/MSI-X | `sys/pci` | Supported |
 | ISA/LPC (`isab`, `isa`) | For chipset peripherals (`ichwd`, `amdsbwd`) | `drivers/bus/isa` | Supported |
-| SMBus (`ichsmb`, `intsmb`, `smbus`, `smb`) | Intel chipsets, ICH to Panther Lake (`ichsmb`); AMD chipsets since the SB800 (`intsmb`); `smbmsg(8)` once `smb` is loaded | `drivers/bus/smbus/*`, `sys/smbus` | `ichsmb`: Supported (QEMU q35); Experimental (OptiPlex: DIMM EEPROM reads as under FreeBSD). `intsmb`: Experimental, host-tested only |
+| SMBus (`ichsmb`, `intsmb`, `smbus`, `smb`) | Intel chipsets, ICH to Panther Lake (`ichsmb`); AMD chipsets since the SB800 (`intsmb`); `smbmsg(8)` once `smb` is loaded | `drivers/bus/smbus/*`, `sys/smbus` | `ichsmb`: Supported (QEMU q35); Experimental (OptiPlex: DIMM EEPROM reads as under FreeBSD). `intsmb`: Supported on the X870E (every register read equals stock's; writes and block transfers untried) |
 | WMI (`acpi_wmi`) | Management block list, `/dev/wmistatN`, `dev.acpi_wmi.N.bmof`; x86 only, as FreeBSD; no vendor driver on top | `sys/acpi/src/wmi.rs` | Experimental (OptiPlex) |
-| TPM 2.0 (`tpmtis`, `tpmcrb`) | `MSFT0101`: `/dev/tpm0`, entropy. The FIFO interface (`tpmtis`, start method 6) and the command-buffer interface (`tpmcrb`, start methods 7 and 2, the second of AMD's firmware TPMs) | `drivers/misc/tpm` | `tpmtis`: Supported (QEMU); Experimental (OptiPlex, Nuvoton NPCT75x). `tpmcrb`: Supported (QEMU, method 7); method 2 Experimental, host-tested only |
+| TPM 2.0 (`tpmtis`, `tpmcrb`) | `MSFT0101`: `/dev/tpm0`, entropy. The FIFO interface (`tpmtis`, start method 6) and the command-buffer interface (`tpmcrb`, start methods 7 and 2, the second of AMD's firmware TPMs) | `drivers/misc/tpm` | `tpmtis`: Supported (QEMU); Experimental (OptiPlex, Nuvoton NPCT75x). `tpmcrb`: Supported (QEMU, method 7); Supported on the X870E (method 2) |
 | VirtIO PCI | Modern and transitional, MSI-X/INTx | `sys/virtio` | Supported |
 | xHCI and USB | PCI class `0c0330` and ACPI `PNP0D10`, MSI-X, bulk streams, root and external hubs | `drivers/usb/xhci/*`, `sys/usb`, `lib/protocol/usb` | Supported (QEMU, X870E on PCI; Orange Pi on ACPI); Experimental (OptiPlex, Mac Pro) |
 | HID (`usbhid`, `hidbus`) | Transport and report descriptor parser | `sys/hid`, `lib/protocol/hid` | Supported |
@@ -280,7 +280,7 @@ The AMD64 Tier 1 physical machine.
 | USB | AMD 800 chipset xHCI ×2, CPU xHCI ×3, ASM4242 USB4 + xHCI | xHCI on PCI. USB4 tunneling out of scope |
 | Serial | No SPCR; FCH UARTs (`AMDI0020` ×5) and `PNP0500` ×4, no known rear COM port | No serial console |
 | Sound | HD Audio ×3 (ALC1220, RTX 4070, Radeon) | `hdac` runs all three |
-| TPM, SMBus | TPM 2.0 (command-buffer interface, started through ACPI); SMBus `1022:790b` revision 71h with the DDR5 modules' SPD5118 hubs | `tpmcrb`, `intsmb`: not yet tried here |
+| TPM, SMBus | TPM 2.0 (command-buffer interface, started through ACPI); SMBus `1022:790b` revision 71h with the DDR5 modules' SPD5118 hubs at 0x51 and 0x53. Firmware leaves page 7 selected in them (register `0x0b`), and their other registers then read 0, under stock too | `tpmcrb`, `intsmb` run both, and detach and attach again |
 | Other | PSP/CCP, I²C `AMDI0010`, GPIO `AMDI0030` | No driver |
 
 ### 5.3 Console strategy without serial
@@ -300,7 +300,7 @@ The AMD64 Tier 1 physical machine.
   changes; read `efibootmgr`). From Fedora, `sudo efibootmgr -n 0003`, without `-b`.
 - Fedora 44 stays as the Linux ground truth.
 - Stock FreeBSD's loader on `fbsdefi` is **not the release's**. The release loader opens every partition of every disk
-  to look for a pool before reading settings, so it stops for `abyssroot`'s passphrase, and it cuts each
+  to look for a pool before reading settings, so it stops for the passphrase of an encrypted one, and it cuts each
   `loader.env` line at 127 characters, too short for `uefi_rootdev` with an NVMe partition path (naming the root by
   disk number breaks when a USB stick shifts numbers). The installed one is release/15.1.0 `stand` built with
   `MK_LOADER_ZFS=no MK_LOADER_GELI=no` and `char buf[128]` in `boot_parse_arg` (`sys/kern/subr_boot.c`) made 256.
