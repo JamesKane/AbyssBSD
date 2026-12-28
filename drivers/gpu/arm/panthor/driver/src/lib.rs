@@ -167,6 +167,9 @@ pub(crate) struct Dev {
     /// When the thread is to look for jobs that have run for too long; 0 with none in flight.
     /// Written under the core lock.
     deadline: AtomicU64,
+    /// When the groups' turn on the GPU ends; 0 while no two have work. Written under the core
+    /// lock.
+    pub(crate) tick: AtomicU64,
     /// The firmware and the GPU's work.
     pub(crate) core: Mutex<work::Core>,
     /// Why the firmware did not boot, once it failed; what `dev.panthor.N.mcu` says.
@@ -524,6 +527,33 @@ impl Dev {
         }
     }
 
+    /// Ends a turn on the GPU, once it is time to.
+    fn take_turns(self: &Arc<Self>, s: &Sleepable) {
+        let at = self.tick.load(Ordering::Acquire);
+        // Dead firmware takes no requests: the turns go on after the reset.
+        if at == 0 || sched::now_ns() < at || self.hung() {
+            return;
+        }
+        {
+            let mut core = self.core.lock(s);
+            if self.gone() || self.failed() || !self.take_stock(&mut core) {
+                self.tick.store(0, Ordering::Release);
+                return;
+            }
+        }
+        // It is on, as there is work.
+        let Ok(on) = self.wake(s) else {
+            // Without power nobody takes turns; a submission begins them again.
+            let _core = self.core.lock(s);
+            self.tick.store(0, Ordering::Release);
+            return;
+        };
+        let mut core = self.core.lock(s);
+        if !self.gone() && !self.failed() && !self.hung() {
+            self.hw(&on).turns(&mut core, sched::now_ns());
+        }
+    }
+
     /// Whether the GPU is lost for good.
     pub(crate) fn failed(&self) -> bool {
         self.boot_failed.lock().is_some()
@@ -539,16 +569,18 @@ fn worker(d: &Arc<Dev>, s: &Sleepable) {
     let mut last_ping = sched::now_ns();
     loop {
         let deadline = d.deadline.load(Ordering::Acquire);
-        let until = match deadline {
-            0 => last_ping + PING_NS,
-            t => t.min(last_ping + PING_NS),
-        };
+        let tick = d.tick.load(Ordering::Acquire);
+        let until = [deadline, if d.hung() { 0 } else { tick }]
+            .into_iter()
+            .filter(|&t| t != 0)
+            .fold(last_ping + PING_NS, u64::min);
         let mut stop = || {
             d.requested.load(Ordering::Acquire)
                 || d.exit.load(Ordering::Acquire)
                 || !d.closed.lock().is_empty()
                 || d.hung()
                 || d.deadline.load(Ordering::Acquire) != deadline
+                || d.tick.load(Ordering::Acquire) != tick
         };
         let left = until.saturating_sub(sched::now_ns()).max(1);
         bus::manager().wait_timeout(s, &d.queue, &mut stop, left);
@@ -558,6 +590,7 @@ fn worker(d: &Arc<Dev>, s: &Sleepable) {
         if d.requested.swap(false, Ordering::AcqRel) {
             let _ = d.ensure_booted(s);
         }
+        d.take_turns(s);
         d.check_jobs(s);
         if d.hung() {
             match d.wake(s) {
@@ -783,6 +816,7 @@ impl Driver for Panthor {
             gone: AtomicBool::new(false),
             queue: WaitQueue::new(),
             deadline: AtomicU64::new(0),
+            tick: AtomicU64::new(0),
             core: Mutex::new(&CORE_LOCK, work::Core::new(info.as_present)),
             events: Mutex::new(&EVENTS_LOCK, ()),
             boot_failed: SpinLock::new(None),

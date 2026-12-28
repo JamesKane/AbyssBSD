@@ -40,11 +40,14 @@ The `pbha` data extension's `int_id_override` pairs pack into the `SYSC_ALLOC` w
 ## 4. Jobs, address spaces and scheduling
 
 - Per-file VMs with their own address-space slots and kernel ranges; binds use the lock, flush, unlock sequence (spec 04 §4.4). Ring instructions and the 16-instruction kernel job around a user stream; the queue's sync object is the job's fence. Tiler heaps with out-of-memory growth. File cleanup is deferred to the driver's thread.
-- **Scheduling.** A group takes a free CSG slot when it first has work and keeps it while running. With no slot free it takes that of a resident group with nothing in flight (longest unused), which is suspended to its suspend buffer and resumed later; with all busy the submission waits. Priorities: low and medium for anyone, high and realtime for a privileged caller; each resident group gets its own CSG priority.
+- **Scheduling.** A group takes a free CSG slot when it first has work and keeps it while running. With no slot free it takes that of a resident group with nothing in flight (longest unused), which is suspended to its suspend buffer and resumed later; with all busy its jobs wait in its rings. Priorities: low and medium for anyone, high and realtime for a privileged caller; each resident group gets its own CSG priority.
+- **Turns** (`panthor/hw/src/plan.rs`, spec 07 §7.6; `Hw::turns`). While two groups or more have work the driver's thread ends a turn every 10 ms: the group the firmware preferred goes behind its equals, and if more have work than fit, the last on a slot is suspended for the one that has waited longest. A group with nothing in flight stays ahead of its equals, so work that comes now and then does not wait. Nothing ticks while fewer than two have work.
+- **A share for lower priorities** (ours; the specification's order is strict): a group that could not run for 100 ms goes ahead of all but realtime ones for one turn, at most every 100 ms, so it costs the others a tenth at most.
+- **A busy group that does not suspend within 2 ms** keeps its slot until it does, and other work goes on: it is not worth a reset, which would take every group's work. Its own time limit ends it.
 - **A fault is stopped before the core lock is taken.** The MMU thread first disables the faulting slot (spec 04 §4.9.1), because a request may hold the lock while waiting on the firmware the fault stopped. Then the VM is marked faulted (re-enabled before next use) and every queue of its groups fatal.
 - **A failed job still completes:** a fatal queue's sync object is written to its last job number with an error, so waiters return.
 - **A job may run for 5 s** (`panthor/hw/src/watch.rs`, spec 07 §7.10.3). A queue's clock starts when it gets work and again with each job that finishes. While any job is in flight the driver's thread looks once a second, and terminates a group whose time is up, so at 5 to 6 s: its jobs finish with an error, its state says timed out, and it takes no more work. The firmware's progress timeout ends a group the same way, but a stream that loops counts as progress there.
-- **Only a group that could run is blamed.** The GPU runs the streams of four groups at once (measured: `pt_job 1 limit 3` and `4`), the highest CSG priorities first. A clock does not run while four groups before it, or any of a higher user priority, have work in flight. Of six endless groups four end after 6.0 s and the others after 11.0 s; a sound group behind them then goes on, and a low-priority client outlasts a 15 s flood of medium ones. Firmware that does not answer a ping gets the reset of §7, and no group the blame.
+- **Only a group that could run is blamed.** The GPU runs the streams of four groups at once (measured: `pt_job 1 limit 3` and `4`), the highest CSG priorities first. A clock runs only in the turns its group could run in: with a slot, and without four groups before it, or one of a higher user priority, that have work in flight. Firmware that does not answer a ping gets the reset of §7, and no group the blame.
 - **Memory is never freed while mapped for the GPU:** partly replaced mappings, a destroyed VM's heaps and buffers from failed group or heap creation are retired with their VM. `mem::update` unlocks even when the flush fails; a latched cache-flush completion is cleared, not refused.
 
 ## 5. Userland
@@ -89,11 +92,11 @@ On the Orange Pi, same Mesa 26.2.2; FreeBSD 16-CURRENT runs a sibling project's 
 
 FreeBSD's scaling holds 72 to 216 MHz on light work, so the `gl_frames` rows say less about the kernel. `gl_frames` is flat over 3,000 frames. Script: `tests/graphics/panthor/compare.sh`.
 
-Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address, with `limit` jobs that never end), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
+Tests: `tests/graphics/panthor/pt_job.c` (raw ioctls; with `fault` a stream at an unmapped address, with `limit` jobs that never end, with `share` groups that count their turns), `gles_probe.c`, `gl_frames.c`, `many-clients.sh`, `run-sway-panthor.sh`. The first boot that powers the GPU is announced beforehand: a hang costs a power cycle.
 
 ## 9. Not built and open
 
-- No rotation of a busy group on the 10 ms tick (spec 07 §7.6), so a long job holds its slot until its time is up and a low-priority client starves under a busy medium flood.
+- Turns (§4) are tested on the host only; the board run is `pt_job 1 share GROUPS LOW`.
 - Protected mode is not built.
 - User address spaces use spec 04's generic non-coherent `AS_MEMATTR`; spec 11 §11.7's vendor rule maps GPU memory non-cacheable. To decide.
 - Stock-package exit not met; a possible reboot under Sway; witness violations; grant leaks at reboot.

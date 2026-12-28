@@ -23,9 +23,13 @@
  *                                  GROUPS groups with a job that never ends and one behind it,
  *                                  beside a group that always has work in flight. The driver
  *                                  must end each of the first, with both jobs released and the
- *                                  group timed out: four within 6 s, and those that could not
- *                                  run beside them 5 s later. Nothing else ends: the busy group
- *                                  goes on, once there is room, and the GPU is not reset.
+ *                                  group timed out, once it has run for 5 s: up to three do
+ *                                  so all the time, and more take turns. Nothing else ends: the
+ *                                  busy group goes on, and the GPU is not reset.
+ *        pt_job rounds share GROUPS [LOW]
+ *                                  GROUPS groups of medium priority and LOW of low priority,
+ *                                  each adding to a word of its own without end, for 3 s: the
+ *                                  equal ones must get equal shares, and each low one some.
  */
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -188,7 +192,7 @@ idle_rounds(uint32_t group, volatile uint64_t *stream, volatile uint64_t *target
 }
 
 static int
-group_new(uint32_t vm, const struct drm_panthor_gpu_info *gi, uint32_t *handle)
+group_new_at(uint32_t vm, const struct drm_panthor_gpu_info *gi, int priority, uint32_t *handle)
 {
 	struct drm_panthor_queue_create qc = { .priority = 1, .ringbuf_size = 4096 };
 	struct drm_panthor_group_create gc;
@@ -197,7 +201,7 @@ group_new(uint32_t vm, const struct drm_panthor_gpu_info *gi, uint32_t *handle)
 	gc.queues = (struct drm_panthor_obj_array)DRM_PANTHOR_OBJ_ARRAY(1, &qc);
 	gc.max_compute_cores = gc.max_fragment_cores = __builtin_popcountll(gi->shader_present);
 	gc.max_tiler_cores = 1;
-	gc.priority = PANTHOR_GROUP_PRIORITY_MEDIUM;
+	gc.priority = priority;
 	gc.compute_core_mask = gc.fragment_core_mask = gi->shader_present;
 	gc.tiler_core_mask = gi->tiler_present;
 	gc.vm_id = vm;
@@ -205,6 +209,12 @@ group_new(uint32_t vm, const struct drm_panthor_gpu_info *gi, uint32_t *handle)
 		return (-1);
 	*handle = gc.group_handle;
 	return (0);
+}
+
+static int
+group_new(uint32_t vm, const struct drm_panthor_gpu_info *gi, uint32_t *handle)
+{
+	return (group_new_at(vm, gi, PANTHOR_GROUP_PRIORITY_MEDIUM, handle));
 }
 
 /* One job of `size` bytes at `va`, waited for `ns`: 0, or the wait's error, or 1 if refused. */
@@ -375,7 +385,7 @@ limit_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_
 		    (unsigned long long)(ended[k] / 1000), w == 0 ? "released" : strerror(-w),
 		    state);
 		/* TIMEDOUT alone: neither a fault, nor innocent. */
-		bad += ended[k] < 4900000 || ended[k] > (groups > 4 ? 12500000 : 6500000) || w != 0 || state != 1;
+		bad += ended[k] < 4900000 || ended[k] > (groups > 3 ? 12500000 : 6500000) || w != 0 || state != 1;
 		x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE");
 		bad += submit(stuck[k], STREAM_VA, 24, sc.handle) == 0;
 	}
@@ -394,6 +404,70 @@ limit_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_
 		    k < groups ? stuck[k] : k == groups ? busy : after };
 		bad += x(DRM_IOCTL_PANTHOR_GROUP_DESTROY, &gd, "GROUP_DESTROY") != 0;
 	}
+	return (bad);
+}
+
+static int
+share_round(uint32_t vm, const struct drm_panthor_gpu_info *gi, volatile uint64_t *stream,
+    volatile uint64_t *target, int medium, int low)
+{
+	uint32_t group[24], so[24];
+	uint64_t t, least = ~0ULL, most = 0, slowest;
+	int n = medium + low, bad = 0;
+	long before = resets();
+
+	if (medium < 1 || low < 0 || n > 24)
+		return (printf("pt_job: 1 to 24 groups\n"), 1);
+	for (int k = 0; k < n; k++) {
+		volatile uint64_t *p = stream + 32 + 8 * k;
+
+		target[8 * k] = 0;
+		p[0] = mov48(0, TARGET_VA + 64 * k);
+		p[1] = mov48(2, 1);
+		p[2] = 0x33ULL << 56 | 0ULL << 40 | 2ULL << 32 | 1;
+		/* Back to the addition, always. */
+		p[3] = 0x16ULL << 56 | 6ULL << 28 | 0xfffe;
+	}
+	__sync_synchronize();
+	for (int k = 0; k < n; k++) {
+		struct drm_syncobj_create sc = { 0 };
+
+		if (group_new_at(vm, gi, k < medium ? PANTHOR_GROUP_PRIORITY_MEDIUM :
+		    PANTHOR_GROUP_PRIORITY_LOW, &group[k]) ||
+		    x(DRM_IOCTL_SYNCOBJ_CREATE, &sc, "SYNCOBJ_CREATE"))
+			return (1);
+		so[k] = sc.handle;
+	}
+	for (int k = 0; k < n; k++)
+		if (submit(group[k], STREAM_VA + 256 + 64 * k, 32, so[k]))
+			return (1);
+	usleep(3000000);
+	for (int k = 0; k < n; k++) {
+		uint64_t v = target[8 * k];
+		uint32_t state = state_of(group[k]);
+
+		printf("pt_job: %s group %d: %llu additions, state %#x\n",
+		    k < medium ? "medium" : "low", k, (unsigned long long)v, state);
+		bad += v == 0 || state != 0;
+		if (k < medium) {
+			least = v < least ? v : least;
+			most = v > most ? v : most;
+		}
+	}
+	slowest = 0;
+	for (int k = 0; k < n; k++) {
+		struct drm_panthor_group_destroy gd = { .group_handle = group[k] };
+
+		t = now_us();
+		bad += x(DRM_IOCTL_PANTHOR_GROUP_DESTROY, &gd, "GROUP_DESTROY") != 0;
+		t = now_us() - t;
+		slowest = t > slowest ? t : slowest;
+		bad += wait1(so[k], 0) != 0;
+	}
+	printf("pt_job: the least is %llu%% of the most; a group went in %llu us at most; "
+	    "resets %ld to %ld\n", (unsigned long long)(most ? least * 100 / most : 0),
+	    (unsigned long long)slowest, before, resets());
+	bad += least * 10 < most * 7 || resets() != before;
 	return (bad);
 }
 
@@ -442,6 +516,11 @@ main(int argc, char **argv)
 		}
 		if (argc > 3 && strcmp(argv[2], "limit") == 0) {
 			failures += limit_round(vc.id, &gi, stream, target, atoi(argv[3]));
+			continue;
+		}
+		if (argc > 3 && strcmp(argv[2], "share") == 0) {
+			failures += share_round(vc.id, &gi, stream, target, atoi(argv[3]),
+			    argc > 4 ? atoi(argv[4]) : 0);
 			continue;
 		}
 		if (argc > 3 && strcmp(argv[2], "hang") == 0) {

@@ -16,6 +16,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
@@ -24,6 +25,7 @@ pub mod csf;
 pub mod fw;
 pub mod id;
 pub mod mmu;
+pub mod plan;
 pub mod regs;
 pub mod ring;
 pub mod sky1;

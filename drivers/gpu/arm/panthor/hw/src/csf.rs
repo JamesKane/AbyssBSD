@@ -491,11 +491,7 @@ pub fn start_group(s: &dyn Shared, i: &Iface, csg: &Blocks, g: &Group, streams: 
     write_u64(s, csg.input + CSG_ALLOW_COMPUTE, g.compute);
     write_u64(s, csg.input + CSG_ALLOW_FRAGMENT, g.fragment);
     s.write32(csg.input + CSG_ALLOW_OTHER, g.tiler);
-    if i.version.major >= 4 {
-        write_u64(s, csg.input + CSG_EP_REQ_64, u64::from(endpoint(g)));
-    } else {
-        s.write32(csg.input + CSG_EP_REQ, endpoint(g));
-    }
+    write_endpoint(s, i, csg, g);
     s.write32(csg.input + CSG_CONFIG, g.as_slot);
     write_u64(s, csg.input + CSG_SUSPEND_BUF, g.suspend);
     write_u64(s, csg.input + CSG_PROTM_SUSPEND_BUF, g.protm_suspend);
@@ -508,6 +504,26 @@ pub fn start_group(s: &dyn Shared, i: &Iface, csg: &Blocks, g: &Group, streams: 
         csg.output + CSG_ACK,
         CSG_ENDPOINT_CONFIG,
     );
+}
+
+/// Requests the endpoint configuration of `g`, which is on CSG slot `csg`, anew, for another
+/// priority (07 §7.3.4); the caller rings as above and waits for [`CSG_ENDPOINT_CONFIG`].
+pub fn set_priority(s: &dyn Shared, i: &Iface, csg: &Blocks, g: &Group) {
+    write_endpoint(s, i, csg, g);
+    toggle(
+        s,
+        csg.input + CSG_REQ,
+        csg.output + CSG_ACK,
+        CSG_ENDPOINT_CONFIG,
+    );
+}
+
+fn write_endpoint(s: &dyn Shared, i: &Iface, csg: &Blocks, g: &Group) {
+    if i.version.major >= 4 {
+        write_u64(s, csg.input + CSG_EP_REQ_64, u64::from(endpoint(g)));
+    } else {
+        s.write32(csg.input + CSG_EP_REQ, endpoint(g));
+    }
 }
 
 /// Requests `state` (SUSPEND or TERMINATE) of CSG slot `csg`; the caller rings as above.

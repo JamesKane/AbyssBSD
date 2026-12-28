@@ -9,14 +9,14 @@
               ring and chunk sizes are checked against 32 bits where userspace gives them"
 )]
 //!
-//! The scheduling is the simplest the firmware allows: a group takes a free CSG slot (and its
-//! address space a free MMU slot) when it first has work, and keeps them while it is running.
+//! A group takes a free CSG slot (and its address space a free MMU slot) when it first has work.
 //! There are 8 CSG slots and 7 address spaces for groups on the Sky1. A group that finds none
 //! free takes the slot of a resident group with nothing in flight, the one unused the longest
-//! (07 §7.6.3's idle pass), and when every resident group is busy the submission waits, a
-//! millisecond at a time, for one to finish. A busy group is never suspended and resumed, nor
-//! rotated on a tick (07 §7.6's mid-slice rotation is not built), and the priorities are not
-//! applied.
+//! (07 §7.6.3's idle pass). When every resident group is busy its jobs wait in its rings.
+//!
+//! While two groups or more have work they take turns ([`Hw::turns`], on the driver's thread every
+//! 10 ms): [`panthor::plan`] chooses who is on a slot and in what order the firmware prefers
+//! them, and a busy group that is not chosen is suspended, to be resumed on a later turn.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -29,9 +29,10 @@ use abi::errno::Errno;
 use drm::gem::Gem;
 use panthor::csf::{self, Blocks, Shared};
 use panthor::mmu::{self, Map};
+use panthor::plan::{self, Entry, Room, STARVED_NS, TICK_NS};
 use panthor::regs::Regs;
 use panthor::ring;
-use panthor::watch::{LOOK_NS, Look, Rank, Watch, held_back};
+use panthor::watch::{LIMIT_NS, LOOK_NS, Look, Rank, Watch, held_back};
 use sched::Sleepable;
 
 use crate::mcu::{Booted, SharedMem};
@@ -71,6 +72,15 @@ pub(crate) struct Core {
     as_slots: Vec<Option<(u64, u32)>>,
     /// Counts submissions, to tell which resident group was used longest ago.
     clock: u64,
+    /// When the last turn ended, when the groups were last looked at for one, and when one was
+    /// last put ahead of a higher priority.
+    turned: u64,
+    looked: u64,
+    went_ahead: u64,
+    /// One is ahead of a higher priority now.
+    ahead: bool,
+    /// A group with work has no slot.
+    waiting: bool,
     /// What the GPU may still use although its owner is done with it: something did not answer or
     /// did not stop. It goes with this, once the driver has stopped the GPU, or never
     /// (docs/drivers/model.md §8.4).
@@ -86,6 +96,11 @@ impl Core {
             csg: Vec::new(),
             as_slots: alloc::vec![None; n.max(1)],
             clock: 0,
+            turned: 0,
+            looked: 0,
+            went_ahead: 0,
+            ahead: false,
+            waiting: false,
             kept: Vec::new(),
         }
     }
@@ -188,6 +203,12 @@ pub(crate) struct Group {
     used: u64,
     /// The CSG priority it holds while resident (07 §7.5).
     csg_priority: u8,
+    /// When it last could run, or got work after it had none.
+    ran: u64,
+    /// It may have a job in flight: set by a submission, and cleared once seen to have none.
+    active: bool,
+    /// The firmware was told to suspend it at this time, and has not said yet that it did.
+    leaving: Option<u64>,
     /// It left its slot suspended: the firmware holds its registers in the suspend buffer, and the
     /// next start is a RESUME.
     suspended: bool,
@@ -630,6 +651,9 @@ impl Hw<'_> {
                 used: 0,
                 suspended: false,
                 csg_priority: 0,
+                ran: 0,
+                active: false,
+                leaving: None,
                 state: GState::Created,
                 compute: masks.0,
                 fragment: masks.1,
@@ -663,8 +687,14 @@ impl Hw<'_> {
             .ok_or(Errno::EINVAL)?;
         let mut off_firmware = true;
         if let Some(slot) = g.slot.take() {
-            off_firmware = self.terminate(core, slot, g.queues.len());
+            // One on its way off is waited for: two requests at once are not told apart.
+            off_firmware = if g.leaving.is_some() {
+                self.suspend_group(core, slot)
+            } else {
+                self.terminate(core, slot, g.queues.len())
+            };
             core.csg[slot as usize] = None;
+            self.slot_freed(core);
             if !off_firmware {
                 // Its memory can go once the GPU has been reset, and not before. Said again, as
                 // whoever saw to an earlier word of it did not know of this one.
@@ -804,8 +834,8 @@ impl Hw<'_> {
     /// Takes a CSG slot back from the resident group, other than `keep`, that has been unused the
     /// longest and has nothing in flight (the idle pass of 07 §7.6.3: the group's rings are
     /// empty and its jobs have finished, so TERMINATE loses nothing, and the next submission
-    /// starts it again from the rings' pointers). With `want_mmu`, only a group whose eviction
-    /// also gives its VM's MMU slot back counts. `false` when there is none to take.
+    /// starts it again from the rings' pointers). With `want_mmu`, only a group whose VM no busy
+    /// one keeps on its MMU slot counts. `false` when there is none to take.
     fn evict_idle(&self, core: &mut Core, keep: (u64, u32), want_mmu: bool) -> bool {
         let mut best: Option<(u64, u32, u32, u64)> = None; // (used, slot, group handle, file)
         for (slot, held) in core.csg.iter().enumerate() {
@@ -816,7 +846,11 @@ impl Hw<'_> {
             let Some(g) = core.files.get(&f).and_then(|x| x.groups.get(&h)) else {
                 continue;
             };
-            if g.state == GState::Terminated || g.timedout || g.fatal_queues != 0 || !group_idle(g)
+            if g.state == GState::Terminated
+                || g.leaving.is_some()
+                || g.timedout
+                || g.fatal_queues != 0
+                || !group_idle(g)
             {
                 continue;
             }
@@ -829,7 +863,7 @@ impl Hw<'_> {
                     .filter_map(|(_, x)| *x)
                     .filter(|&(f2, _)| f2 == f)
                     .filter_map(|(f2, h2)| core.files.get(&f2).and_then(|x| x.groups.get(&h2)))
-                    .any(|g2| g2.vm == g.vm);
+                    .any(|g2| g2.vm == g.vm && !group_idle(g2));
                 if others {
                     continue;
                 }
@@ -860,6 +894,13 @@ impl Hw<'_> {
         true
     }
 
+    /// A slot is free: whoever waits for one gets it now.
+    fn slot_freed(&self, core: &Core) {
+        if core.waiting {
+            self.turn_at(sched::now_ns());
+        }
+    }
+
     /// CSG slot `slot` is free: the firmware has let go of its group, one of `file`'s VM `vm_id`.
     /// The VM's MMU slot goes too when no other resident group of it is left.
     fn release_slot(&self, core: &mut Core, slot: u32, file: u64, vm_id: u32) {
@@ -882,8 +923,10 @@ impl Hw<'_> {
             vm.as_slot = None;
             self.mmu_mask
                 .fetch_and(!(1 << mslot), core::sync::atomic::Ordering::AcqRel);
+            vm.faulted = false;
             core.as_slots[mslot] = None;
         }
+        self.slot_freed(core);
     }
 
     /// Ends the groups with a job that has run for too long (07 §7.10.3), and says when to look
@@ -915,6 +958,7 @@ impl Hw<'_> {
             return;
         };
         g.timedout = true;
+        g.leaving = None;
         let (slot, queues, vm_id) = (g.slot, g.queues.len(), g.vm);
         if let Some(slot) = slot {
             self.log(format_args!(
@@ -924,7 +968,7 @@ impl Hw<'_> {
                 return;
             }
             // What it still had to say is not taken for the slot's next group's.
-            self.job_events(core, 1 << slot);
+            self.slot_events(core, 1 << slot, true);
             self.release_slot(core, slot, file, vm_id);
         }
         if let Some(g) = core
@@ -940,11 +984,11 @@ impl Hw<'_> {
 
     /// Whether a job is in flight: the GPU has to stay on. A queue that failed has none.
     pub(crate) fn busy(&self, core: &Core) -> bool {
-        core.csg
-            .iter()
-            .filter_map(|x| *x)
-            .filter_map(|(f, h)| core.files.get(&f).and_then(|x| x.groups.get(&h)))
-            .any(|g| !g.timedout && !group_idle(g))
+        // Those without a slot too: their jobs wait for one.
+        core.files
+            .values()
+            .flat_map(|f| f.groups.values())
+            .any(has_work)
     }
 
     /// Takes every group off the firmware and every address space but the MCU's off its slot,
@@ -974,6 +1018,7 @@ impl Hw<'_> {
                 .and_then(|f| f.groups.get_mut(&handle))
             {
                 g.slot = None;
+                g.leaving = None;
                 g.suspended = kept;
                 g.state = GState::Created;
                 if !kept {
@@ -1006,8 +1051,10 @@ impl Hw<'_> {
     /// How many.
     pub(crate) fn unseat(&self, core: &mut Core, kept: bool) -> usize {
         core.csg.fill(None);
+        core.ahead = false;
         let mut lost = 0;
         for g in core.files.values_mut().flat_map(|f| f.groups.values_mut()) {
+            g.leaving = None;
             if g.slot.take().is_none() && (kept || !g.suspended) {
                 continue;
             }
@@ -1019,6 +1066,9 @@ impl Hw<'_> {
             lost += 1;
         }
         self.unbind_all(core);
+        // Those whose jobs were waiting go on.
+        core.waiting = self.busy(core);
+        self.slot_freed(core);
         lost
     }
 
@@ -1039,15 +1089,25 @@ impl Hw<'_> {
     }
 
     /// Gives group `handle` of `file` a CSG slot (and its VM an MMU slot) and starts it
-    /// (07 §7.3.3). When all are taken, a resident group with nothing in flight gives its up;
-    /// `EAGAIN` if there is none (the caller tries again as jobs finish).
-    fn make_resident(&self, core: &mut Core, file: u64, handle: u32) -> Result<u32, Errno> {
+    /// (07 §7.3.3), with CSG priority `at` or one by its userspace priority. When all are taken, a
+    /// resident group with nothing in flight gives its up; `EAGAIN` if there is none, or if this
+    /// one is on its way off its slot (its turn comes: [`Self::turns`]).
+    fn make_resident(
+        &self,
+        core: &mut Core,
+        file: u64,
+        handle: u32,
+        at: Option<u8>,
+    ) -> Result<u32, Errno> {
         let (vm_id, slot) = {
             let g = core
                 .files
                 .get(&file)
                 .and_then(|f| f.groups.get(&handle))
                 .ok_or(Errno::EINVAL)?;
+            if g.leaving.is_some() {
+                return Err(Errno::EAGAIN);
+            }
             if let Some(s) = g.slot {
                 return Ok(s);
             }
@@ -1166,7 +1226,7 @@ impl Hw<'_> {
             .and_then(|f| f.groups.get(&handle))
             .ok_or(Errno::EINVAL)?;
         let b = csf::csg(&sh, &fw.iface, csg_slot).map_err(|_| Errno::EIO)?;
-        let csg_priority = pick_csg_priority(taken, g.priority);
+        let csg_priority = at.unwrap_or_else(|| pick_csg_priority(taken, g.priority));
         let mut streams = 0u32;
         for (j, q) in g.queues.iter().enumerate() {
             let c = csf::cs(&sh, &fw.iface, csg_slot, j as u32).map_err(|_| Errno::EIO)?;
@@ -1187,18 +1247,7 @@ impl Hw<'_> {
             );
             streams |= 1 << j;
         }
-        let cfg = csf::Group {
-            compute: g.compute,
-            fragment: g.fragment,
-            tiler: (g.tiler & 0xFFFF_FFFF) as u32,
-            max_compute: g.max[0],
-            max_fragment: g.max[1],
-            max_tiler: g.max[2],
-            priority: csg_priority,
-            as_slot: as_slot as u32,
-            suspend: g.suspend.va,
-            protm_suspend: g.protm.va,
-        };
+        let cfg = config(g, csg_priority, as_slot as u32);
         let state = if g.suspended {
             csf::CSG_RESUME
         } else {
@@ -1270,7 +1319,12 @@ impl Hw<'_> {
                     .unwrap_or_else(|| Arc::new(drm::syncobj::Done)));
             }
         }
-        let slot = self.make_resident(core, file, handle)?;
+        // Without a slot the job waits in its ring for the group's turn.
+        let slot = match self.make_resident(core, file, handle, None) {
+            Ok(slot) => Some(slot),
+            Err(Errno::EAGAIN) if !self.hung() => None,
+            Err(e) => return Err(e),
+        };
         core.clock += 1;
         let clock = core.clock;
         let fw = core.fw.as_ref().ok_or(Errno::ENODEV)?;
@@ -1298,9 +1352,12 @@ impl Hw<'_> {
         qu.io.mem.write_at::<u64>(8, extract);
         qu.insert += JOB_BYTES;
         qu.io.mem.write_at::<u64>(0, qu.insert);
-        // Its time counts from now if nothing is in flight before it.
-        qu.watch
-            .look(syncs.mem.read_at::<u64>(16 * q), qu.seq, false, now);
+        // Its time counts from now if nothing is in flight before it. If something is, the time
+        // since the last look is left for the next one to judge.
+        let done = syncs.mem.read_at::<u64>(16 * q);
+        if done >= qu.seq {
+            qu.watch.look(done, qu.seq, false, now);
+        }
         qu.seq += 1;
         let fence: Arc<dyn drm::Fence> = Arc::new(JobFence {
             syncs,
@@ -1309,9 +1366,16 @@ impl Hw<'_> {
             dev: Arc::downgrade(self.dev),
         });
         qu.last = Some(Arc::clone(&fence));
+        if !g.active {
+            g.active = true;
+            g.ran = now;
+        }
         hal::dma::doorbell_barrier();
-        self.gpu
-            .write32(0x8_0000 + (slot as usize + 1) * 0x1_0000, 1);
+        if let Some(slot) = slot {
+            self.gpu
+                .write32(0x8_0000 + (slot as usize + 1) * 0x1_0000, 1);
+        }
+        self.contend(core, (file, handle), now);
         // The driver's thread looks in a while, and from then on by itself as long as a job is in
         // flight: it is woken here at most once in that time.
         if self.deadline.load(Ordering::Relaxed) == 0 {
@@ -1320,11 +1384,282 @@ impl Hw<'_> {
         }
         Ok(fence)
     }
+
+    /// Group `me` was given work at time `now`: the turns begin if another has some too.
+    fn contend(&self, core: &mut Core, me: (u64, u32), now: u64) {
+        let group = |(f, h): (u64, u32)| core.files.get(&f).and_then(|x| x.groups.get(&h));
+        let Some(g) = group(me) else { return };
+        let (mut others, mut below) = (false, false);
+        for o in core.csg.iter().flatten().filter(|&&o| o != me) {
+            let Some(o) = group(*o).filter(|o| o.active) else {
+                continue;
+            };
+            others = true;
+            // One of a lower priority is preferred to it: put right at once.
+            below |=
+                o.priority < g.priority && (g.slot.is_none() || o.csg_priority > g.csg_priority);
+        }
+        let off = g.slot.is_none() || g.leaving.is_some();
+        core.waiting |= off;
+        // Ahead for a turn is not a mistake to put right.
+        if below && !core.ahead {
+            self.turn_at(now);
+        } else if off {
+            self.turn_at(now.max(core.turned + TICK_NS));
+        } else if others {
+            self.turn_at(now + TICK_NS);
+        }
+    }
+
+    /// Ends a turn, if two groups have work or one waits for a slot, and begins the next
+    /// (07 §7.6). Runs on the driver's thread.
+    pub(crate) fn turns(&self, core: &mut Core, now: u64) {
+        // However this one ends, there is another.
+        self.tick.store(now + TICK_NS, Ordering::Release);
+        // By the order as it was until now.
+        if self.overdue(core, now).is_some() {
+            // Seen to next, by `end_overdue`.
+            self.deadline.store(1, Ordering::Release);
+        }
+        for slot in 0..core.csg.len() {
+            self.tidy_slot(core, slot as u32, now);
+        }
+        if self.hung() {
+            return;
+        }
+        // Those to choose from; what else is on a slot keeps it.
+        let mut who: Vec<(u64, u32)> = Vec::new();
+        let mut entries: Vec<Entry> = Vec::new();
+        let (mut kept, mut kept_slots) = (0u16, 0usize);
+        for (&file, f) in &core.files {
+            for (&handle, g) in &f.groups {
+                let busy = has_work(g);
+                if g.slot.is_some() && (g.leaving.is_some() || !sound(g)) {
+                    kept |= 1 << g.csg_priority;
+                    kept_slots += 1;
+                } else if g.slot.is_some() || busy && sound(g) {
+                    who.push((file, handle));
+                    entries.push(Entry {
+                        user: g.priority,
+                        csg: g.slot.map(|_| g.csg_priority),
+                        space: (file, g.vm),
+                        busy,
+                        ran: g.ran,
+                    });
+                }
+            }
+        }
+        let spaces = (self.info.as_present & !1).count_ones() as usize;
+        let room = Room {
+            slots: core.csg.len().saturating_sub(kept_slots),
+            spaces: spaces.saturating_sub(kept_slots),
+        };
+        let full = now.saturating_sub(core.turned) >= TICK_NS;
+        let due = full && now.saturating_sub(core.went_ahead) >= STARVED_NS;
+        let p = plan::plan(&entries, room, now, full, due);
+        core.looked = now;
+        if full {
+            core.turned = now;
+            core.ahead = p.ahead;
+        }
+        if p.ahead {
+            core.went_ahead = now;
+        }
+        // Who has to go, the least preferred last. They keep their priorities until they do.
+        let mut going: Vec<usize> = (0..entries.len())
+            .filter(|i| entries[*i].csg.is_some() && !p.order.contains(i))
+            .collect();
+        going.sort_by_key(|&i| core::cmp::Reverse(entries[i].csg));
+        for &i in &going {
+            kept |= 1 << entries[i].csg.unwrap_or(0);
+        }
+        let order: Vec<(usize, u8)> = (p.order.iter().copied())
+            .zip(plan::priorities(kept, p.order.len()))
+            .collect();
+        let changed: Vec<((u64, u32), u8)> = order
+            .iter()
+            .filter(|&&(i, at)| entries[i].csg.is_some_and(|c| c != at))
+            .map(|&(i, at)| (who[i], at))
+            .collect();
+        if !self.prefer(core, &changed) {
+            return;
+        }
+        'groups: for &(i, at) in order.iter().filter(|&&(i, _)| entries[i].csg.is_none()) {
+            loop {
+                match self.make_resident(core, who[i].0, who[i].1, Some(at)) {
+                    Ok(_) => break,
+                    Err(Errno::EAGAIN) if !self.hung() => {
+                        let Some(v) = going.pop() else {
+                            break 'groups;
+                        };
+                        // One that takes its time gives its slot to a later turn.
+                        if !self.leave(core, who[v], now) {
+                            break;
+                        }
+                    }
+                    // Its jobs stay: it is tried again, or a reset sees to it.
+                    Err(_) => break 'groups,
+                }
+            }
+        }
+        let next = self.take_stock(core);
+        self.tick
+            .store(if next { now + TICK_NS } else { 0 }, Ordering::Release);
+    }
+
+    /// Before a turn: a group that has left slot `slot` since it was told to is taken off it, and
+    /// so is one that failed and has nothing left in flight.
+    fn tidy_slot(&self, core: &mut Core, slot: u32, now: u64) {
+        let Some((file, handle)) = core.csg[slot as usize] else {
+            return;
+        };
+        let Some(g) = core.files.get(&file).and_then(|f| f.groups.get(&handle)) else {
+            return;
+        };
+        let (vm_id, queues) = (g.vm, g.queues.len());
+        if let Some(since) = g.leaving {
+            let Some(fw) = core.fw.as_ref() else { return };
+            let sh = shared(fw);
+            let Ok(b) = csf::csg(&sh, &fw.iface, slot) else {
+                return;
+            };
+            if csf::csg_acked(&sh, &b, 0) {
+                self.left(core, slot);
+            } else if now.saturating_sub(since) > 2 * LIMIT_NS {
+                self.hang("a group did not suspend");
+            } else {
+                // It may have missed the doorbell.
+                csf::ring_group(&sh, &fw.iface, slot);
+                crate::mcu::ring(self.gpu);
+            }
+        } else if g.fatal_queues != 0 && !g.timedout && group_idle(g) {
+            if !self.terminate(core, slot, queues) {
+                return;
+            }
+            self.slot_events(core, 1 << slot, true);
+            if let Some(g) = core
+                .files
+                .get_mut(&file)
+                .and_then(|f| f.groups.get_mut(&handle))
+            {
+                g.slot = None;
+                g.state = GState::Terminated;
+            }
+            self.release_slot(core, slot, file, vm_id);
+        }
+    }
+
+    /// Gives the groups on slots their new CSG priorities, all at once (07 §7.6.4); `false` if the
+    /// firmware did not answer.
+    fn prefer(&self, core: &mut Core, changed: &[((u64, u32), u8)]) -> bool {
+        let Some(fw) = core.fw.as_ref() else {
+            return false;
+        };
+        let sh = shared(fw);
+        let mut asked: Vec<(u32, Blocks)> = Vec::new();
+        for &((file, handle), at) in changed {
+            let Some(f) = core.files.get_mut(&file) else {
+                continue;
+            };
+            let Some(g) = f.groups.get_mut(&handle) else {
+                continue;
+            };
+            let (Some(slot), Some(space)) = (g.slot, f.vms.get(&g.vm).and_then(|v| v.as_slot))
+            else {
+                continue;
+            };
+            let Ok(b) = csf::csg(&sh, &fw.iface, slot) else {
+                continue;
+            };
+            g.csg_priority = at;
+            csf::set_priority(&sh, &fw.iface, &b, &config(g, at, space as u32));
+            asked.push((slot, b));
+        }
+        for &(slot, _) in &asked {
+            csf::ring_group(&sh, &fw.iface, slot);
+        }
+        // The first wait rings for all.
+        asked
+            .iter()
+            .all(|(slot, b)| self.ring_and_wait(&sh, fw, *slot, b, csf::CSG_ENDPOINT_CONFIG))
+    }
+
+    /// Tells the firmware to suspend a busy group, and waits a little for it to be off its slot;
+    /// whether it is. One whose work cannot be interrupted soon is not worth a reset, which would
+    /// take the others' as well: it goes when it can, or when its time is up.
+    fn leave(&self, core: &mut Core, who: (u64, u32), now: u64) -> bool {
+        let Some(fw) = core.fw.as_ref() else {
+            return false;
+        };
+        let Some(g) = core
+            .files
+            .get_mut(&who.0)
+            .and_then(|f| f.groups.get_mut(&who.1))
+        else {
+            return false;
+        };
+        // It may have been taken off meanwhile, as an idle one.
+        let Some(slot) = g.slot else {
+            return true;
+        };
+        let sh = shared(fw);
+        let Ok(b) = csf::csg(&sh, &fw.iface, slot) else {
+            return false;
+        };
+        g.leaving = Some(now);
+        csf::stop_group(&sh, &b, csf::CSG_SUSPEND);
+        csf::ring_group(&sh, &fw.iface, slot);
+        crate::mcu::ring(self.gpu);
+        for _ in 0..200 {
+            if csf::csg_acked(&sh, &b, 0) {
+                self.left(core, slot);
+                return true;
+            }
+            bus::manager().delay_us(10);
+        }
+        false
+    }
+
+    /// The group on CSG slot `slot` is suspended: what it still had to say is taken, and the slot
+    /// is free (07 §7.3.5).
+    fn left(&self, core: &mut Core, slot: u32) {
+        self.slot_events(core, 1 << slot, true);
+        // Unless that ended it.
+        let Some((file, handle)) = core.csg[slot as usize] else {
+            return;
+        };
+        let Some(fw) = core.fw.as_ref() else { return };
+        let Some(g) = core
+            .files
+            .get_mut(&file)
+            .and_then(|f| f.groups.get_mut(&handle))
+        else {
+            return;
+        };
+        let sh = shared(fw);
+        for j in 0..g.queues.len() as u32 {
+            if let Ok(c) = csf::cs(&sh, &fw.iface, slot, j) {
+                csf::stop_stream(&sh, &c);
+            }
+        }
+        g.slot = None;
+        g.leaving = None;
+        g.suspended = true;
+        g.state = GState::Created;
+        if g.fatal_queues != 0 {
+            // It does not come back, so what its other queues had left fails too.
+            fail_queues(g, u32::MAX);
+            g.state = GState::Terminated;
+            self.wake_all();
+        }
+        let vm_id = g.vm;
+        self.release_slot(core, slot, file, vm_id);
+    }
 }
 
 impl Dev {
     /// A group with a job that has run for too long, if there is one. Sets when to look next, or
-    /// never if no job is in flight. Only a group on the firmware has jobs in flight.
+    /// never if no job is in flight. One without a slot has none of its time running.
     pub(crate) fn overdue(&self, core: &mut Core, now: u64) -> Option<(u64, u32)> {
         let resident = || core.csg.iter().filter_map(|x| *x);
         let running: Vec<Rank> = resident()
@@ -1334,19 +1669,16 @@ impl Dev {
             .collect();
         let mut next = 0;
         let mut found = None;
-        for (file, handle) in resident() {
-            let Some(g) = core
-                .files
-                .get_mut(&file)
-                .and_then(|f| f.groups.get_mut(&handle))
-                .filter(|g| !g.timedout)
-            else {
-                continue;
-            };
-            let held = held_back(rank(g), &running);
+        let all = (core.files.iter_mut())
+            .flat_map(|(&f, x)| x.groups.iter_mut().map(move |(&h, g)| ((f, h), g)));
+        for ((file, handle), g) in all.filter(|(_, g)| g.active && !g.timedout) {
+            let could = g.slot.is_some() && !held_back(rank(g), &running);
+            if could {
+                g.ran = now;
+            }
             for (k, q) in g.queues.iter_mut().enumerate() {
                 let done = g.syncs.mem.read_at::<u64>(16 * k);
-                match q.watch.look(done, q.seq, held, now) {
+                match q.watch.look(done, q.seq, could, now) {
                     Look::Idle => continue,
                     Look::Until(_) => {}
                     // If it cannot be ended now, it is tried again.
@@ -1357,6 +1689,33 @@ impl Dev {
         }
         self.deadline.store(next, Ordering::Release);
         found
+    }
+
+    /// The next turn is to end at time `at`, or before if that is what was said already.
+    pub(crate) fn turn_at(&self, at: u64) {
+        let at = at.max(1);
+        let old = self.tick.load(Ordering::Relaxed);
+        if old == 0 || at < old {
+            self.tick.store(at, Ordering::Release);
+            self.queue.wake_all();
+        }
+    }
+
+    /// Looks at who has work, and says whether there is a turn to end.
+    pub(crate) fn take_stock(&self, core: &mut Core) -> bool {
+        let (mut busy, mut waiting, mut leaving) = (0, false, false);
+        for g in core.files.values_mut().flat_map(|f| f.groups.values_mut()) {
+            leaving |= g.leaving.is_some();
+            g.active &= has_work(g);
+            if g.active {
+                busy += 1;
+                waiting |= g.slot.is_none();
+            }
+        }
+        core.waiting = waiting;
+        // With nobody on a slot nobody is ahead.
+        core.ahead &= core.csg.iter().any(Option::is_some);
+        busy > 1 || waiting || leaving || core.ahead
     }
 
     pub(crate) fn group_state(
@@ -1547,6 +1906,17 @@ impl Dev {
 impl Hw<'_> {
     /// The JOB interrupt's events (06 §6.3.7, 07 §7.9), after the block's bits were cleared.
     pub(crate) fn job_events(&self, core: &mut Core, bits: u32) {
+        self.slot_events(core, bits, false);
+        // A job may have been its group's last, and the slot is free for one that waits. Not for
+        // each of many small ones, nor so that it cuts short the turn of one put ahead.
+        if core.waiting && !core.ahead {
+            self.turn_at(sched::now_ns().max(core.looked + TICK_NS / 10));
+        }
+    }
+
+    /// The events of the CSG slots in `bits`; of groups that are `off` the firmware already, whose
+    /// requests for tiler memory mean nothing: they are made again after the resume (07 §7.3.5).
+    fn slot_events(&self, core: &mut Core, bits: u32, off: bool) {
         let Some(fw) = core.fw.as_ref() else {
             return;
         };
@@ -1621,7 +1991,14 @@ impl Hw<'_> {
                     c.output + csf::CS_ACK,
                     e & (csf::CS_FATAL_EVENT | csf::CS_FAULT_EVENT),
                 );
-                if e & csf::CS_TILER_OOM != 0 {
+                if e & csf::CS_TILER_OOM != 0 && off {
+                    csf::ack_events(
+                        &sh,
+                        c.input + csf::CS_REQ,
+                        c.output + csf::CS_ACK,
+                        csf::CS_TILER_OOM,
+                    );
+                } else if e & csf::CS_TILER_OOM != 0 {
                     oom.push((slot, j));
                 }
             }
@@ -1818,6 +2195,32 @@ fn rank(g: &Group) -> Rank {
         user: g.priority,
         csg: g.csg_priority,
     }
+}
+
+/// What the firmware is told of `g` for a CSG slot.
+fn config(g: &Group, priority: u8, as_slot: u32) -> csf::Group {
+    csf::Group {
+        compute: g.compute,
+        fragment: g.fragment,
+        tiler: (g.tiler & 0xFFFF_FFFF) as u32,
+        max_compute: g.max[0],
+        max_fragment: g.max[1],
+        max_tiler: g.max[2],
+        priority,
+        as_slot,
+        suspend: g.suspend.va,
+        protm_suspend: g.protm.va,
+    }
+}
+
+/// Whether `g` may go on running.
+fn sound(g: &Group) -> bool {
+    g.state != GState::Terminated && !g.timedout && g.fatal_queues == 0
+}
+
+/// Whether `g` has a job in flight that can still finish.
+fn has_work(g: &Group) -> bool {
+    g.active && !g.timedout && !group_idle(g)
 }
 
 /// Whether a job of `g` has not finished.
