@@ -72,18 +72,17 @@ A unit or link that firmware left running is taken over, not declined.
 | 6 | Bring-up after a link shutdown re-initializes the host side with a reset first (a flag set at shutdown), or a mode switch leaves the link dead |
 | 7 | An I2C-over-AUX read can reply with the channel reply code DEFER while the I2C field reads ACK. The native field applies first; a DEFER is retried (32 tries for an I2C request). Continue short I2C replies |
 | 8 | A sink that NACKs the E-DDC segment pointer (`0x30`) ends the read, and what was read stands. Close a failed I2C-over-AUX transaction with a bare address packet. A failed link bring-up (`Aux(Nack)` after a shutdown) is retried after a pause, then once from a full re-initialization |
-| 9 | A flip can take effect a frame after its event: release a buffer only once three newer commits replaced it (`retire` in `linlondp/src/card.rs`). Earlier releases showed as `F_TRANSLATION` faults |
+| 9 | A flip can take effect a frame after its event: release a buffer only once three newer commits replaced it (`retire` in `linlondp/src/card.rs`). Earlier releases, and an event sent at the vertical-blank line instead of the latch, showed as `F_TRANSLATION` faults |
 | 10 | `aclk` also runs the unit's translation unit (TBU) in front of the SMMU. **Never gate it while the unit scans out:** it then never answers an invalidation, and every `CMD_SYNC` on `smmu1` times out, for the other units too. Ask for the transmitter before touching hardware, and after a failed attach leave the clock on unless the unit is dark |
 
 ## 8. Verified on hardware
 
-EDID read on three monitors; a mode firmware never ran (1680x1050) is stable; a 4K monitor steps through 2160p60 (`Hbr2 x4`), 1080p60 (`Rbr x4`), 1080p120 (`Hbr x4`), 720p60 (`Rbr x2`) and back with every bring-up taking; a Sway restart takes the link down and up cleanly; unplugging and replugging sends the hot-plug notice, restores the link and Sway re-enables the output. The mode list reads CTA-861 extensions (video data block codes and detailed timings); the base block's first timing is preferred.
+EDID read on three monitors; a mode firmware never ran (1680x1050) is stable; a 4K monitor steps through 2160p60 (`Hbr2 x4`), 1080p60 (`Rbr x4`), 1080p120 (`Hbr x4`), 720p60 (`Rbr x2`) and back with every bring-up taking; ten Sway starts in a row, on the GPU and with the software renderer, ended by `SIGTERM` and by `SIGKILL`, leave no translation fault (2026-12-28); unplugging and replugging sends the hot-plug notice, restores the link and Sway re-enables the output. The mode list reads CTA-861 extensions (video data block codes and detailed timings); the base block's first timing is preferred.
 
 ## 9. Not built and open
 
 - Backlight (`CIXH5041`) and eDP panel (`CIXH5040`): skipped, the board has no panel.
 - DisplayID, YCbCr 4:2:0-only modes, interlaced modes and audio blocks are not read; the connector does not report link rate and lanes.
-- Two translation faults after a Sway restart (the display read an unmapped address) recovered.
 - Unconfirmed: sync polarities and porches match what firmware set, and the pixel clock reads back as the SCMI rate (a mismatch only costs a blank); the sync inversion for a sink that honours polarity bits; whether a second config-valid write before the first latches is safe; whether config-valid readback holds on the D6; where `BS_PROG_LINE` counts from; whether the 5 stream IDs take one translation; the `DATA_CONTROL` and `TU_CONFIG` field meanings; whether the interrupt cause clears on read; whether all lanes take lane 0's drive.
 - PHY: the 8.1 Gb/s `SS_CTRL3`/`SS_CTRL4` writes (taken as `0x0062` to control 3 and `0x0004` to control 4; the vendor text writes control 3 twice); whether PLL1's lock bit (`0xE001` bit 7) is valid; the PMA lane map on a flipped cable in DP-only mode; whether orientation reaches the S5 bit after a hot plug.
 - The Mesa driver name for this display processor is `komeda` (FreeBSD's port and the specification); not checked against the 15.1 Mesa.
