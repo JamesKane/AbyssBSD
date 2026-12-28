@@ -191,6 +191,22 @@ pub trait Format {
     fn referenced(entry: u64) -> bool;
     /// The leaf with its referenced bit set to `on`.
     fn with_referenced(entry: u64, on: bool) -> u64;
+    /// Whether the CPUs set the two marks of a leaf, referenced and
+    /// written, themselves. Where they may not, an access that finds one
+    /// clear faults, and the kernel sets it ([`PageTable::mark_written`]).
+    const MARKS: bool;
+    /// Whether a writable leaf was written through since it was made or
+    /// marked otherwise (x86's and RISC-V's dirty bit; Arm's leaves that
+    /// were not are read-only to the CPU). A new leaf is made written.
+    /// Without meaning for a leaf that is not writable.
+    fn written(entry: u64) -> bool;
+    /// The leaf with its written mark set to `on`, if it is writable.
+    fn with_written(entry: u64, on: bool) -> u64;
+    /// `leaf` with the marks of `old`, which it replaces.
+    fn marked_as(leaf: u64, old: u64) -> u64 {
+        let leaf = Self::with_referenced(leaf, Self::referenced(old));
+        Self::with_written(leaf, Self::written(old))
+    }
 }
 
 /// Frames that page tables live in.
@@ -308,6 +324,27 @@ pub struct PageTable<F: Format> {
     /// is the next one's address, or 0.
     aside: Option<PhysAddr>,
     _format: PhantomData<F>,
+}
+
+/// What a page is being mapped for ([`PageTable::set_for`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Used {
+    /// Nothing yet: it is mapped ahead of its use.
+    Not,
+    /// It is read or executed.
+    Read,
+    /// It is written.
+    Written,
+}
+
+/// What the page tables tell of the use of a leaf's memory, all of a large
+/// one's together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marks {
+    /// See [`Format::referenced`].
+    pub referenced: bool,
+    /// It is writable, and [`Format::written`].
+    pub written: bool,
 }
 
 /// A successful lookup.
@@ -566,15 +603,29 @@ impl<F: Format> PageTable<F> {
         Ok(Some(table))
     }
 
-    /// Maps the 4 KiB page at `va` to `pa`, replacing any 4 KiB mapping
-    /// there; returns the replaced one. The caller flushes the TLB if
-    /// something was replaced.
+    /// [`Self::set_for`] a page that is written.
     pub fn set(
         &mut self,
         mem: &mut impl Memory,
         va: VirtAddr,
         pa: PhysAddr,
         attrs: Attrs,
+    ) -> Result<Option<Translation>, MapError> {
+        self.set_for(mem, va, pa, attrs, Used::Written)
+    }
+
+    /// Maps the 4 KiB page at `va` to `pa`, replacing any 4 KiB mapping
+    /// there; returns the replaced one. The caller flushes the TLB if
+    /// something was replaced. The new leaf is marked as `used` says; one
+    /// not used yet counts as referenced all the same where the first use
+    /// would fault to say so.
+    pub fn set_for(
+        &mut self,
+        mem: &mut impl Memory,
+        va: VirtAddr,
+        pa: PhysAddr,
+        attrs: Attrs,
+        used: Used,
     ) -> Result<Option<Translation>, MapError> {
         let small = PageSize::Size4K.bytes();
         if !va.is_aligned(small) || !pa.is_aligned(small) {
@@ -592,8 +643,26 @@ impl<F: Format> PageTable<F> {
             size: PageSize::Size4K,
             attrs: F::attrs(*slot, Level(1)),
         });
-        *slot = F::leaf(pa, PageSize::Size4K, attrs);
+        let leaf = F::leaf(pa, PageSize::Size4K, attrs);
+        let leaf = F::with_referenced(leaf, used != Used::Not || !F::MARKS);
+        *slot = F::with_written(leaf, used == Used::Written);
         Ok(old)
+    }
+
+    /// Marks the user leaf that maps `va` as written, if it is writable and
+    /// was not (`pmap_fault`'s part for a write). Returns whether it was
+    /// so: the caller flushes `va`, and the write may be tried again.
+    pub fn mark_written(&mut self, mem: &mut impl Memory, va: VirtAddr) -> bool {
+        let Some((table, i, level)) = self.leaf_at(mem, va) else {
+            return false;
+        };
+        let slot = &mut mem.frame(table)[i];
+        let attrs = F::attrs(*slot, level);
+        if !attrs.user || !attrs.write || F::written(*slot) {
+            return false;
+        }
+        *slot = F::with_written(*slot, true);
+        true
     }
 
     /// Maps the 2 MiB at `va` (aligned to it) to `pa` (aligned too) with
@@ -678,8 +747,8 @@ impl<F: Format> PageTable<F> {
     /// Replaces the table of small leaves for the 2 MiB around `va` with
     /// one large leaf, if the 512 of them are user memory mapped alike to
     /// consecutive frames from one aligned to 2 MiB (`pmap_promote_pde`);
-    /// the large leaf counts as referenced only if all were. Returns the
-    /// table, out of use. The caller flushes the whole 2 MiB, so that no
+    /// the large leaf counts as referenced only if all were, and as written
+    /// if any was. Returns the table, out of use. The caller flushes the whole 2 MiB, so that no
     /// CPU keeps a small translation or the way to the table, and only
     /// then gives it to [`Self::set_aside`].
     pub fn promote(&mut self, mem: &mut impl Memory, va: VirtAddr) -> Result<PhysAddr, Declined> {
@@ -711,6 +780,7 @@ impl<F: Format> PageTable<F> {
             return Err(Declined::Unlike);
         }
         let mut referenced = F::referenced(head);
+        let mut written = F::written(head);
         // From the end: a table filled from its start fails at once.
         for n in (1..ENTRIES).rev() {
             let e = mem.frame(small)[n];
@@ -723,8 +793,10 @@ impl<F: Format> PageTable<F> {
                 return Err(Declined::Unlike);
             }
             referenced &= F::referenced(e);
+            written |= F::written(e);
         }
         let large = F::with_referenced(F::leaf(base, PageSize::Size2M, attrs), referenced);
+        let large = F::with_written(large, written);
         if F::BREAK_BEFORE_MAKE {
             mem.frame(table)[i] = 0;
             mem.invalidate_broken_range(first, span);
@@ -755,7 +827,7 @@ impl<F: Format> PageTable<F> {
     }
 
     /// Replaces the 2 MiB leaf at index `i` of `table`, which maps `va`,
-    /// with a table of 512 small leaves that map the same, referenced if
+    /// with a table of 512 small leaves that map the same, marked as
     /// it was (`pmap_demote_pde`), and returns the table: one set aside,
     /// or else a new one. `None` with no frame for it: the leaf is as it
     /// was. The caller flushes `va`'s translation along with whatever it
@@ -771,10 +843,9 @@ impl<F: Format> PageTable<F> {
         let e = mem.frame(table)[i];
         let level = PageSize::Size2M.level();
         let (base, attrs) = (F::address(e, level), F::attrs(e, level));
-        let referenced = F::referenced(e);
         for (n, slot) in (0u64..).zip(mem.frame(small).iter_mut()) {
             let leaf = F::leaf(base + n * PageSize::Size4K.bytes(), PageSize::Size4K, attrs);
-            *slot = F::with_referenced(leaf, referenced);
+            *slot = F::marked_as(leaf, e);
         }
         if F::BREAK_BEFORE_MAKE {
             mem.frame(table)[i] = 0;
@@ -914,7 +985,8 @@ impl<F: Format> PageTable<F> {
     /// address and the table's root pick, and the mapping is never
     /// demoted for this. Nothing is flushed: as FreeBSD does on x86, a TLB
     /// entry that still holds the old bit hides the next access until it
-    /// is evicted, which ageing tolerates.
+    /// is evicted, which ageing tolerates. A CPU that marks the leaf written
+    /// at this very moment may have that undone: `mincore` alone looks at it.
     pub fn age(
         &mut self,
         mem: &mut impl Memory,
@@ -979,7 +1051,8 @@ impl<F: Format> PageTable<F> {
                     return Some(e);
                 }
                 changed(v);
-                Some(F::leaf(F::address(e, Level(1)), PageSize::Size4K, new))
+                let leaf = F::leaf(F::address(e, Level(1)), PageSize::Size4K, new);
+                Some(F::marked_as(leaf, e))
             }
             Visit::Large {
                 first,
@@ -993,7 +1066,8 @@ impl<F: Format> PageTable<F> {
                     Some(entry)
                 } else if whole {
                     changed(first);
-                    Some(F::leaf(F::address(entry, Level(2)), PageSize::Size2M, new))
+                    let leaf = F::leaf(F::address(entry, Level(2)), PageSize::Size2M, new);
+                    Some(F::marked_as(leaf, entry))
                 } else {
                     None
                 }
@@ -1167,6 +1241,11 @@ impl<F: Format> PageTable<F> {
 
     /// Looks up the mapping for `va`.
     pub fn translate(&self, mem: &mut impl Memory, va: VirtAddr) -> Option<Translation> {
+        self.lookup(mem, va).map(|(t, _)| t)
+    }
+
+    /// Looks up the mapping for `va`, and how its memory was used.
+    pub fn lookup(&self, mem: &mut impl Memory, va: VirtAddr) -> Option<(Translation, Marks)> {
         let mut table = self.root;
         let mut level = F::root();
         loop {
@@ -1181,11 +1260,13 @@ impl<F: Format> PageTable<F> {
             }
             let size = PageSize::at_level(level)?;
             let offset = va.get() & (size.bytes() - 1);
-            return Some(Translation {
-                pa: F::address(e, level) + offset,
-                size,
-                attrs: F::attrs(e, level),
-            });
+            let attrs = F::attrs(e, level);
+            let marks = Marks {
+                referenced: F::referenced(e),
+                written: attrs.write && F::written(e),
+            };
+            let pa = F::address(e, level) + offset;
+            return Some((Translation { pa, size, attrs }, marks));
         }
     }
 
@@ -2156,6 +2237,74 @@ mod tests {
         exercise::<aarch64::Aarch64>();
         exercise::<crate::riscv64::Sv39>();
         exercise::<crate::riscv64::Sv48>();
+    }
+
+    fn marks<F: Format>() {
+        let mut mem = VecMemory::default();
+        let mut pt = PageTable::<F>::new(&mut mem, PageSize::Size2M).unwrap();
+        let user = Attrs {
+            user: true,
+            global: false,
+            ..Attrs::KERNEL_RW
+        };
+        let read_only = |a| Attrs { write: false, ..a };
+        let (va, pa) = (VirtAddr::new(0x4000_0000), PhysAddr::new(0x20_0000));
+        let marks = |pt: &PageTable<F>, mem: &mut VecMemory, at| {
+            let (t, m) = pt.lookup(mem, at).unwrap();
+            (t.attrs.write, m.referenced, m.written)
+        };
+
+        // Mapped ahead, to be read, to be written.
+        pt.set_for(&mut mem, va, pa, user, Used::Not).unwrap();
+        assert_eq!(marks(&pt, &mut mem, va), (true, !F::MARKS, false));
+        pt.set_for(&mut mem, va, pa, user, Used::Read).unwrap();
+        assert_eq!(marks(&pt, &mut mem, va), (true, true, false));
+        assert_eq!(pt.translate(&mut mem, va).unwrap().attrs, user);
+        pt.age(&mut mem, va, 4096, |_, _, r| assert!(r));
+        assert_eq!(marks(&pt, &mut mem, va), (true, false, false));
+        assert!(pt.mark_written(&mut mem, va));
+        assert!(!pt.mark_written(&mut mem, va), "once");
+        assert_eq!(marks(&pt, &mut mem, va), (true, false, true));
+        pt.set(&mut mem, va, pa, user).unwrap();
+        assert_eq!(marks(&pt, &mut mem, va), (true, true, true));
+
+        // One that may not be written is not marked, whatever it was before.
+        for used in [Used::Read, Used::Written] {
+            pt.set_for(&mut mem, va, pa, user, used).unwrap();
+            pt.protect(&mut mem, va, 4096, read_only, |_| (), |_, _| ());
+            assert_eq!(marks(&pt, &mut mem, va), (false, true, false));
+            assert!(!pt.mark_written(&mut mem, va));
+            assert_eq!(pt.translate(&mut mem, va).unwrap().attrs, read_only(user));
+        }
+
+        // One large leaf shares its marks: written if any page was. It comes
+        // apart into pages marked alike.
+        for written in [None, Some(7)] {
+            for n in 0..512 {
+                let used = if Some(n) == written {
+                    Used::Written
+                } else {
+                    Used::Read
+                };
+                pt.set_for(&mut mem, va + n * 4096, pa + n * 4096, user, used)
+                    .unwrap();
+            }
+            let table = pt.promote(&mut mem, va).unwrap();
+            pt.set_aside(&mut mem, table);
+            let was = written.is_some();
+            assert_eq!(marks(&pt, &mut mem, va + 0x5000), (true, true, was));
+            pt.protect(&mut mem, va, 4096, read_only, |_| (), |_, _| ());
+            assert_eq!(marks(&pt, &mut mem, va), (false, true, false));
+            assert_eq!(marks(&pt, &mut mem, va + 0x5000), (true, true, was));
+        }
+    }
+
+    #[test]
+    fn marks_every_format() {
+        marks::<x86_64::X86_64>();
+        marks::<aarch64::Aarch64>();
+        marks::<crate::riscv64::Sv39>();
+        marks::<crate::riscv64::Sv48>();
     }
 
     #[test]

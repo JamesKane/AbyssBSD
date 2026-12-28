@@ -170,6 +170,22 @@ caches.
   still needs, so the daemon can take the rest of a busy file. Clean pages refused as busy count as on
   their way. This is coarser than FreeBSD: an active reader or writer holds its whole file.
 
+### 3.4 Used and written pages
+
+A leaf has two marks, referenced and written (`pt::Marks`), which `mincore` reports for this process's
+mappings. The page daemon looks at the first only; whether a file's page is dirty is kept by its object.
+
+- A page is mapped for a write, for a read, or ahead of its use (`pt::Used`). Only the first counts as
+  written, and on amd64 the last is not referenced, as on FreeBSD.
+- On amd64 the CPU sets both (`Format::MARKS`). On arm64 and riscv64 the first write to a page that was
+  mapped writable to be read faults, and `AddressSpace::fault` marks it (`PageTable::mark_written`)
+  without looking at the map. arm64 keeps such a leaf read-only with the DBM bit set.
+- A 2 MiB leaf has one pair of marks: referenced if all its pages were, written if any was.
+- `mlock` and `mlockall` map each page for all that its mapping allows, so it is there and counts as
+  written where it may be (`AddressSpace::wire`).
+
+Tests: `pt`'s `marks_every_format`, `tests/user/mincore.c`.
+
 ## 4. Swap
 
 ### 4.1 Devices

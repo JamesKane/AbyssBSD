@@ -569,10 +569,8 @@ pub(super) fn madvise(addr: u64, len: u64, behav: u64) -> SysResult {
 /// `vm.mincore_mapped`: this process's mappings, not other processes'
 /// pages): a byte per page of `[addr, addr + len)`, which must be mapped
 /// throughout (`ENOMEM`), `MINCORE_INCORE` where a page is mapped, with
-/// the page size's index in `MINCORE_SUPER`, `MINCORE_REFERENCED` (and
-/// `_OTHER`) as the entry's accessed bit says, and `MINCORE_MODIFIED`
-/// (and `_OTHER`) where it is writable, which the hardware's dirty bit,
-/// always set here, does not narrow (docs/overview/deviations.md).
+/// the page size's index in `MINCORE_SUPER`, and `MINCORE_REFERENCED` and
+/// `MINCORE_MODIFIED` (each with its `_OTHER`) as the leaf is marked.
 pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult {
     let first = addr & !(PAGE_SIZE - 1);
     let end = addr
@@ -594,7 +592,9 @@ pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult
         let n = usize::try_from(((end - at) / PAGE_SIZE).min(chunk.len() as u64)).unwrap_or(0);
         for (i, b) in chunk[..n].iter_mut().enumerate() {
             let va = VirtAddr::new(at + i as u64 * PAGE_SIZE);
-            *b = space.mapping(va).map_or(0, mincore_bits);
+            *b = space
+                .mapping(va)
+                .map_or(0, |(t, marks)| mincore_bits(t, marks));
         }
         let out = vec + (at - first) / PAGE_SIZE;
         crate::uaccess::copy_out(out, &chunk[..n])?;
@@ -604,19 +604,18 @@ pub(super) fn mincore(s: &Sleepable, addr: u64, len: u64, vec: u64) -> SysResult
 }
 
 /// What `mincore` says of a mapped page (`pmap_mincore`).
-fn mincore_bits(t: pt::Translation) -> u8 {
+fn mincore_bits(t: pt::Translation, marks: pt::Marks) -> u8 {
     // The leaf's index among the page sizes.
     let psind: u8 = match t.size {
         pt::PageSize::Size4K => 0,
         pt::PageSize::Size2M => Mmu::LARGE_PAGE_INDEX,
         pt::PageSize::Size1G => Mmu::LARGE_PAGE_INDEX + 1,
     };
-    // Leaves are made accessed and, on amd64, dirty: writable is modified.
-    let mut v = MINCORE_INCORE
-        | ((psind << MINCORE_PSIND_SHIFT) & MINCORE_SUPER)
-        | MINCORE_REFERENCED
-        | MINCORE_REFERENCED_OTHER;
-    if t.attrs.write {
+    let mut v = MINCORE_INCORE | ((psind << MINCORE_PSIND_SHIFT) & MINCORE_SUPER);
+    if marks.referenced {
+        v |= MINCORE_REFERENCED | MINCORE_REFERENCED_OTHER;
+    }
+    if marks.written {
         v |= MINCORE_MODIFIED | MINCORE_MODIFIED_OTHER;
     }
     v
@@ -688,8 +687,8 @@ fn implied_max(prot: Prot) -> Prot {
 
 /// `mlock(addr, len)` (`kern_mlock`): with `PRIV_VM_MLOCK` (anyone, by
 /// default), within `RLIMIT_MEMLOCK` (`ENOMEM`) and `vm.max_user_wired`
-/// (`EAGAIN`), over memory mapped throughout (`ENOMEM`). Every page here
-/// is resident, so wiring only counts.
+/// (`EAGAIN`), over memory mapped throughout (`ENOMEM`), all of which is
+/// there afterwards.
 pub(super) fn mlock(s: &Sleepable, addr: u64, len: u64) -> SysResult {
     let p = Process::current().ok_or(Errno::EINVAL)?;
     mlock_in(s, &p, addr, len)?;
@@ -763,9 +762,8 @@ pub(super) fn mlockall(s: &Sleepable, how: u64) -> SysResult {
         space.wire_future();
     }
     if how & MCL_CURRENT != 0 {
-        let ranges = space.mapped_ranges(s);
-        for r in ranges {
-            let _ = space.wire(s, r);
+        for r in space.wirable_ranges(s) {
+            space.wire(s, r).ok_or(Errno::EAGAIN)?;
         }
     }
     Ok(0)

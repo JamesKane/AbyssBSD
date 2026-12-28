@@ -20,6 +20,10 @@ pub(crate) const AP_RO: u64 = 1 << 7;
 pub(crate) const SH_INNER: u64 = 0b11 << 8;
 pub(crate) const ACCESS_FLAG: u64 = 1 << 10;
 pub(crate) const NOT_GLOBAL: u64 = 1 << 11;
+/// DBM: with AP\[2\], a leaf that is writable and was not written yet: the
+/// first write faults (FreeBSD's `ATTR_SW_DBM`). The hardware looks at it
+/// only with `TCR_EL1.HD` set.
+const UNWRITTEN: u64 = 1 << 51;
 pub(crate) const PXN: u64 = 1 << 53;
 pub(crate) const UXN: u64 = 1 << 54;
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
@@ -103,7 +107,7 @@ impl Format for Aarch64 {
         let user = entry & AP_EL0 != 0;
         let xn = if user { UXN } else { PXN };
         Attrs {
-            write: entry & AP_RO == 0,
+            write: entry & AP_RO == 0 || entry & UNWRITTEN != 0,
             exec: entry & xn == 0,
             user,
             global: entry & NOT_GLOBAL == 0,
@@ -131,6 +135,23 @@ impl Format for Aarch64 {
             entry | ACCESS_FLAG
         } else {
             entry & !ACCESS_FLAG
+        }
+    }
+
+    // `TCR_EL1.HA` and `HD` stay clear.
+    const MARKS: bool = false;
+
+    fn written(entry: u64) -> bool {
+        entry & UNWRITTEN == 0
+    }
+
+    fn with_written(entry: u64, on: bool) -> u64 {
+        if on && entry & UNWRITTEN != 0 {
+            entry & !(UNWRITTEN | AP_RO)
+        } else if !on && entry & AP_RO == 0 {
+            entry | UNWRITTEN | AP_RO
+        } else {
+            entry
         }
     }
 }

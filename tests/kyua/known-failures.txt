@@ -34,9 +34,7 @@ sys/kern/timerfd:timerfd_root__zero_read_on_abs_realtime # timing: other root ca
 sys/kern/timerfd:timerfd__missed_events # timing: other root cases step the realtime clock meanwhile
 sys/kern/timerfd:timerfd__simple_periodic_timer # timing: sleeps two periods and wants both expiries, with nothing to spare if the second timer fires later than the first
 sys/kern/timerfd:timerfd__complex_periodic_timer # timing: wants two more expiries 1 ms before its sleep ends; FreeBSD's recorded run saw one
-lib/libc/sys/brk_test:mlockfuture                       # sbrk after mlockall(MCL_FUTURE) does not fault the new pages in (mincore gives page flags 0)
 lib/libc/sys/sendfile_test:hdtr_positive_v6             # timing: it binds hdtr_positive_v4's port (both test AF_INET, one seed), and fails if the two run at once
-lib/libc/sys/mincore_test:mincore_resid                 # mincore: ENOSYS for some ranges, ENOMEM not reported; not examined further
 lib/libc/sys/mmap_test:mmap_err                         # mmap: an invalid request is not EINVAL here; not examined further
 lib/libc/sys/access_test:access_text                    # access(W_OK) of a running program's file is not ETXTBSY
 lib/libc/gen/realpath2_test:realpath_empty_symlink      # symlink with an empty target is refused

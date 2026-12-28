@@ -198,6 +198,21 @@ impl<M: Mode> Format for Paged<M> {
             entry & !ACCESSED
         }
     }
+
+    // They may (Svadu), or fault (Svade).
+    const MARKS: bool = false;
+
+    fn written(entry: u64) -> bool {
+        entry & WRITE == 0 || entry & DIRTY != 0
+    }
+
+    fn with_written(entry: u64, on: bool) -> u64 {
+        match on {
+            _ if entry & WRITE == 0 => entry,
+            true => entry | DIRTY,
+            false => entry & !DIRTY,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -112,4 +112,18 @@ impl Format for X86_64 {
             entry & !ACCESSED
         }
     }
+
+    const MARKS: bool = true;
+
+    fn written(entry: u64) -> bool {
+        entry & DIRTY != 0
+    }
+
+    fn with_written(entry: u64, on: bool) -> u64 {
+        match on {
+            _ if entry & WRITE == 0 => entry,
+            true => entry | DIRTY,
+            false => entry & !DIRTY,
+        }
+    }
 }

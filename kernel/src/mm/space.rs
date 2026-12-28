@@ -25,7 +25,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use addr::{PhysAddr, VirtAddr};
 use bootproto::layout::dmap;
-use pt::{Attrs, Cache, PageTable};
+use pt::{Attrs, Cache, PageTable, Used};
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
 use sync::SpinLock;
@@ -106,8 +106,9 @@ fn set_leaf(
     va: VirtAddr,
     pa: PhysAddr,
     attrs: Attrs,
+    used: Used,
 ) -> Result<Option<pt::Translation>, pt::MapError> {
-    let replaced = tables.set(&mut Frames, va, pa, attrs)?;
+    let replaced = tables.set_for(&mut Frames, va, pa, attrs, used)?;
     if let Some(old) = &replaced {
         super::mapped::remove(va.get(), old.pa);
     }
@@ -637,8 +638,8 @@ pub(crate) struct AddressSpace {
 }
 
 /// User-wired pages, as ranges of page numbers (`[start, end)`), merged.
-/// Every page here is resident already, so wiring is accounting: it holds
-/// `RLIMIT_MEMLOCK` and `vm.max_user_wired`.
+/// It holds `RLIMIT_MEMLOCK` and `vm.max_user_wired`; the page daemon leaves
+/// these pages where they are.
 #[derive(Debug, Default)]
 pub(crate) struct Wired {
     ranges: alloc::collections::BTreeMap<u64, u64>,
@@ -693,6 +694,15 @@ impl Wired {
         let added = self.count - before;
         USER_WIRED.fetch_add(added, Ordering::Relaxed);
         added
+    }
+
+    /// The parts of `[start, end)` that are wired.
+    fn within(&self, start: u64, end: u64) -> alloc::vec::Vec<(u64, u64)> {
+        self.ranges
+            .range(..end)
+            .filter(|&(_, &e)| e > start)
+            .map(|(&s, &e)| (s.max(start), e.min(end)))
+            .collect()
     }
 
     /// Unwires whatever of `[start, end)` is wired.
@@ -820,42 +830,87 @@ impl AddressSpace {
     }
 
     /// Wires `range` (`vm_map_wire` with `VM_MAP_WIRE_USER |
-    /// VM_MAP_WIRE_NOHOLES`): `None` if part of it is not mapped, else the
-    /// pages newly wired.
+    /// VM_MAP_WIRE_NOHOLES`), and has all of its pages there: `None`, and
+    /// nothing newly wired, if part of it is not mapped or a page cannot be
+    /// had, else the pages newly wired.
     pub(crate) fn wire(&self, s: &Sleepable, range: core::ops::Range<VirtAddr>) -> Option<u64> {
         let map = self.map.lock(s);
+        let mut parts = alloc::vec::Vec::new();
         let mut at = range.start;
         while at < range.end {
             let e = map.entry(at)?;
-            // An entry neither readable nor executable cannot be wired
-            // (`vm_map_wire_locked`: `KERN_INVALID_ADDRESS`).
-            if !e.prot().contains(vm::map::Prot::READ) && !e.prot().contains(vm::map::Prot::EXEC) {
+            // All that the entry allows (`vm_fault`'s `fault_type` when it
+            // wires): a private page to be written is its own from now on.
+            let access = if e.prot().contains(Prot::WRITE) {
+                Access::Write
+            } else if e.prot().contains(Prot::READ) {
+                Access::Read
+            } else if e.prot().contains(Prot::EXEC) {
+                Access::Execute
+            } else {
+                // Cannot be wired (`vm_map_wire_locked`:
+                // `KERN_INVALID_ADDRESS`).
                 return None;
-            }
-            at = e.range().end;
+            };
+            let end = e.range().end.min(range.end);
+            parts.push((at..end, access));
+            at = end;
         }
         drop(map);
         let (a, b) = (range.start.get() / PAGE_SIZE, range.end.get() / PAGE_SIZE);
         self.wiring
             .store(true, core::sync::atomic::Ordering::Relaxed);
-        let newly = self.wired.lock().wire(a, b);
-        // What is resident is mapped now, whole 2 MiB where a block is full
-        // (`vm_map_wire` faults each page in, and a page that fills a block
-        // maps it large).
-        self.prefault_range(
-            s,
-            range,
-            usize::try_from(b - a).unwrap_or(usize::MAX).min(1 << 16),
-        );
+        let (before, newly) = {
+            let mut wired = self.wired.lock();
+            (wired.within(a, b), wired.wire(a, b))
+        };
+        for (part, access) in parts {
+            if self.populate(s, part, access).is_err() {
+                let mut wired = self.wired.lock();
+                wired.unwire(a, b);
+                for (a, b) in before {
+                    wired.wire(a, b);
+                }
+                return None;
+            }
+        }
         Some(newly)
     }
 
-    /// Each entry's range, in order.
-    pub(crate) fn mapped_ranges(
+    /// Faults in the pages of `range`, part of one entry, that are not
+    /// mapped for `access`.
+    fn populate(
+        &self,
+        s: &Sleepable,
+        range: core::ops::Range<VirtAddr>,
+        access: Access,
+    ) -> Result<(), FaultError> {
+        // What is resident comes in batches, to be read.
+        if access != Access::Write {
+            let pages = (range.end.get() - range.start.get()) / PAGE_SIZE;
+            let limit = usize::try_from(pages).unwrap_or(usize::MAX).min(1 << 16);
+            self.prefault_range(s, range.clone(), limit);
+        }
+        for at in (range.start.get()..range.end.get()).step_by(PAGE_BYTES) {
+            let va = VirtAddr::new(at);
+            if !self.maps_now(va, access) {
+                self.fault(s, va, access)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The range of each entry that can be wired, in order.
+    pub(crate) fn wirable_ranges(
         &self,
         s: &Sleepable,
     ) -> alloc::vec::Vec<core::ops::Range<VirtAddr>> {
-        self.map.lock(s).entries().map(Entry::range).collect()
+        self.map
+            .lock(s)
+            .entries()
+            .filter(|e| e.prot().contains(Prot::READ) || e.prot().contains(Prot::EXEC))
+            .map(Entry::range)
+            .collect()
     }
 
     /// Unwires `range` (`vm_map_unwire`).
@@ -1463,6 +1518,7 @@ impl AddressSpace {
             r.page,
             r.pfn.addr(),
             attrs(r.prot, r.attr),
+            Used::Written,
         )
         .map_err(|_| FaultError::OutOfMemory)?;
         if replaced.is_some() {
@@ -1776,6 +1832,11 @@ impl AddressSpace {
         va: VirtAddr,
         access: Access,
     ) -> Result<(), FaultError> {
+        // The first write to a page that was mapped writable to be read.
+        if access == Access::Write && self.mark_written(va) {
+            self.flush(VirtAddr::new(va.get() & !(PAGE_SIZE - 1)), PAGE_SIZE);
+            return Ok(());
+        }
         // With no page free, the fault waits for the page daemon (FreeBSD's
         // `vm_waitpfault`), holding no lock, and tries again; it fails only
         // when the daemon has nothing more to free.
@@ -1846,12 +1907,22 @@ impl AddressSpace {
         let replaced = if there {
             None
         } else {
-            set_leaf(&mut tables, r.page, r.pfn.addr(), wanted)
+            let used = match access {
+                Access::Write | Access::Copy => Used::Written,
+                Access::Read | Access::Execute => Used::Read,
+            };
+            set_leaf(&mut tables, r.page, r.pfn.addr(), wanted, used)
                 .map_err(|_| FaultError::OutOfMemory)?
         };
         for n in near {
             // Out of table memory: the page faults in later instead.
-            let _ = set_leaf(&mut tables, n.page, n.pfn.addr(), attrs(n.prot, n.attr));
+            let _ = set_leaf(
+                &mut tables,
+                n.page,
+                n.pfn.addr(),
+                attrs(n.prot, n.attr),
+                Used::Not,
+            );
         }
         drop(tables);
         if there || replaced.is_some() {
@@ -1934,7 +2005,13 @@ impl AddressSpace {
         let mut tables = self.tables.lock();
         for n in &run {
             // Out of table memory: the page faults in later instead.
-            let _ = set_leaf(&mut tables, n.page, n.pfn.addr(), attrs(n.prot, n.attr));
+            let _ = set_leaf(
+                &mut tables,
+                n.page,
+                n.pfn.addr(),
+                attrs(n.prot, n.attr),
+                Used::Not,
+            );
         }
         drop(tables);
         // Each 2 MiB the run reached, by the last of its pages there.
@@ -2042,6 +2119,7 @@ impl AddressSpace {
                     r.page,
                     r.pfn.addr(),
                     attrs(r.prot, r.attr),
+                    Used::Written,
                 );
                 if let Ok(Some(_)) = replaced {
                     self.flush(r.page, PAGE_SIZE);
@@ -2113,8 +2191,11 @@ impl AddressSpace {
     pub(crate) fn maps_now(&self, va: VirtAddr, access: Access) -> bool {
         self.tables
             .lock()
-            .translate(&mut Frames, va)
-            .is_some_and(|t| t.attrs.user && (access != Access::Write || t.attrs.write))
+            .lookup(&mut Frames, va)
+            .is_some_and(|(t, marks)| {
+                let writes = marks.written || <Format as pt::Format>::MARKS && t.attrs.write;
+                t.attrs.user && (access != Access::Write || writes)
+            })
     }
 
     /// The pages of the `len` bytes at `start`, held for reading whatever
@@ -2181,9 +2262,15 @@ impl AddressSpace {
         Ok(None)
     }
 
-    /// How `va`'s page is mapped, if it is (`pmap_mincore`'s lookup).
-    pub(crate) fn mapping(&self, va: VirtAddr) -> Option<pt::Translation> {
-        self.tables.lock().translate(&mut Frames, va)
+    /// How `va`'s page is mapped and was used, if it is mapped
+    /// (`pmap_mincore`'s lookup).
+    pub(crate) fn mapping(&self, va: VirtAddr) -> Option<(pt::Translation, pt::Marks)> {
+        self.tables.lock().lookup(&mut Frames, va)
+    }
+
+    /// [`PageTable::mark_written`], where the CPU does not do it itself.
+    fn mark_written(&self, va: VirtAddr) -> bool {
+        !<Format as pt::Format>::MARKS && self.tables.lock().mark_written(&mut Frames, va)
     }
 
     /// Whether `[start, end)` is mapped throughout, without holes
@@ -2472,6 +2559,11 @@ fn resolve_fault(f: &arch::PageFault) -> bool {
         return Mmu::STALE_FAULTS
             && AddressSpace::with_current(|space| {
                 space.place(f.address).is_some_and(|va| {
+                    // The first write to a page mapped to be read needs no wait.
+                    if access == Access::Write && space.mark_written(va) {
+                        Mmu::flush_page(VirtAddr::new(va.get() & !(PAGE_SIZE - 1)));
+                        return true;
+                    }
                     let now = space.maps_now(va, access);
                     if now && Mmu::CACHES_INVALID {
                         Mmu::flush_page(va);
