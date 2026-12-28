@@ -101,7 +101,7 @@ USB4 and Thunderbolt tunneling have no driver.
 | CPU frequency | AMD (X870E) and ACPI CPPC (Orange Pi). Intel hardware-controlled P-states run on the OptiPlex 3060, 2026-12-23. Qualcomm EPSS on the Dragon Q8B, set by hand. Older Intel processors (the Mac Pro's) have no driver |
 | CPU idle states deeper than a halt | Not supported |
 | Suspend and resume | Not supported |
-| Watchdog | Intel TCO (CI); not on the Z690-A or the Mac Pro. AMD and Arm SBSA watchdogs are experimental |
+| Watchdog | Intel TCO (CI); not on the Z690-A or the Mac Pro. AMD (X870E, 2026-12-28). Arm SBSA watchdogs are experimental |
 | IOMMU | Arm SMMUv3 translates PCIe DMA on the Orange Pi. Intel VT-d and AMD-Vi are not used |
 | Temperature sensors | AMD (X870E); Intel chipsets (OptiPlex 3060); the Mac Pro's processor and system controller; the Dragon Q8B |
 | SMBus | Intel chipsets (CI; OptiPlex 3060, 2026-12-23). AMD chipsets (X870E, 2026-12-28: reads) |

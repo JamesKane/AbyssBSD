@@ -85,7 +85,7 @@ Status words:
 | Broadcast/wake timer | HPET / LAPIC | Platform timer where the generic timer stops in deep idle (Sky1: CIX GPT `CIXH1007`) | none | `platform/cix/sky1/gpt`; `specs/sky1-soc` | `sky1_gpt` runs the counter (Experimental); use as a wake timer Planned (only deep idle needs it) |
 | SMP bring-up | INIT-SIPI | PSCI (HVC/SMC per FADT) | SBI HSM | `arch/*` | Supported; RV64 in QEMU |
 | RTC | CMOS (`atrtc`, `PNP0B00`, FADT century), UEFI `GetTime` | UEFI `GetTime`; I²C RX8900 (`rx8803`); ACPI's time and alarm device (`acpi_tad`) | UEFI `GetTime`; SpacemiT MMP RTC / RPMI | `drivers/time/{acpi-tad,atrtc,rx8803}`, `kernel/src/efirtc.rs`, `sys/clock` | Supported (`atrtc`, `efirtc`: read and set, FreeBSD's clock list; `rx8803` on the Orange Pi at 0x32 on `iicbus3`; `acpi_tad` on the Q8B, 2026-12-26); RV64 Planned |
-| Watchdog | Intel TCO (`ichwd`); AMD FCH (`amdsbwd`) | SBSA generic (`sbsa_gwdt`, GTDT; Sky1 `WOR`-refresh quirk) | SpacemiT K3 (`0xD4014000`) | `drivers/watchdog/*`; `specs/spacemit-k3` | Supported (`ichwd`, TCO version 2); Experimental (`ichwd` version 4: 100 to 700 series; `amdsbwd`, `sbsa_gwdt`); Planned (RV64) |
+| Watchdog | Intel TCO (`ichwd`); AMD FCH (`amdsbwd`) | SBSA generic (`sbsa_gwdt`, GTDT; Sky1 `WOR`-refresh quirk) | SpacemiT K3 (`0xD4014000`) | `drivers/watchdog/*`; `specs/spacemit-k3` | Supported (`ichwd`, TCO version 2); Experimental (`ichwd` version 4: 100 to 700 series; `sbsa_gwdt`); `amdsbwd` Supported on the X870E; Planned (RV64) |
 | Entropy | `RDRAND`/`RDSEED`, `virtio-random` | `RNDR` (`FEAT_RNG`), `virtio-random`; SMCCC TRNG later | `Zkr` / `virtio-random` | `drivers/char/virtio-random`, `sys/random` | Supported |
 | Power and events | ACPI S5, FADT reset, power button (`acpi_button`) | PSCI off/reset, ACPI GED (`acpi_ged`), power button | SBI SRST, ACPI/RPMI power key | `sys/acpi` | Supported; RV64 in QEMU |
 | UEFI runtime services | `GetTime`, `Get/SetVariable`, `ResetSystem`; `/dev/efi` serves `efivar`, `efibootmgr` | same | same | `boot/efi`, `kernel/src/efidev.rs` | Supported |
@@ -288,7 +288,8 @@ The AMD64 Tier 1 physical machine.
 1. GOP framebuffer console (on the RTX 4070's output).
 2. Persistent log ring in a loader-reserved RAM region surviving a warm reset; the next boot saves it to
    `\EFI\ABYSS\PREVLOG.TXT` on the media NVMe's ESP, readable from Linux or `xtask`.
-3. AMD FCH watchdog (`amdsbwd`, host-tested, not yet tried here) so hangs become warm resets and the log survives.
+3. AMD FCH watchdog (`amdsbwd`): nothing arms it at boot; armed with `watchdog -t 16` it resets the
+   machine, and the log survives. The next boot does not log the driver's line for an expiry.
 4. Optional: a polled transmit-only UDP log over the RTL8125, or a PCIe 16550 card found through UEFI PCI I/O.
 5. A USB keyboard works at the console and for login.
 

@@ -57,6 +57,10 @@ Everything found on the way is ours to fix, in any subsystem. If a failure left 
 
 - **Which threads wait for what?** A temporary kernel thread that prints each thread's state and wait channel answers
   most hangs.
+- **A machine that still answers over ssh** (amd64): `procstat` and `ps` show no kernel threads. A CPU at 98% system in
+  `top -P` that no process explains is one. `scripts/live_threads.py` names the thread on each busy CPU and its stack,
+  through our `/dev/mem`, which reaches RAM only; never do this on FreeBSD. A panic would not help: the dump is text, with
+  the panicking CPU's stack alone. Before you call such a fault intermittent, ask whether your own command caused it.
 - **QEMU:** `ABYSS_QEMU_GDB=1` gives a test VM a gdb stub on `localhost:1234`, a port other sessions may be using.
   Images are relocated: `add-symbol-file KERNEL -o SLIDE`, with the slide from the log. For aarch64
   `set architecture aarch64` first. Read; do not change a CPU's registers.
