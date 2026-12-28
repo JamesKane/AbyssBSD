@@ -305,8 +305,15 @@ does SLAAC.
 ## 14. The socket API
 
 INET and INET6 options follow FreeBSD, including multicast options, `IP_BINDANY` (privileged), `IP_RECVIF` and
-`SO_SETFIB`. Accept filters are not built (`SO_ACCEPTFILTER` returns `EINVAL`). See [compatibility.md](../overview/compatibility.md).
+`SO_SETFIB`. See [compatibility.md](../overview/compatibility.md).
 
+- **Accept filters** (`SO_ACCEPTFILTER`, `inet::accf`) keep a finished connection on the listener's second queue until
+  enough has arrived: anything (`dataready`), the headers of a `GET` or `HEAD` (`httpready`), a whole DNS request
+  (`dnsready`) or TLS record (`tlsready`). The filter is looked at when the connection is made and each time it wakes its
+  readers; a full buffer ends the wait, and so does the end of the stream, except for `dnsready`. One connection more than
+  the backlog may wait; then the oldest is reset. Taking the filter away does not release those that wait. Each is
+  available while its module (`accf_data`, `accf_http`, `accf_dns`, `accf_tls`) is loaded; the code is the kernel's, so a
+  module that goes (`net.accf.unloadable`) leaves nothing behind.
 - **Sockets.** `AF_INET` and `AF_INET6`, `SOCK_DGRAM` (UDP), `SOCK_STREAM` (TCP) and `SOCK_RAW` (§8.1).
 - **Bind and connect** follow `in_pcbbind_avail`, `in_pcb_lport_dest`, `in_pcbconnect` and their IPv6 twins: a wildcard
   or local address (`EADDRNOTAVAIL` otherwise); ephemeral ports from `net.inet.ip.portrange.*`, randomized, chosen by
@@ -397,5 +404,4 @@ See [platforms.md](../hardware/platforms.md) for which machine has which.
 - `ipfw`, `ipf`, `divert`, IPsec, SCTP (`sctp_*` return `ENOSYS`), CARP, `pfsync`, MAC.
 - Cloned interfaces `gre`, `stf`, `ovpn`, `geneve`.
 - TCP stacks other than `freebsd` (RACK, BBR), TCP offload engines, TCP Fast Open, `tcp_log`.
-- Accept filters.
 - `netmap`, Wi-Fi (`net80211`), InfiniBand, netgraph, multipath routing beyond `net.fibs` tables.

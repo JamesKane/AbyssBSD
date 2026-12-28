@@ -38,7 +38,7 @@ impl Inner {
     }
 
     /// `soreadabledata`.
-    fn readable(&self) -> bool {
+    pub(crate) fn readable(&self) -> bool {
         self.avail() >= self.rcv.lowat.max(1) || self.error.is_some() || self.tls_record_ready()
     }
 

@@ -172,6 +172,8 @@ pub(crate) fn keep() {
         net::netlink::Msg::string,
         net::netlink::Msg::u32,
         net::netlink::Msg::u8,
+        inet::accf::attach,
+        inet::accf::detach,
         net::pflog::attach,
         net::pflog::detach,
         net::pflog::Logs::is_read,

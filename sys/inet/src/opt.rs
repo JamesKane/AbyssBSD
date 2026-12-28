@@ -23,12 +23,12 @@ const IPPROTO_ICMPV6: i32 = 58;
 /// `IPV6_NEXTHOP`.
 const IPV6_NEXTHOP: i32 = 48;
 use abi::socket::{
-    SO_ACCEPTCONN, SO_ACCEPTFILTER, SO_BINTIME, SO_BROADCAST, SO_DEBUG, SO_DOMAIN, SO_DONTROUTE,
-    SO_ERROR, SO_FIB, SO_KEEPALIVE, SO_LINGER, SO_LISTENINCQLEN, SO_LISTENQLEN, SO_LISTENQLIMIT,
-    SO_MAX_PACING_RATE, SO_NO_DDP, SO_NO_OFFLOAD, SO_NOSIGPIPE, SO_OOBINLINE, SO_PROTOCOL,
-    SO_RCVBUF, SO_RCVLOWAT, SO_RCVTIMEO, SO_RERROR, SO_REUSEADDR, SO_REUSEPORT, SO_REUSEPORT_LB,
-    SO_SNDBUF, SO_SNDLOWAT, SO_SNDTIMEO, SO_TIMESTAMP, SO_TS_CLOCK, SO_TS_CLOCK_MAX, SO_TYPE,
-    SO_USELOOPBACK, SO_USER_COOKIE, SOL_SOCKET,
+    ACCEPT_FILTER_ARG_LEN, ACCEPT_FILTER_NAME_LEN, SO_ACCEPTCONN, SO_ACCEPTFILTER, SO_BINTIME,
+    SO_BROADCAST, SO_DEBUG, SO_DOMAIN, SO_DONTROUTE, SO_ERROR, SO_FIB, SO_KEEPALIVE, SO_LINGER,
+    SO_LISTENINCQLEN, SO_LISTENQLEN, SO_LISTENQLIMIT, SO_MAX_PACING_RATE, SO_NO_DDP, SO_NO_OFFLOAD,
+    SO_NOSIGPIPE, SO_OOBINLINE, SO_PROTOCOL, SO_RCVBUF, SO_RCVLOWAT, SO_RCVTIMEO, SO_RERROR,
+    SO_REUSEADDR, SO_REUSEPORT, SO_REUSEPORT_LB, SO_SNDBUF, SO_SNDLOWAT, SO_SNDTIMEO, SO_TIMESTAMP,
+    SO_TS_CLOCK, SO_TS_CLOCK_MAX, SO_TYPE, SO_USELOOPBACK, SO_USER_COOKIE, SOL_SOCKET,
 };
 
 use crate::pcb::{self, table};
@@ -224,16 +224,19 @@ impl Socket {
                     return Err(Errno::EINVAL);
                 }
             }
-            // No accept filters are loaded (`accept_filt_setopt`).
-            // From the state held here: `is_listening` would take the
-            // lock again.
+            // `accept_filt_setopt`; none of the filters has a use for its argument.
             SO_ACCEPTFILTER => {
-                let listening = i.tcp.as_ref().is_some_and(|t| t.listen.is_some());
-                return Err(if listening {
-                    Errno::ENOENT
-                } else {
-                    Errno::EINVAL
-                });
+                let arg = val.get(..ACCEPT_FILTER_ARG_LEN).ok_or(Errno::EINVAL)?;
+                let name = &arg[..ACCEPT_FILTER_NAME_LEN - 1];
+                let name = name.split(|&b| b == 0).next().unwrap_or_default();
+                let f = crate::accf::Filter::find(name).ok_or(Errno::ENOENT)?;
+                let q = i.tcp.as_mut().and_then(|t| t.listen.as_mut());
+                let q = q.ok_or(Errno::EINVAL)?;
+                if q.filter.is_some() {
+                    return Err(Errno::EBUSY);
+                }
+                q.filter = Some(f);
+                self.options.fetch_or(SO_ACCEPTFILTER, Ordering::Relaxed);
             }
             _ => return Err(Errno::ENOPROTOOPT),
         }
@@ -733,12 +736,13 @@ impl Socket {
             b.extend_from_slice(&us.to_ne_bytes());
             b
         };
-        let (qlimit, qlen) = i
+        let (qlimit, qlen, incqlen, filter) = i
             .tcp
             .as_ref()
             .and_then(|t| t.listen.as_ref())
-            .map_or((0, 0), |l| {
-                (l.qlimit, u32::try_from(l.comp.len()).unwrap_or(0))
+            .map_or((0, 0, 0, None), |l| {
+                let n = |q: usize| u32::try_from(q).unwrap_or(0);
+                (l.qlimit, n(l.comp.len()), n(l.incomp.len()), l.filter)
             });
         Ok(match name {
             SO_LINGER => {
@@ -760,10 +764,15 @@ impl Socket {
             SO_RCVTIMEO => tv(i.rcv.timeo),
             SO_LISTENQLIMIT => i32v(qlimit.cast_signed()),
             SO_LISTENQLEN => i32v(qlen.cast_signed()),
-            SO_LISTENINCQLEN => i32v(0),
+            SO_LISTENINCQLEN => i32v(incqlen.cast_signed()),
             SO_USER_COOKIE => i32v(i.user_cookie.cast_signed()),
             SO_TS_CLOCK => i32v(i.ts_clock),
-            SO_ACCEPTFILTER => return Err(Errno::EINVAL),
+            SO_ACCEPTFILTER => {
+                let name = filter.ok_or(Errno::EINVAL)?.name().as_bytes();
+                let mut b = alloc::vec![0; ACCEPT_FILTER_ARG_LEN];
+                b[..name.len()].copy_from_slice(name);
+                b
+            }
             _ => return Err(Errno::ENOPROTOOPT),
         })
     }

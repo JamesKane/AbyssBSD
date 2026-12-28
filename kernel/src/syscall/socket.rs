@@ -18,8 +18,8 @@ use abi::fcntl::{AT_FDCWD, FREAD, FWRITE, O_ASYNC, O_NONBLOCK};
 use abi::socket::{
     AF_UNIX, CMSG_HDR, MSG_CMSG_CLOEXEC, MSG_CMSG_CLOFORK, MSG_CTRUNC, MSG_TRUNC, Msghdr,
     SCM_BINTIME, SCM_CREDS, SCM_MONOTONIC, SCM_REALTIME, SCM_RIGHTS, SCM_TIMESTAMP, SHUT_RDWR,
-    SO_SPLICE, SOCK_CLOEXEC, SOCK_CLOFORK, SOCK_DGRAM, SOCK_MAXADDRLEN, SOCK_NONBLOCK,
-    SOCK_SEQPACKET, SOCK_STREAM, SOL_SOCKET, cmsg_len, cmsg_space,
+    SO_ACCEPTFILTER, SO_SPLICE, SOCK_CLOEXEC, SOCK_CLOFORK, SOCK_DGRAM, SOCK_MAXADDRLEN,
+    SOCK_NONBLOCK, SOCK_SEQPACKET, SOCK_STREAM, SOL_SOCKET, cmsg_len, cmsg_space,
 };
 use sched::Sleepable;
 use socket::{Control, InFlight, Socket, Type};
@@ -547,6 +547,10 @@ pub(super) fn setsockopt(
         return splice(s, sock_fd, &f, &buf);
     }
     if let Some(so) = super::inet::so_of(&f) {
+        if val == 0 && int(level) == SOL_SOCKET && int(name) == SO_ACCEPTFILTER {
+            so.remove_accept_filter()?;
+            return Ok(0);
+        }
         return super::inet::setsockopt(so, int(level), int(name), &buf);
     }
     if super::netlink::is_netlink(&f) {

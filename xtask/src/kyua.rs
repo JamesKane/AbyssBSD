@@ -151,10 +151,12 @@ while read c; do
 	: > "$out/$f.started"
 	sync
 	# The packet filter's cases skip themselves without it, and others run
-	# as they always have, without it.
+	# as they always have, without it. So do the accept filters' (which stay:
+	# FreeBSD does not let them go).
 	case "$c" in
 	sbin/pfctl*|sys/netpfil*) kldload -n if_bridge pf pflog ;;
 	sys/fs*) kldload -n fusefs ;;
+	sys/kern*) kldload -n accf_data accf_dns accf_http accf_tls ;;
 	esac
 	kyua --logfile=/tmp/kyua.log -v parallelism={CPUS} test -k /usr/tests/Kyuafile \
 	    -r "$out/$f.db" "$c" < /dev/null 2>&1 | tee "$out/$f.out" > /dev/console

@@ -7862,10 +7862,10 @@ sys/kern/sigwait:test_wait_dequeue_sigchld_true	passed
 sys/kern/socket_accept:tcp4	passed
 sys/kern/socket_accept:tcp4_noaddr	passed
 sys/kern/socket_accept:tcp4_zerolen	passed
-sys/kern/socket_accf:change	skipped	Accept filter dataready not loaded in kernel
-sys/kern/socket_accf:data	skipped	Accept filter dataready not loaded in kernel
-sys/kern/socket_accf:http	skipped	Accept filter httpready not loaded in kernel
-sys/kern/socket_accf:tls	skipped	Accept filter tlsready not loaded in kernel
+sys/kern/socket_accf:change	passed
+sys/kern/socket_accf:data	passed
+sys/kern/socket_accf:http	passed
+sys/kern/socket_accf:tls	passed
 sys/kern/socket_msg_trunc:recv_trunc_afinet6_udp	passed
 sys/kern/socket_msg_trunc:recv_trunc_afinet_udp	passed
 sys/kern/socket_msg_trunc:recv_trunc_afunix_dgram	passed

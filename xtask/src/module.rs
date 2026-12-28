@@ -122,6 +122,39 @@ pub(crate) const MODULES: &[Module] = &[
         test: false,
         c: None,
     },
+    // Accept filters, loaded by `kldload` or `loader.conf` (docs/net/networking.md §14).
+    Module {
+        name: "accf_data",
+        package: "module-accf-data",
+        own: &["module_accf_data"],
+        arches: &Arch::ALL,
+        test: false,
+        c: None,
+    },
+    Module {
+        name: "accf_dns",
+        package: "module-accf-dns",
+        own: &["module_accf_dns"],
+        arches: &Arch::ALL,
+        test: false,
+        c: None,
+    },
+    Module {
+        name: "accf_http",
+        package: "module-accf-http",
+        own: &["module_accf_http"],
+        arches: &Arch::ALL,
+        test: false,
+        c: None,
+    },
+    Module {
+        name: "accf_tls",
+        package: "module-accf-tls",
+        own: &["module_accf_tls"],
+        arches: &Arch::ALL,
+        test: false,
+        c: None,
+    },
     // File systems in user space, loaded by `kldload` or `rc.conf`'s `kld_list` (docs/storage/fusefs.md).
     Module {
         name: "fusefs",

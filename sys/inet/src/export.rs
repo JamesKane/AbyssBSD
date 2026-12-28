@@ -70,13 +70,14 @@ fn xsockbuf(sb: &Sb) -> Xsockbuf {
 /// `sotoxsocket`.
 fn xsocket(so: &Socket, uid: u32) -> Xsocket {
     let i = so.inner.lock();
-    let (qlen, qlimit) = i
-        .tcp
-        .as_ref()
-        .and_then(|t| t.listen.as_ref())
-        .map_or((0, 0), |l| {
-            (u32::try_from(l.comp.len()).unwrap_or(0), l.qlimit)
-        });
+    let (qlen, incqlen, qlimit) =
+        i.tcp
+            .as_ref()
+            .and_then(|t| t.listen.as_ref())
+            .map_or((0, 0, 0), |l| {
+                let n = |q: usize| u32::try_from(q).unwrap_or(0);
+                (n(l.comp.len()), n(l.incomp.len()), l.qlimit)
+            });
     #[allow(
         clippy::cast_possible_truncation,
         reason = "so_options is a short here"
@@ -92,7 +93,7 @@ fn xsocket(so: &Socket, uid: u32) -> Xsocket {
         xso_protocol: so.proto.number(),
         xso_family: i32::from(so.family.af()),
         so_qlen: qlen,
-        so_incqlen: 0,
+        so_incqlen: incqlen,
         so_qlimit: qlimit,
         so_pgid: so.rd.sigio().map_or(0, |s| s.get()),
         so_uid: uid,

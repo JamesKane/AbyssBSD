@@ -516,6 +516,10 @@ pub static LAYOUTS: &[StructLayout] = &[
         l_onoff => "l_onoff",
         l_linger => "l_linger",
     }),
+    layout!(socket::AcceptFilterArg, "struct accept_filter_arg", ["sys/types.h", "sys/socket.h"], All, {
+        af_name => "af_name",
+        af_arg => "af_arg",
+    }),
     layout!(socket::Splice, "struct splice", ["sys/types.h", "sys/socket.h"], All, {
         sp_fd => "sp_fd",
         sp_max => "sp_max",

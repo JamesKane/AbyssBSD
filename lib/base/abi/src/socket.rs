@@ -260,6 +260,20 @@ plain::plain! {
     }
 }
 
+plain::plain! {
+    /// `struct accept_filter_arg`: `SO_ACCEPTFILTER`'s argument.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct AcceptFilterArg {
+        pub af_name: [u8; ACCEPT_FILTER_NAME_LEN],
+        pub af_arg: [u8; 256 - ACCEPT_FILTER_NAME_LEN],
+    }
+}
+
+/// The size of a filter's name, its NUL included, and of the argument as a whole.
+pub const ACCEPT_FILTER_NAME_LEN: usize = 16;
+pub const ACCEPT_FILTER_ARG_LEN: usize = size_of::<AcceptFilterArg>();
+
 pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("AF_UNIX", "sys/socket.h", AF_UNIX as i64),
     c("SOCK_STREAM", "sys/socket.h", SOCK_STREAM as i64),

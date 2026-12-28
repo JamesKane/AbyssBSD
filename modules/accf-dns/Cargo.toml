@@ -1,0 +1,24 @@
+[package]
+name = "module-accf-dns"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# accf_dns.ko (docs/net/networking.md §14): the filter is the kernel's; this makes it available.
+[lib]
+name = "module_accf_dns"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+abi = { path = "../../lib/base/abi" }
+bus = { path = "../../sys/bus" }
+inet = { path = "../../sys/inet" }
+sched = { path = "../../sys/sched" }
+
+[lints]
+workspace = true

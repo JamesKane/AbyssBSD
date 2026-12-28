@@ -41,7 +41,8 @@ use ::tcp::{Chain, Conf, Ctx, Fate, Inc, Path, Seg, Segment, Sock, Stats, Tcpcb,
 use abi::errno::Errno;
 use abi::inet::{INP_IPV4, INP_IPV6, inp, ss};
 use abi::socket::{
-    SHUT_RD, SHUT_RDWR, SHUT_WR, SO_ACCEPTCONN, SO_LINGER, SO_OOBINLINE, SO_REUSEPORT_LB,
+    SHUT_RD, SHUT_RDWR, SHUT_WR, SO_ACCEPTCONN, SO_ACCEPTFILTER, SO_LINGER, SO_OOBINLINE,
+    SO_REUSEPORT_LB,
 };
 use mbuf::{Packet, csum};
 use net::Vnet;
@@ -51,7 +52,7 @@ use crate::addr::{self, is_broadcast4, is_multicast4, is_multicast6, is_v4mapped
 use crate::ip::{self, Ip};
 use crate::pcb::{Pcb, TCB};
 use crate::wheel::{self, Wheel};
-use crate::{Cred, Family, Inner, Proto, Socket, cksum, state, tune};
+use crate::{Cred, Family, Inner, Proto, Socket, accf, cksum, state, tune};
 
 pub use ::tcp::State as Tstate;
 
@@ -126,12 +127,16 @@ impl Vtcp {
     }
 }
 
-/// `sonewconn`'s queue of a listener: complete connections not yet
-/// accepted, and the backlog.
+/// `sonewconn`'s queues of a listener: complete connections not yet
+/// accepted, those its accept filter holds back, and the backlog.
 #[derive(Debug)]
 pub(crate) struct Listen {
     pub(crate) comp: VecDeque<Arc<Socket>>,
+    /// `sol_incomp`: oldest first.
+    pub(crate) incomp: VecDeque<Arc<Socket>>,
     pub(crate) qlimit: u32,
+    /// `sol_accept_filter`.
+    pub(crate) filter: Option<accf::Filter>,
 }
 
 impl Listen {
@@ -168,6 +173,8 @@ pub(crate) struct Side {
     urgent: bool,
     /// Whole TLS records to open once the lock goes.
     tls: bool,
+    /// What its listener's accept filter waits for, and that listener.
+    held: Option<(accf::Wait, Weak<Socket>)>,
     /// Acknowledged send data, freed once the lock goes (`sbcut`'s
     /// `mfree`, freed after `SOCKBUF_UNLOCK`).
     freed: Chain,
@@ -201,6 +208,7 @@ impl Tcb {
             dropped: false,
             side: Side {
                 nofdref: false,
+                held: None,
                 oob: Oob::None,
                 oobmark: 0,
                 atmark: false,
@@ -835,6 +843,8 @@ fn send_room(i: &Inner, len: usize, least: usize) -> Result<usize, Errno> {
 }
 
 struct Done {
+    /// The listener an accept filter now lets it go to.
+    admit: Option<(accf::Wait, Weak<Socket>)>,
     fate: Fate,
     deadline: Option<u64>,
     wake: bool,
@@ -920,8 +930,20 @@ impl Socket {
             if fate == Fate::Closed {
                 tcb.dropped = true;
             }
+            // `sowakeup`'s upcall.
+            let over = tcb.side.wake
+                && tcb.side.held.as_mut().is_some_and(|(w, _)| {
+                    w.over(&accf::Got {
+                        data: &i.stream,
+                        avail: i.rcv.cc as usize,
+                        readable: i.readable(),
+                        end: i.rcv.cant,
+                        full: i.rcv.cc >= i.rcv.hiwat || i.rcv.mbcnt >= i.rcv.mbmax,
+                    })
+                });
             let done = Done {
                 fate,
+                admit: if over { tcb.side.held.take() } else { None },
                 deadline: if fate == Fate::Closed {
                     None
                 } else {
@@ -959,6 +981,40 @@ impl Socket {
         } else {
             schedule(self, d.deadline);
         }
+        if let Some(l) = d.admit.and_then(|(_, l)| l.upgrade()) {
+            l.admit(self);
+        }
+    }
+
+    /// `soisconnected` for a connection that waited: `s` may be accepted now, unless it does
+    /// not wait on this listener (any more, or yet).
+    fn admit(&self, s: &Arc<Self>) {
+        {
+            let mut i = self.inner.lock();
+            let Some(q) = i.tcp.as_mut().and_then(|t| t.listen.as_mut()) else {
+                return;
+            };
+            let Some(at) = q.incomp.iter().position(|x| Arc::ptr_eq(x, s)) else {
+                return;
+            };
+            q.comp.extend(q.incomp.remove(at));
+        }
+        // `solisten_wakeup`.
+        self.rd.notify(0);
+    }
+
+    /// `accept_filt_setopt` without a filter: new connections wait no more. Those that wait
+    /// already still do, as FreeBSD leaves them.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` if not listening.
+    pub fn remove_accept_filter(&self) -> Result<(), Errno> {
+        let mut i = self.inner.lock();
+        let q = i.tcp.as_mut().and_then(|t| t.listen.as_mut());
+        q.ok_or(Errno::EINVAL)?.filter = None;
+        self.options.fetch_and(!SO_ACCEPTFILTER, Ordering::Relaxed);
+        Ok(())
     }
 
     /// `tcp_close`'s `in_pcbdrop`, and `INP_SOCKREF`'s release: out of
@@ -1053,6 +1109,8 @@ impl Socket {
             None => {
                 t.listen = Some(Listen {
                     comp: VecDeque::new(),
+                    incomp: VecDeque::new(),
+                    filter: None,
                     qlimit: backlog.cast_unsigned(),
                 });
             }
@@ -1367,7 +1425,7 @@ impl Socket {
             }
             let _ = self.run_tcp(None, |tp, so, cx| ((), tp.close(so, cx)));
             TCB.lock().free(self.id);
-            for s in q.comp {
+            for s in q.incomp.into_iter().chain(q.comp) {
                 s.abort();
             }
             return;
@@ -2463,10 +2521,16 @@ fn accept_new(
         p.flow = e.flowlabel;
         p.hashed = true;
     });
-    s.options
-        .store(lso.so_options() & !SO_ACCEPTCONN, Ordering::Relaxed);
+    s.options.store(
+        lso.so_options() & !(SO_ACCEPTCONN | SO_ACCEPTFILTER),
+        Ordering::Relaxed,
+    );
     // The new socket is the listener's user's (`sonewconn` takes the listener's credential).
-    let meter = lso.inner.lock().sbmeter.clone();
+    let (meter, filter) = {
+        let i = lso.inner.lock();
+        let q = i.tcp.as_ref().and_then(|x| x.listen.as_ref());
+        (i.sbmeter.clone(), q.and_then(|q| q.filter))
+    };
     s.attach_meter(meter, false);
     {
         let mut i = s.inner.lock();
@@ -2477,6 +2541,7 @@ fn accept_new(
         if let Some(x) = i.tcp.as_mut() {
             x.side.path = path;
             x.side.flow = e.flowlabel;
+            x.side.held = filter.map(|f| (f.into(), Arc::downgrade(lso)));
         }
     }
     let seg = Segment {
@@ -2499,15 +2564,30 @@ fn accept_new(
     let queued = {
         let mut li = lso.inner.lock();
         match li.tcp.as_mut().and_then(|x| x.listen.as_mut()) {
+            Some(q) if q.filter.is_some() => {
+                // `solisten_enqueue`: the oldest make room.
+                let most = q.qlimit as usize;
+                let n = q.incomp.len().saturating_sub(most);
+                let out: Vec<_> = q.incomp.drain(..n).collect();
+                q.incomp.push_back(Arc::clone(&s));
+                Some(out)
+            }
             Some(q) => {
                 q.comp.push_back(Arc::clone(&s));
-                true
+                None
             }
-            None => false,
+            None => Some(alloc::vec![Arc::clone(&s)]),
         }
     };
-    if !queued {
-        s.abort();
+    if let Some(out) = queued {
+        for x in out {
+            x.abort();
+        }
+        // What came before it was in the queue may have been enough.
+        let waits = (s.inner.lock().tcp.as_ref()).is_some_and(|t| t.side.held.is_some());
+        if !waits {
+            lso.admit(&s);
+        }
         return;
     }
     // `solisten_wakeup`.

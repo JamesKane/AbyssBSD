@@ -686,24 +686,57 @@ fn tcp_write_after_peer_close_resets() {
 }
 
 #[test]
-fn accept_filter_is_absent() {
+fn accept_filter_holds_until_its_data() {
+    use crate::accf::{Filter, Got, Wait};
+
     let _g = setup();
-    // No filters are loaded: `ENOENT` on a listener, `EINVAL` otherwise
-    // (`accept_filt_setopt`), and the socket's lock is free afterwards.
+    let mut name = [0u8; 256];
+    name[..9].copy_from_slice(b"httpready");
+    let set = |s: &Arc<Socket>, v: &[u8]| s.setopt(SOL_SOCKET, SO_ACCEPTFILTER, v, &user());
     let l = listener(20120);
-    let filter = [0u8; 256];
-    assert_eq!(
-        l.setopt(SOL_SOCKET, SO_ACCEPTFILTER, &filter, &user()),
-        Err(Errno::ENOENT)
-    );
-    assert!(l.is_listening());
+    assert_eq!(set(&l, &name), Err(Errno::ENOENT));
+    crate::accf::attach(Filter::Http);
     let c = tcp4();
-    assert_eq!(
-        c.setopt(SOL_SOCKET, SO_ACCEPTFILTER, &filter, &user()),
-        Err(Errno::EINVAL)
-    );
+    assert_eq!(set(&c, &name), Err(Errno::EINVAL));
     c.close();
+    assert_eq!(set(&l, &name[..255]), Err(Errno::EINVAL));
+    assert_eq!(set(&l, &name), Ok(()));
+    assert_eq!(set(&l, &name), Err(Errno::EBUSY));
+    assert_eq!(l.remove_accept_filter(), Ok(()));
     l.close();
+
+    // Each request cut at every place: only the whole of it is enough.
+    let full: &[(Filter, &[u8])] = &[
+        (Filter::Data, b"x"),
+        (Filter::Http, b"GET /a HTTP/1.1\r\nHost: b\r\n\r\n"),
+        (Filter::Http, b"HEAD  /  HTTP/1.0\n\n"),
+        (Filter::Dns, b"\0\x04abcd"),
+        (Filter::Tls, b"\x16\x03\x01\0\x02ab"),
+    ];
+    for &(f, all) in full {
+        for (end, buf_full) in [(false, false), (true, false), (false, true)] {
+            let mut w = Wait::from(f);
+            for n in 0..=all.len() {
+                let data = ::tcp::Chain::from_slice(&all[..n]).unwrap();
+                let over = w.over(&Got {
+                    data: &data,
+                    avail: n,
+                    readable: n > 0,
+                    end,
+                    full: buf_full,
+                });
+                let early = match f {
+                    Filter::Data => end,
+                    Filter::Dns => buf_full,
+                    _ => end || buf_full,
+                };
+                assert_eq!(over, early || n == all.len(), "{f:?} {n} {end} {buf_full}");
+                if over {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 #[test]

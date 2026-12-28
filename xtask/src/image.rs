@@ -553,11 +553,9 @@ pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -
 /// the tests see with it what an unload of a graphics module waits for.
 fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    for (module, path) in images
-        .modules
-        .iter()
-        .filter(|(m, _)| m.test || m.name == "amdgpu" || m.name == "zfs")
-    {
+    for (module, path) in images.modules.iter().filter(|(m, _)| {
+        m.test || matches!(m.name, "amdgpu" | "zfs") || m.name.starts_with("accf_")
+    }) {
         files.push((format!("{KERNEL_DIR}/{}.ko", module.name), path.clone()));
         if module.name == crate::module::TEST_MODULE {
             let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

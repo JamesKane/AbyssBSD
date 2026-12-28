@@ -1266,6 +1266,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-accf-data"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "inet",
+ "module",
+ "sched",
+]
+
+[[package]]
+name = "module-accf-dns"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "inet",
+ "module",
+ "sched",
+]
+
+[[package]]
+name = "module-accf-http"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "inet",
+ "module",
+ "sched",
+]
+
+[[package]]
+name = "module-accf-tls"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "inet",
+ "module",
+ "sched",
+]
+
+[[package]]
 name = "module-amdgpu"
 version = "0.0.0"
 dependencies = [

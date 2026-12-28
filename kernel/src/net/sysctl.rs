@@ -1003,6 +1003,31 @@ pub(crate) fn init(s: &Sleepable) {
         // `net.inet` (`PF_INET`).
         let inet = node(t, net, 2, "inet", "Internet Family");
         let ip = node(t, inet, 0, "ip", "IP");
+        let accf = t
+            .add_node(net, Number::Auto, "accf", "Accept filters")
+            .expect("net.accf");
+        rw_i32(
+            t,
+            accf,
+            "unloadable",
+            "Allow unload of accept filters (not recommended)",
+            &inet::accf::UNLOADABLE,
+            |_| true,
+        );
+        let accf = t
+            .add_node(inet, Number::Auto, "accf", "Accept filters")
+            .expect("net.inet.accf");
+        let http = t
+            .add_node(accf, Number::Auto, "http", "HTTP accept filter")
+            .expect("net.inet.accf.http");
+        rw_i32(
+            t,
+            http,
+            "parsehttpversion",
+            "Parse http version so that non 1.x requests work",
+            &inet::accf::HTTP_VERSION,
+            |_| true,
+        );
         let pr = t
             .add_node(ip, Number::Auto, "portrange", "IP Ports")
             .expect("net.inet.ip.portrange");

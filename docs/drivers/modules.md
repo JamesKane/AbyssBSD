@@ -113,6 +113,7 @@ depends on it, or the loader preloads it (§7.1); and FreeBSD ships it as a modu
 | `i915kms` | x86_64 | |
 | `panthor`, `linlondp` | aarch64 | `linlondp` holds the display processor, DisplayPort transmitter and PHY |
 | `zfs` | both | C code plus a Rust porting layer ([ZFS](../storage/zfs.md)); installed systems preload it with `zfs_load` |
+| `accf_data`, `accf_http`, `accf_dns`, `accf_tls` | both | Accept filters ([networking](../net/networking.md) §14) |
 | `pf`, `pflog` | both | Loaded where `rc.conf` says `pf_enable` ([pf](../net/pf.md)) |
 | `ktest_edu`, `ktest_nodep`, `ktest_fs`, `ktest_spl` | both | Test only |
 

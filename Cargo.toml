@@ -2,6 +2,10 @@
 resolver = "3"
 members = [
     "lib/base/export",
+    "modules/accf-data",
+    "modules/accf-dns",
+    "modules/accf-http",
+    "modules/accf-tls",
     "modules/amdgpu",
     "modules/i915kms",
     "modules/ktest-edu",
@@ -527,6 +531,18 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.module-pflog]
+opt-level = 2
+
+[profile.dev.package.module-accf-data]
+opt-level = 2
+
+[profile.dev.package.module-accf-dns]
+opt-level = 2
+
+[profile.dev.package.module-accf-http]
+opt-level = 2
+
+[profile.dev.package.module-accf-tls]
 opt-level = 2
 
 [profile.release]
