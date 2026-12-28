@@ -336,7 +336,29 @@ impl File {
                 o.set_flags(this.flags.load(Ordering::Relaxed));
                 o.close(s)
             }
+            _ => Self::linger(this, s, false),
+        }
+    }
+
+    /// The wait a socket's last close makes (`soclose`), if nobody else has this open file.
+    fn linger(this: &Arc<Self>, s: &Sleepable, exiting: bool) -> Result<(), Errno> {
+        match &this.kind {
+            FileKind::Inet(f) if Arc::strong_count(this) == 1 => {
+                super::inet::linger(s, &f.so, this.nonblock(), exiting)
+            }
             _ => Ok(()),
+        }
+    }
+
+    /// Lets go of descriptors taken out of a table, one after the other, each waiting as its
+    /// last close does; nobody hears how that went.
+    pub(crate) fn close_all(
+        s: &Sleepable,
+        slots: impl IntoIterator<Item = super::fdtable::Slot>,
+        exiting: bool,
+    ) {
+        for slot in slots {
+            let _ = Self::linger(&slot.file, s, exiting);
         }
     }
 

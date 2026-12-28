@@ -1483,6 +1483,51 @@ pub(crate) fn sleep_deferring(
     r
 }
 
+/// [`sleep`] in a process that is exiting. Nothing is delivered to it any more, and a stop does
+/// not hold it, but a signal sent while it sleeps still ends the sleep (`tdsigwakeup`), if it
+/// is one to act on; what was pending before does not (`P2_WEXIT` in `sigprocess`).
+pub(crate) fn sleep_exiting(
+    s: &Sleepable,
+    q: &WaitQueue,
+    mut cond: impl FnMut() -> bool,
+    ns: u64,
+) -> Result<Woke, Errno> {
+    let deadline = crate::time::now_ns().saturating_add(ns);
+    let before = to_act_on();
+    loop {
+        let left = deadline.saturating_sub(crate::time::now_ns());
+        match crate::time::wait_interruptible(s, q, &mut cond, Some(left)) {
+            Wait::Done => return Ok(Woke::Done),
+            Wait::TimedOut => return Ok(Woke::TimedOut),
+            Wait::Interrupted => {
+                // Cleared before the look: a signal that comes after it interrupts again.
+                sched::current().clear_interrupted();
+                if to_act_on().minus(before).first().is_some() {
+                    return Err(Errno::EINTR);
+                }
+            }
+        }
+    }
+}
+
+/// The signals pending for this thread that are caught, or that end the process.
+fn to_act_on() -> Sigset {
+    let Some(t) = UserThread::current() else {
+        return Sigset::default();
+    };
+    let st = t.process().signals.lock();
+    let ts = t.sig.lock();
+    let mut ready = st.pending().union(ts.pending()).minus(ts.mask);
+    let mut rest = ready;
+    while let Some(sig) = rest.first() {
+        rest.remove(sig);
+        if !st.caught(sig) && (st.discards(sig) || prop(sig) & STOP != 0) {
+            ready.remove(sig);
+        }
+    }
+    ready
+}
+
 /// Why a [`sleep_deferring`] ends, if a signal is to end it; nothing is taken off a queue.
 fn deferred_reason(killed_only: bool) -> Option<Errno> {
     let t = UserThread::current()?;

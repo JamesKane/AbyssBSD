@@ -209,6 +209,39 @@ enum Before {
     Pause,
 }
 
+/// On a notifier's own queue ([`event::Notify::sleep_begin`]) until dropped.
+struct Asleep<'a>(&'a event::Notify);
+
+impl Drop for Asleep<'_> {
+    fn drop(&mut self) {
+        self.0.sleep_end();
+    }
+}
+
+/// [`wait_until`] for an exiting process ([`crate::signal::sleep_exiting`]).
+pub(crate) fn wait_exiting<R>(
+    s: &Sleepable,
+    notify: &event::Notify,
+    ns: u64,
+    mut retry: impl FnMut() -> Result<R, Errno>,
+) -> Result<R, Errno> {
+    let deadline = crate::time::now_ns().saturating_add(ns);
+    notify.sleep_begin();
+    let _asleep = Asleep(notify);
+    loop {
+        let ticket = notify.ticket();
+        match retry() {
+            Err(Errno::EAGAIN) => {}
+            r => return r,
+        }
+        let left = deadline.saturating_sub(crate::time::now_ns());
+        if left == 0 {
+            return Err(Errno::EAGAIN);
+        }
+        crate::signal::sleep_exiting(s, notify.sleep_queue(), || notify.woken_since(ticket), left)?;
+    }
+}
+
 fn wait<R>(
     s: &Sleepable,
     notify: &event::Notify,
@@ -268,12 +301,6 @@ fn wait<R>(
     let deadline = (timeout != 0).then(|| crate::time::now_ns().saturating_add(timeout));
     // `sbwait`: on the object's own queue, as FreeBSD sleeps on the
     // buffer's channel, with nothing made or registered per wait.
-    struct Asleep<'a>(&'a event::Notify);
-    impl Drop for Asleep<'_> {
-        fn drop(&mut self) {
-            self.0.sleep_end();
-        }
-    }
     notify.sleep_begin();
     let _asleep = Asleep(notify);
     loop {

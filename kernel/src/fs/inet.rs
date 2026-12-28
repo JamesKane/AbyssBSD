@@ -91,6 +91,29 @@ impl InetFile {
     }
 }
 
+/// `soclose`'s wait, as `SO_LINGER` asks, for a last descriptor about to close: until the peer
+/// has all that was sent, the time runs out (`EWOULDBLOCK`) or a signal comes (`EINTR`).
+/// `exiting`: for a process on its way out.
+pub(crate) fn linger(
+    s: &Sleepable,
+    so: &Arc<Socket>,
+    nonblock: bool,
+    exiting: bool,
+) -> Result<(), Errno> {
+    let Some(ns) = so.linger(nonblock) else {
+        return Ok(());
+    };
+    let _w = sched::wait_message("soclos");
+    if exiting {
+        return super::socket::wait_exiting(s, &so.wr, ns, || so.lingered());
+    }
+    match wait_until(s, &so.wr, ns, || so.lingered()) {
+        // The descriptor is gone: a restarted call would close another.
+        Err(Errno::ERESTART) => Err(Errno::EINTR),
+        r => r,
+    }
+}
+
 impl Drop for InetFile {
     /// The last descriptor closed (`soo_close`).
     fn drop(&mut self) {

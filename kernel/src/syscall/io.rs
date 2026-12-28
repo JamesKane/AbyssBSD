@@ -334,7 +334,7 @@ pub(super) fn close_range(s: &Sleepable, lo: u64, hi: u64, flags: u64) -> SysRes
         flags & CLOSE_RANGE_CLOFORK != 0,
     );
     crate::fs::closed(s, p.pid(), &closed);
-    drop(closed);
+    crate::fs::file::File::close_all(s, closed, false);
     Ok(0)
 }
 
@@ -396,7 +396,7 @@ fn dup_in(s: &Sleepable, p: &Process, mode: Dup, flags: FdFlags, old: i32, new: 
             let replaced = t.install_with(new, file, flags, caps, limit)?;
             drop(t);
             crate::fs::closed(s, p.pid(), replaced.iter());
-            drop(replaced);
+            crate::fs::file::File::close_all(s, replaced, false);
             new
         }
     };

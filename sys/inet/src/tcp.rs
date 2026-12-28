@@ -1286,6 +1286,51 @@ impl Socket {
         Ok(())
     }
 
+    /// `soclose`'s part before the socket is let go of: with a nonzero `SO_LINGER` time a
+    /// connection starts to close, as [`Socket::close`] would have it, and the caller waits
+    /// that long (ns, returned) for [`Socket::lingered`]. `None`: nothing to wait for; a
+    /// non-blocking socket never does.
+    pub fn linger(self: &Arc<Self>, nonblock: bool) -> Option<u64> {
+        if self.proto != Proto::Tcp || self.so_options() & SO_LINGER == 0 || nonblock {
+            return None;
+        }
+        let secs = {
+            let mut i = self.inner.lock();
+            let secs = u64::try_from(i.linger).unwrap_or(0);
+            if secs == 0 || i.state & ss::ISCONNECTED == 0 {
+                return None;
+            }
+            if i.state & ss::ISDISCONNECTING == 0 {
+                // `sbflush` of what was not read.
+                i.rcv_flush();
+            }
+            secs
+        };
+        self.run_tcp(None, |tp, so, cx| {
+            // `sodisconnect`, unless it has disconnected or begun to since.
+            let fate = if so.i.state & (ss::ISCONNECTED | ss::ISDISCONNECTING) == ss::ISCONNECTED {
+                tp.disconnect(so, cx, false)
+            } else {
+                Fate::Alive
+            };
+            ((), fate)
+        });
+        Some(secs * 1_000_000_000)
+    }
+
+    /// Whether the peer has acknowledged all that was sent, the end too, or the connection is
+    /// gone. Its waiters are told by [`Socket::wr`].
+    ///
+    /// # Errors
+    ///
+    /// `EAGAIN` while neither.
+    pub fn lingered(&self) -> Result<(), Errno> {
+        if self.inner.lock().state & ss::ISCONNECTED != 0 {
+            return Err(Errno::EAGAIN);
+        }
+        Ok(())
+    }
+
     /// `tcp_usr_close` with `soclose`: a listener's queue is aborted and
     /// its half-open connections dropped; a connection closes in order
     /// (unread data flushed, a FIN after what is queued) or, with

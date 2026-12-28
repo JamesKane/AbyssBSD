@@ -2407,7 +2407,7 @@ impl Process {
         self.signals.lock().exec(&mut me.sig.lock());
         let closed = self.files.lock(s).exec();
         crate::fs::closed(s, self.pid, &closed);
-        drop(closed);
+        crate::fs::file::File::close_all(s, closed, false);
         *self.image.lock() = Image {
             auxv: image.auxv.into(),
             ..Image::new(path, argv)
@@ -2918,7 +2918,7 @@ impl Process {
             Vec::new()
         };
         crate::fs::closed(s, self.pid, &closed);
-        drop(closed);
+        crate::fs::file::File::close_all(s, closed, true);
         // Its working and root directories go too, before the parent can
         // wait (`pdescfree` in `exit1`): a zombie, or a process whose
         // last thread is still being torn down, keeps no mount busy. The

@@ -247,8 +247,10 @@ TCP socket behavior:
 
 - A listener's queue has `sonewconn`'s limit (half again the backlog); past it `sonewconn` refuses. `TCP_KEEPINIT`
   bounds an unfinished connect. A closed port gives `ECONNREFUSED`; a non-blocking connect returns `EINPROGRESS`.
-- Half-close; `SO_LINGER` 0 resets; data arriving after the peer closed draws a reset (then `EPIPE`); `TIME_WAIT` holds
-  the active closer's port (`2 * net.inet.tcp.msl_local` on loopback); urgent data with `SIOCATMARK`.
+- Half-close; `SO_LINGER` 0 resets, and any other time makes the last close wait until the peer has acknowledged
+  everything (`EWOULDBLOCK` when it runs out, `EINTR` for a signal; the descriptor is gone all the same); data
+  arriving after the peer closed draws a reset (then `EPIPE`); `TIME_WAIT` holds the active closer's port
+  (`2 * net.inet.tcp.msl_local` on loopback); urgent data with `SIOCATMARK`.
 
 ## 10. VNET
 

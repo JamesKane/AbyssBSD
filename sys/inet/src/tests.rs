@@ -575,6 +575,42 @@ fn tcp_close_with_linger_zero_resets() {
 }
 
 #[test]
+fn tcp_linger_ends_when_the_peer_has_it_all() {
+    let _g = setup();
+    let on = |s: &Arc<Socket>, secs: i32| {
+        let v = [1i32.to_ne_bytes(), secs.to_ne_bytes()].concat();
+        s.setopt(SOL_SOCKET, SO_LINGER, &v, &user()).unwrap();
+    };
+    let (l, c, s) = connected(20072);
+    // Not asked for, no time, or non-blocking: no wait, and nothing begun.
+    assert_eq!(c.linger(false), None);
+    on(&c, 0);
+    assert_eq!(c.linger(false), None);
+    on(&c, 5);
+    assert_eq!(c.linger(true), None);
+    assert_eq!(l.linger(false), None);
+    assert_eq!(c.lingered(), Err(Errno::EAGAIN));
+    // More than the peer has room for: its acknowledgement waits for its reader.
+    let sent = {
+        let mut n = 0;
+        while let Ok(k) = c.send_stream(&[7; 4096], false) {
+            n += k;
+        }
+        n
+    };
+    assert_eq!(c.linger(false), Some(5_000_000_000));
+    assert_eq!(c.lingered(), Err(Errno::EAGAIN));
+    let mut got = 0;
+    while got < sent {
+        got += s.recv_stream(65536, false, false).unwrap().data.len();
+    }
+    assert_eq!(c.lingered(), Ok(()));
+    for x in [c, s, l] {
+        x.close();
+    }
+}
+
+#[test]
 fn tcp_write_after_peer_close_resets() {
     let _g = setup();
     let (l, c, s) = connected(20080);
