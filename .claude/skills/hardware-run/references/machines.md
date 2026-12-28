@@ -83,7 +83,8 @@ Intel UHD 630, RTL8168H. A test bench without a screen most of the time. `docs/h
 - **Restart:** with no stick in, the SSD is the only entry. With the stick in, the firmware puts the stick first; set
   BootNext to the SSD's entry (`0003` on 2026-12-28). The firmware makes these entries itself and renumbers them: read
   `efibootmgr`.
-- **To try a kernel**, `/boot/kernel.test` and `nextboot`. `deploy` does not know this machine.
+- **To try a kernel**, `/boot/kernel.test` and `nextboot`. `deploy` does not know this machine; `~/.cache/stick/dell-bench/try.sh
+  OUT-DIRECTORY` on the workstation does it.
 - **A panic restarts it after 15 s; a hang needs the power button.** It has no watchdog (`isa: no Cannon Lake watchdog timer`).
 - **The way back in** is the stick (`abyss-stick`, F12), which has a host key of its own.
 
