@@ -1,11 +1,12 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * rtreq add|change [-g] [-b | -r] net/len gateway: a route by routing
+ * rtreq add|change|delete [-g] [-b | -r] net/len gateway: a route by routing
  * socket, as routing daemons add one; route(8) uses netlink, which has
  * other rules for a gateway that is an address of this host's. -g sets
  * RTF_GATEWAY, -b RTF_BLACKHOLE, -r RTF_REJECT. Prints the reply's flags
- * (netstat's letters), interface, and gateway, or the error.
+ * (netstat's letters), interface, and gateway, or the error. The gateway
+ * "none" leaves it out.
  */
 
 #include <sys/param.h>
@@ -39,8 +40,9 @@ main(int argc, char **argv)
 	int c, flags = RTF_UP | RTF_STATIC, len, s, type;
 
 	if (argc < 2)
-		errx(2, "usage: rtreq add|change [-g] [-b | -r] net/len gateway");
-	type = strcmp(argv[1], "add") == 0 ? RTM_ADD : RTM_CHANGE;
+		errx(2, "usage: rtreq add|change|delete [-g] [-b | -r] net/len gateway");
+	type = strcmp(argv[1], "add") == 0 ? RTM_ADD :
+	    strcmp(argv[1], "delete") == 0 ? RTM_DELETE : RTM_CHANGE;
 	argc--;
 	argv++;
 	while ((c = getopt(argc, argv, "gbr")) != -1)
@@ -49,7 +51,7 @@ main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 	if (argc != 2 || (slash = strchr(argv[0], '/')) == NULL)
-		errx(2, "usage: rtreq add|change [-g] [-b | -r] net/len gateway");
+		errx(2, "usage: rtreq add|change|delete [-g] [-b | -r] net/len gateway");
 	*slash = '\0';
 	len = atoi(slash + 1);
 
@@ -63,9 +65,15 @@ main(int argc, char **argv)
 	m.r.dst.sin_len = m.r.gw.sin_len = m.r.mask.sin_len = sizeof(m.r.dst);
 	m.r.dst.sin_family = m.r.gw.sin_family = m.r.mask.sin_family = AF_INET;
 	if (inet_aton(argv[0], &m.r.dst.sin_addr) == 0 ||
-	    inet_aton(argv[1], &m.r.gw.sin_addr) == 0)
+	    (strcmp(argv[1], "none") != 0 &&
+	    inet_aton(argv[1], &m.r.gw.sin_addr) == 0))
 		errx(2, "bad address");
 	m.r.mask.sin_addr.s_addr = htonl(len == 0 ? 0 : 0xffffffffU << (32 - len));
+
+	if (strcmp(argv[1], "none") == 0) {
+		m.r.h.rtm_addrs &= ~RTA_GATEWAY;
+		m.r.gw = m.r.mask;
+	}
 
 	s = socket(PF_ROUTE, SOCK_RAW, AF_INET);
 	if (s < 0)

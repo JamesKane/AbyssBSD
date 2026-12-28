@@ -46,6 +46,42 @@ show jexec r1 netstat -rn -f inet6 | links | grep 2001
 show jexec r1 route -n get 10.11.0.1
 show jexec r1 route -n get 10.21.0.1
 show jexec r1 route -n get 10.24.0.1
+
+# The interface is the one whose network has the gateway, else the one a
+# route to it leaves through, but not the default route. A deletion takes
+# the paths through the gateway or interface named, and without one all.
+paths() {
+	show jexec r1 netstat -rn -f inet | links | grep -E '^(default|10.3)'
+}
+show jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+show jexec r1 route -n add default 10.99.0.2
+show jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+show jexec r1 route -n add -net 203.0.113.0/24 10.99.0.7
+show jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+show jexec r1 route -n add default 10.99.0.3
+show jexec r1 route -n add default 127.0.0.2
+paths
+show jexec r1 route -n delete default 10.99.0.77
+show jexec r1 route -n delete default 10.99.0.3
+paths
+show jexec r1 route -n delete default 127.0.0.2
+paths
+show jexec r1 route -n add default 10.99.0.3
+show jexec r1 route -n delete default
+show jexec r1 route -n delete -net 10.30.0.0/16 10.99.0.7
+paths
+show jexec r1 route -n add -net 10.31.0.0/16 -interface $a
+show jexec r1 route -n delete -net 10.31.0.0/16 -interface lo0
+show jexec r1 route -n delete -net 10.31.0.0/16 -interface $a
+for g in 10.99.0.2 10.99.0.3; do
+	show jexec r1 $rtreq add -g 10.32.0.0/16 $g
+done
+show jexec r1 $rtreq delete -g 10.32.0.0/16 10.99.0.9
+show jexec r1 $rtreq delete 10.32.0.0/16 none
+show jexec r1 $rtreq delete -g 10.32.0.0/16 10.99.0.2
+paths
+show jexec r1 $rtreq delete 10.32.0.0/16 none
+
 # Through an address of this host's, packets go straight to their
 # destination on that interface: here one the other jail answers for.
 jexec r1 $rtreq add -g 10.50.0.0/16 10.99.0.1 > /dev/null

@@ -116,6 +116,89 @@ flags: <UP,DONE,STATIC,BLACKHOLE>
 recvpipe sendpipe ssthresh rtt,msec mtu weight expire
 0 0 0 0 16384 1 0
 (exit 0)
+$ jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+route: message indicates error: Invalid argument
+add net 10.30.0.0: gateway 203.0.113.1 fib 0: Invalid argument
+(exit 1)
+$ jexec r1 route -n add default 10.99.0.2
+add net default: gateway 10.99.0.2
+(exit 0)
+$ jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+route: message indicates error: Invalid argument
+add net 10.30.0.0: gateway 203.0.113.1 fib 0: Invalid argument
+(exit 1)
+$ jexec r1 route -n add -net 203.0.113.0/24 10.99.0.7
+add net 203.0.113.0: gateway 10.99.0.7
+(exit 0)
+$ jexec r1 route -n add -net 10.30.0.0/16 203.0.113.1
+add net 10.30.0.0: gateway 203.0.113.1
+(exit 0)
+$ jexec r1 route -n add default 10.99.0.3
+add net default: gateway 10.99.0.3
+(exit 0)
+$ jexec r1 route -n add default 127.0.0.2
+add net default: gateway 127.0.0.2
+(exit 0)
+default 10.99.0.2 UGS epair0a
+default 10.99.0.3 UGS epair0a
+default 127.0.0.2 UGS lo0
+10.30.0.0/16 203.0.113.1 UGS epair0a
+$ jexec r1 route -n delete default 10.99.0.77
+route: route has not been found
+delete net default: gateway 10.99.0.77 fib 0: not in table
+(exit 1)
+$ jexec r1 route -n delete default 10.99.0.3
+delete net default: gateway 10.99.0.3
+(exit 0)
+default 10.99.0.2 UGS epair0a
+default 127.0.0.2 UGS lo0
+10.30.0.0/16 203.0.113.1 UGS epair0a
+$ jexec r1 route -n delete default 127.0.0.2
+delete net default: gateway 127.0.0.2
+(exit 0)
+default 10.99.0.2 UGS epair0a
+10.30.0.0/16 203.0.113.1 UGS epair0a
+$ jexec r1 route -n add default 10.99.0.3
+add net default: gateway 10.99.0.3
+(exit 0)
+$ jexec r1 route -n delete default
+delete net default
+(exit 0)
+$ jexec r1 route -n delete -net 10.30.0.0/16 10.99.0.7
+route: route has not been found
+delete net 10.30.0.0: gateway 10.99.0.7 fib 0: not in table
+(exit 1)
+10.30.0.0/16 203.0.113.1 UGS epair0a
+$ jexec r1 route -n add -net 10.31.0.0/16 -interface epair0a
+add net 10.31.0.0: gateway epair0a
+(exit 0)
+$ jexec r1 route -n delete -net 10.31.0.0/16 -interface lo0
+route: route has not been found
+delete net 10.31.0.0: gateway lo0 fib 0: not in table
+(exit 1)
+$ jexec r1 route -n delete -net 10.31.0.0/16 -interface epair0a
+delete net 10.31.0.0: gateway epair0a
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.32.0.0/16 10.99.0.2
+UGS epair0a gateway 10.99.0.2
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.32.0.0/16 10.99.0.3
+UGS epair0a gateway 10.99.0.3
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq delete -g 10.32.0.0/16 10.99.0.9
+No such process
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq delete 10.32.0.0/16 none
+No such process
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq delete -g 10.32.0.0/16 10.99.0.2
+UGS epair0a gateway 10.99.0.2
+(exit 0)
+10.30.0.0/16 203.0.113.1 UGS epair0a
+10.32.0.0/16 10.99.0.3 UGS epair0a
+$ jexec r1 /usr/tests/diff/bin/rtreq delete 10.32.0.0/16 none
+GS epair0a gateway 10.99.0.3
+(exit 0)
 1 packets transmitted, 1 packets received, <p>% packet loss
 r2: removed
 r1: removed

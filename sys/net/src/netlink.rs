@@ -29,6 +29,7 @@ use crate::Family;
 use crate::addr::{In6, from_v4, is_linklocal6, router_family, v4_of};
 use crate::announce::NetLock;
 use crate::ifnet::{Gateway, INFINITE, Ifaddr, LOMTU, Net, Route};
+use crate::rtsock::{Sa, delete_paths, gw_matches, via};
 
 /// Netlink protocols (`NETLINK_*`) and the socket option level.
 pub const NETLINK_ROUTE: i32 = 0;
@@ -1594,8 +1595,9 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
         .and_then(|m| find(&m, rta::AX_MTU).map(|d| rd32(d, 0)))
         .unwrap_or(LOMTU);
     let mut n = net.lock();
-    // The interface: the one named, or the one the gateway is reached
-    // through (or is an address of).
+    // The interface: the one named, or the gateway's (`ifa_ifwithroute`):
+    // one with an address or a network that holds it, else the one a route
+    // to it leaves through, but not the default route.
     let blackhole = if flags & (rtf::REJECT | rtf::BLACKHOLE) != 0 {
         let (gw, lo) = n.blackhole_hop(family).ok_or(Errno::EINVAL)?;
         Some((gw, lo.index))
@@ -1606,10 +1608,21 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
         _ if let Some((_, lo)) = blackhole => lo,
         (Some(i), _) => u16::try_from(i).map_err(|_| Errno::EINVAL)?,
         (None, Some((of, g))) => {
-            if let Some((i, _)) = n.ifaddr(of, &g) {
-                i.index
+            // A link-local address without its interface is in none's network.
+            let near = if is_linklocal6(&g) {
+                None
             } else {
-                n.lookup(of, &g).map_err(|_| Errno::EHOSTUNREACH)?.ifindex
+                via(&n, family, &dst, &Sa::In(of, g, 0)).map(|(i, ..)| i)
+            };
+            match near {
+                Some(i) => i,
+                None => {
+                    n.lookup(of, &g)
+                        .ok()
+                        .filter(|r| r.plen != 0)
+                        .ok_or(Errno::EINVAL)?
+                        .ifindex
+                }
             }
         }
         (None, None) => return Err(Errno::EINVAL),
@@ -1717,14 +1730,15 @@ fn delroute(ctx: &Ctx, net: &NetLock, body: &[u8], o: &mut Outcome) -> Result<()
     if pinned && !force {
         return Err(Errno::EADDRINUSE);
     }
-    let d = crate::ifnet::masked(family, &dst, plen);
-    let r = n
-        .routes
-        .iter()
-        .find(|x| x.family == family && x.fib == fib && x.plen == plen && x.dst == d)
-        .cloned()
-        .ok_or(Errno::ESRCH)?;
-    n.delete_exact(&r).map(|_| ())
+    // `path_match_func`: the paths through the router and out of the
+    // interface named, if any is.
+    let gw = asked_router(family, &a)?.map(|(of, g)| Sa::In(of, g, 0));
+    let oif = find(&a, rta::OIF).map(|d| rd32(d, 0));
+    delete_paths(&mut n, fib, family, &dst, plen, |r| {
+        gw.as_ref().is_none_or(|g| gw_matches(r, g))
+            && oif.is_none_or(|i| i == u32::from(r.ifindex))
+    })
+    .map(|_| ())
 }
 
 /// Netlink's multicast groups (`RTNLGRP_*`).

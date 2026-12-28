@@ -29,7 +29,7 @@ const RTAX_MAX: usize = 8;
 
 /// A parsed address.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Sa {
+pub(crate) enum Sa {
     /// An address, and the interface whose link it is on if it says one.
     In(Family, In6, u32),
     /// A `sockaddr_dl`: its index, and its name if it has one.
@@ -203,7 +203,7 @@ fn find(n: &Net, fib: u16, family: Family, dst: &In6, plen: Option<u8>) -> Optio
 /// Which interface a gateway is reached through (`ifa_ifwithroute`): an
 /// interface it names, one of whose addresses or other ends it is, or else one
 /// of whose prefixes holds it. With the address the route to `dst` is of.
-fn via(n: &Net, family: Family, dst: &In6, gw: &Sa) -> Option<(u16, In6, bool)> {
+pub(crate) fn via(n: &Net, family: Family, dst: &In6, gw: &Sa) -> Option<(u16, In6, bool)> {
     match gw {
         Sa::Link(index, name) => {
             let ifp = if *index != 0 {
@@ -342,14 +342,14 @@ pub fn request(
         ),
         rtm::DELETE => {
             let plen = plen.unwrap_or(max_plen(family));
-            // A gateway picks the path of a multipath group.
-            match paths(n, fib, family, &dst_addr, plen)
-                .into_iter()
-                .find(|r| gw.as_ref().is_none_or(|g| gw_matches(r, g)))
-            {
-                Some(old) => n.delete_exact(&old),
-                None => Err(Errno::ESRCH),
+            // A gateway picks the path of a multipath group, and must
+            // (`rt_delete_conditional`; netlink always has a filter).
+            if gw.is_none() && paths(n, fib, family, &dst_addr, plen).len() > 1 {
+                return fail(base, Errno::ESRCH);
             }
+            delete_paths(n, fib, family, &dst_addr, plen, |r| {
+                gw.as_ref().is_none_or(|g| gw_matches(r, g))
+            })
         }
         rtm::CHANGE => change(n, fib, family, &dst_addr, plen, gw.as_ref(), &asked),
         _ => Err(Errno::EOPNOTSUPP),
@@ -380,7 +380,8 @@ pub fn request(
                 } else {
                     0
                 };
-            if ty == rtm::DELETE {
+            // The prefix stays while it has other paths.
+            if ty == rtm::DELETE && paths(n, fib, family, &route.dst, route.plen).is_empty() {
                 flags &= !rtf::UP;
             }
             let at = core::mem::offset_of!(RtMsghdr, rtm_flags);
@@ -405,7 +406,7 @@ fn own_address(n: &Net, fib: u16, family: Family, g: &In6) -> bool {
     })
 }
 
-fn gw_matches(r: &Route, g: &Sa) -> bool {
+pub(crate) fn gw_matches(r: &Route, g: &Sa) -> bool {
     match (g, r.gateway) {
         (Sa::In(_, a, _), Gateway::Addr(b)) => {
             crate::ifnet::same_addr(router_family(r.family, &b), a, &b)
@@ -546,6 +547,26 @@ fn paths(n: &Net, fib: u16, family: Family, dst: &In6, plen: u8) -> Vec<Route> {
         .filter(|r| r.family == family && r.fib == fib && r.plen == plen && r.dst == d)
         .cloned()
         .collect()
+}
+
+/// Deletes every path to exactly `dst/plen` that `which` takes, as
+/// `rib_del_route` with its filter does: the first of them, or `ESRCH`.
+pub(crate) fn delete_paths(
+    n: &mut Net,
+    fib: u16,
+    family: Family,
+    dst: &In6,
+    plen: u8,
+    which: impl Fn(&Route) -> bool,
+) -> Result<Route, Errno> {
+    let mut first = None;
+    for r in paths(n, fib, family, dst, plen) {
+        if which(&r) {
+            let r = n.delete_exact(&r)?;
+            first.get_or_insert(r);
+        }
+    }
+    first.ok_or(Errno::ESRCH)
 }
 
 /// `RTV_WEIGHT`'s weight: 0 is the default (`RT_DEFAULT_WEIGHT`), and

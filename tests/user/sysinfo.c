@@ -325,7 +325,7 @@ routes(void)
 	char *b, *at, ifname[IF_NAMESIZE + 1] = "";
 	struct in_addr src = { 0 };
 	size_t sz = 0;
-	int added, found = 0;
+	int added, found = 0, ours = 0;
 
 	added = route(RTM_ADD, INADDR_ANY, INADDR_ANY, INADDR_LOOPBACK + 1, NULL);
 	if (added != 0 && added != EEXIST)
@@ -360,12 +360,16 @@ routes(void)
 					ifname[sdl->sdl_nlen] = '\0';
 				}
 			}
+			if (i == RTAX_GATEWAY && sa->sa_family == AF_INET)
+				ours = ((struct sockaddr_in *)(void *)sa)
+				    ->sin_addr.s_addr == htonl(INADDR_LOOPBACK + 1);
 			if (i == RTAX_IFA && sa->sa_family == AF_INET)
 				src = ((struct sockaddr_in *)(void *)sa)->sin_addr;
 			sa = (struct sockaddr *)(void *)
 			    ((char *)sa + SA_ROUND(sa->sa_len));
 		}
-		found = 1;
+		/* The machine's own default route may be beside the test's. */
+		found = added != 0 || ours;
 	}
 	if (added == 0)
 		(void)route(RTM_DELETE, INADDR_ANY, INADDR_ANY,
