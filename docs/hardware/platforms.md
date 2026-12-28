@@ -129,7 +129,7 @@ Status words:
 |---|---|---|---|
 | `vtblk` (`vtbd*`) | VirtIO block | `drivers/block/virtio-blk` | Supported |
 | `nvme` (`nda*`) | NVMe 1.4/2.0: admin and per-CPU queues, MSI-X, PRPs | `drivers/block/nvme` | Supported (QEMU, bhyve; root on X870E and Orange Pi) |
-| `ahci` (`ada*`) | SATA AHCI 1.3.1: NCQ, DMA, MSI-X/MSI/INTx | `drivers/block/ahci` | Supported (QEMU, bhyve); Experimental (X870E's AMD 600; Z690's Intel 600, its root disk; B650E's AMD and ASMedia not run; Intel RAID mode `8086:2822` on the OptiPlex, read only, 420–450 MB/s) |
+| `ahci` (`ada*`) | SATA AHCI 1.3.1: NCQ, DMA, MSI-X/MSI/INTx | `drivers/block/ahci` | Supported (QEMU, bhyve); Experimental (X870E's AMD 600; Z690's Intel 600, its root disk; B650E's AMD and ASMedia not run; Intel RAID mode `8086:2822` on the OptiPlex, its root disk, reads 420–450 MB/s) |
 | `md` | Memory disks (malloc, swap-backed) | `sys/storage` | Supported |
 | `umass` (`da*`) | USB mass storage: Bulk-Only and UAS | `drivers/usb/umass`, `lib/protocol/scsi` | Supported (QEMU; X870E, OptiPlex, Mac Pro run from USB media) |
 | `sdhci_pci` (`mmcsd*`) | SD card controllers on PCI: SD memory cards to 50 MHz × 4, ADMA2 or the data port | `drivers/block/sdhci`, `sys/mmc` | Supported (QEMU); no real controller run |
@@ -429,8 +429,8 @@ macOS and is never written**, and it is **never restarted with `shutdown -r`**. 
 
 Tier 2. Core i3-8100T, UHD 630, RTL8168H, Realtek ALC255; survey in `tests/corpus/opt3060/`.
 
-- AbyssBSD runs **from the USB stick only**. The internal SSD holds FreeBSD: leave it alone (AbyssBSD has only read
-  it). No install is approved.
-- The firmware's default is FreeBSD: set BootNext to the stick before every restart meant to return to AbyssBSD. A
-  stick plugged in after power-on is listed only after one more restart.
-- The stick's command line makes a panic wait for ever: add `-e kern.panic_reboot_wait_time=5` to `nextboot`.
+- AbyssBSD is its only system, on the internal SATA SSD (UFS root), installed from the USB stick with `cargo xtask install`.
+  It serves as a test bench without a screen.
+- The firmware makes its own boot entries, `UEFI:` and the disk's name, for `EFI/BOOT/BOOTX64.EFI`, and puts a USB stick
+  that is plugged in before the SSD.
+- It has no working watchdog (the sideband bridge has no address), so a hang needs the power button.

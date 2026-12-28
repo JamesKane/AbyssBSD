@@ -106,9 +106,9 @@ Against `drm-kmod` with sleep on, geometric mean of frame times 0.962 (glmark2) 
 ## 8. Testing
 
 - Host: the hardware crate against a register model, the Dell's captures and hand-computed values (PLL dividers, watermarks, context images, PTEs, fuzzed command checker). QEMU has no such GPU.
-- On the Dell: a dark screen is not a lost machine (`ssh` works; a restart returns to FreeBSD). AbyssBSD never writes its internal disk.
+- On the Dell: a dark screen is not a lost machine (`ssh` works).
 - The display's per-pipe checksum compares frames with nobody looking: `tests/graphics/kmscheck.c`, `modescheck.c`, `tilecheck.c`.
-- Baseline: `drm-612-kmod` 6.12.110, Mesa 26.2.2, Sway 1.12, igt 1.26 on the Dell's FreeBSD, loaded by hand; its takeover log is `freebsd/drm-kmod/dmesg-load.txt`; our registers are in `abyssbsd/i915-registers.txt` (`dev.drmn.0.registers`; igt's `intel_reg` needs a debug file system).
+- Baseline: `drm-612-kmod` 6.12.110, Mesa 26.2.2, Sway 1.12, igt 1.26 on the FreeBSD 15.2 the Dell had before AbyssBSD, loaded by hand; its takeover log is `freebsd/drm-kmod/dmesg-load.txt`; our registers are in `abyssbsd/i915-registers.txt` (`dev.drmn.0.registers`; igt's `intel_reg` needs a debug file system).
 - igt (`tests/graphics/igt/intel.sh`, 673 subtests, 10 s each; `reopen.c` stands for what we lack): ours 328 pass, 177 skip, 58 fail, 110 time out; `drm-kmod` 287 / 221 / 65 / 100; 602 same result. Known differences: `gem_busy/semaphore` and `gem_exec_fence/{submit,submit3,submit67}` skipped (no semaphores or submit fences); `gem_ctx_persistence/hostile` takes about 12 s; `gem_mmap_offset/{clear,ptrace,bad-extensions}` and `gem_exec_schedule/semaphore-noskip` need what the port or `reopen.c` lacks. Not looked into: `gem_evict_alignment/minor-{interruptible,hang}`, `gem_mmap_offset/{close-race,open-flood}`, `gem_exec_schedule/{smoketest,smoketest-all,preemptive-hang}`, `gem_wait/wait`, `gem_exec_fence/syncobj-channel`.
 - `glmark2-drm` ends with "Failed to restore original CRTC: -2" (the last framebuffer's number is told after its program is gone); the console comes back.
 

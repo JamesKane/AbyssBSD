@@ -42,7 +42,7 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §
 CIX Sky1, arm64. `docs/hardware/platforms.md` §4, `docs/hardware/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
 lent back and forth with another project, which has partitions and boot entries on the same disk.
 
-- **Address:** 192.168.0.9 (2026-12-24). FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
+- **Address:** 192.168.0.9 on 2026-12-24, which is the Dell's since 2026-12-28: ask for the new one. FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
   AbyssBSD: `ssh -o UserKnownHostsFile=~/.ssh/known_hosts.abyss -o HostKeyAlias=192.168.0.20 root@ADDR`.
 - **May write:** only `nda1p1` (`abyssefi`) and `nda1p2` (`abyssroot`) of the Samsung 990 PRO, serial
   `S7LANU0Y715456L`. Never the Crucial P3 (ESP, Ubuntu, FreeBSD).
@@ -73,16 +73,19 @@ SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in 
 
 ## Dell OptiPlex 3060
 
-Intel UHD 630, RTL8168H. Survey: `tests/corpus/opt3060/`.
+Intel UHD 630, RTL8168H. A test bench without a screen most of the time. `docs/hardware/platforms.md` §10.
 
-- **Address:** 192.168.0.18 on 2026-12-23; the Dragon had it on 2026-12-26, so check the host key. AbyssBSD on the stick:
-  `ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-stick-dell root@ADDR`.
-  FreeBSD: `jkane`, `HostKeyAlias=192.168.0.28`, `doas`.
-- **AbyssBSD runs from the USB stick only.** The internal SSD holds FreeBSD: leave it alone.
-- **Restart:** the firmware's default is FreeBSD. Set BootNext to the stick (`0003` on 2026-12-23) before every
-  restart meant to return to it. A stick plugged in after power-on is listed only after one more restart.
-- The stick's command line makes a panic wait for ever: add `-e kern.panic_reboot_wait_time=5` to `nextboot`.
-- The owner has let it restart into the stick as needed (2026-12-23), but check that no other session is on it.
+- **AbyssBSD is its only system** (2026-12-28), on the internal SSD `ada0`, LITEON 128 GB, serial
+  `TW059X3VLOH0091N0E3D`: `abyssefi`, `abyssswap` (8 GB), `abyssroot` (UFS). There is no FreeBSD to go back to.
+- **Address:** 192.168.0.9 (2026-12-28; the Orange Pi had it on 2026-12-24, so check the host key):
+  `ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=192.168.0.9 -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-dell root@ADDR`,
+  key `SHA256:GJDWIE5MXp1yeV4JgKZ8Udl5b41yyc9i1k3bwohrH7I`. Root has no password on the console.
+- **Restart:** with no stick in, the SSD is the only entry. With the stick in, the firmware puts the stick first; set
+  BootNext to the SSD's entry (`0003` on 2026-12-28). The firmware makes these entries itself and renumbers them: read
+  `efibootmgr`.
+- **To try a kernel**, `/boot/kernel.test` and `nextboot`. `deploy` does not know this machine.
+- **A panic restarts it after 15 s; a hang needs the power button.** It has no watchdog (`isa: no Cannon Lake watchdog timer`).
+- **The way back in** is the stick (`abyss-stick`, F12), which has a host key of its own.
 
 ## Mac Pro (Late 2013)
 
