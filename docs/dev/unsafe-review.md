@@ -412,7 +412,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Host test: `Sleepable::assume` on a test thread.
 
 ### sys/bus/src/driver.rs
-- MMIO: `Platform` is an `unsafe trait`; `map_device` mapped at least `B::SIZE` (or `len`) bytes, unmapped only by the grant's drop.
+- MMIO: `Platform` is an `unsafe trait`; `map_device` mapped at least `B::SIZE` (or `len`) bytes, unmapped only by the grant's drop. Only `map_range` makes a `Mapped`, and each becomes one grant. A range the driver names itself (`mmio_bytes_at`) is refused if `Platform::is_ram` says it touches RAM.
 - Interrupt shims: the boxed `IrqShim`, the driver instance and the binding's serializer and `Calls` live until detach has removed the handler synchronously (a failed start is detached too).
 - Binding: the instance is a leaked `Box` freed once at detach. `Send`/`Sync` rest on `Driver: Send + Sync` and one thread running start or detach; suspend, resume and lost take `&self` with the binding out of its node, so none runs beside them.
 - An attach that succeeds vouches for the DMA memory it dropped. The instance is dropped only once its device has stopped, and otherwise kept with its grants and its module pinned. An attach that fails and leaves a device running calls `AttachCx::still_running`.
@@ -433,7 +433,7 @@ None is known to be a memory error that current code can reach unless stated.
 - Drivers turn bus mastering on only after resetting a device, which could still hold addresses of memory freed since.
 
 ### sys/bus/src/platform.rs
-- `Platform` is an `unsafe trait`: `map_device`/`map_device_wc` return only a live mapping of the `len` bytes at `pa` asked for, mapped until `unmap_device`. The manager and the register grants read and write there unchecked. The file has no `unsafe` block.
+- `Platform` is an `unsafe trait`: `map_device`/`map_device_wc` return only a live mapping of the `len` bytes at `pa` asked for, mapped until `unmap_device`, and `is_ram` is true of all RAM the kernel uses. The manager and the register grants read and write there unchecked. The file has no `unsafe` block.
 
 ### sys/bus/src/powered.rs
 - `regs` is read by whoever has a hold, or by the one thread that has `change` locked while the phase is rising or falling; it is written only by `close`, once the phase is `Closed` and the last hold is gone. The orderings are `holds.rs`'s, checked in `tools/modelcheck/tests/holds.rs`.
@@ -716,6 +716,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `Sleepable::assume` in test code, which runs in threads.
 
 ### kernel/src/devices.rs
+- `is_ram` is by the loader's memory map, the one the allocator and the DMAP are made from.
 - Port I/O for drivers: the port was computed by the bus from a resource it granted.
 
 ### kernel/src/devstat.rs

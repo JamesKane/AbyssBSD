@@ -13,7 +13,8 @@ use vm::dma::DmaMemory;
 /// [`Platform::map_device`] and [`Platform::map_device_wc`] must return
 /// only the address of a live mapping of the `len` bytes at `pa` they
 /// were asked for, which stays mapped until [`Platform::unmap_device`] is
-/// called for it.
+/// called for it. [`Platform::is_ram`] must be true of any range with RAM
+/// the kernel uses in it: a driver may write all the rest.
 pub unsafe trait Platform: Sync {
     /// Maps `len` bytes of device registers at physical `pa` uncached;
     /// returns the virtual address.
@@ -27,6 +28,9 @@ pub unsafe trait Platform: Sync {
     /// Whether `[pa, pa + len)` overlaps a range leaf drivers may not map
     /// (interrupt controllers, IOMMUs, ECAM, consoles).
     fn sensitive(&self, pa: u64, len: u64) -> bool;
+    /// Whether `[pa, pa + len)` overlaps RAM the kernel or its firmware
+    /// uses, which is never a device's registers.
+    fn is_ram(&self, pa: u64, len: u64) -> bool;
     /// The physical range of the loader's framebuffer that the kernel's
     /// console draws on, if there is one (it is among the sensitive ranges).
     fn console_framebuffer(&self) -> Option<(u64, u64)> {

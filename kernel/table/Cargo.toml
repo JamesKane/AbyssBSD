@@ -25,6 +25,7 @@ hsctrl = { path = "../../drivers/input/hsctrl" }
 iicbus = { path = "../../sys/iicbus" }
 smbus = { path = "../../sys/smbus" }
 ichsmb = { path = "../../drivers/bus/smbus/ichsmb" }
+intsmb = { path = "../../drivers/bus/smbus/intsmb" }
 nvme = { path = "../../drivers/block/nvme" }
 pci = { path = "../../sys/pci" }
 bge = { path = "../../drivers/net/bge" }

@@ -30,7 +30,8 @@ struct KernelPlatform;
 
 // SAFETY: the two mapping methods return what the kernel's device mapper
 // returned for the same `pa` and `len`: a mapping that stays until
-// `unmap_device` hands it back to `mm::unmap_device`.
+// `unmap_device` hands it back to `mm::unmap_device`. `is_ram` is by the
+// memory map all RAM the kernel uses was taken from.
 unsafe impl Platform for KernelPlatform {
     fn map_device(&self, pa: u64, len: u64) -> Option<usize> {
         crate::mm::map_device(PhysAddr::new(pa), len)
@@ -62,6 +63,14 @@ unsafe impl Platform for KernelPlatform {
             .lock()
             .iter()
             .any(|&(b, l)| pa < b + l && b < pa + len)
+    }
+
+    fn is_ram(&self, pa: u64, len: u64) -> bool {
+        let end = pa.saturating_add(len);
+        crate::boot::memory_map().iter().any(|r| {
+            let range = r.range();
+            r.kind.is_ram() && pa < range.end.get() && range.start.get() < end
+        })
     }
 
     fn console_framebuffer(&self) -> Option<(u64, u64)> {

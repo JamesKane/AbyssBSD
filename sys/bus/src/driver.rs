@@ -501,6 +501,15 @@ impl core::fmt::Debug for AttachCx<'_> {
     }
 }
 
+/// Registers [`AttachCx::map_range`] has claimed and mapped, which alone
+/// makes one: each becomes one grant.
+struct Mapped {
+    va: usize,
+    pa: u64,
+    len: u64,
+    sharing: Sharing,
+}
+
 impl<'a> AttachCx<'a> {
     /// The attach is about to fail with the device perhaps running: as
     /// [`StopCx::still_running`]. Only a device whose bus cannot make sure
@@ -559,7 +568,7 @@ impl<'a> AttachCx<'a> {
         min: usize,
         firmware_ok: bool,
         adopt_console: bool,
-    ) -> Result<(usize, u64, u64, Sharing), ResourceError> {
+    ) -> Result<Mapped, ResourceError> {
         if self.injected() {
             return Err(ResourceError::MapFailed);
         }
@@ -579,6 +588,17 @@ impl<'a> AttachCx<'a> {
         if len < min as u64 {
             return Err(ResourceError::TooSmall);
         }
+        self.map_range((base, len), prefetchable, firmware_ok, adopt_console)
+    }
+
+    /// Claims and maps `len` bytes of memory at `base`.
+    fn map_range(
+        &mut self,
+        (base, len): (u64, u64),
+        prefetchable: bool,
+        firmware_ok: bool,
+        adopt_console: bool,
+    ) -> Result<Mapped, ResourceError> {
         let platform = self.mgr.platform();
         if platform.sensitive(base, len)
             && !(adopt_console
@@ -610,7 +630,12 @@ impl<'a> AttachCx<'a> {
             return Err(ResourceError::MapFailed);
         };
         self.ledger.issue();
-        Ok((va, base, len, sharing))
+        Ok(Mapped {
+            va,
+            pa: base,
+            len,
+            sharing,
+        })
     }
 
     fn mmio_grant<B: RegisterBlock>(
@@ -618,7 +643,12 @@ impl<'a> AttachCx<'a> {
         index: usize,
         firmware_ok: bool,
     ) -> Result<MmioGrant<B>, ResourceError> {
-        let (va, pa, len, sharing) = self.map_memory(index, B::SIZE, firmware_ok, false)?;
+        let Mapped {
+            va,
+            pa,
+            len,
+            sharing,
+        } = self.map_memory(index, B::SIZE, firmware_ok, false)?;
         Ok(MmioGrant {
             // SAFETY: the platform mapped `len >= B::SIZE` bytes of this
             // device's registers for us (the claim: alone, or shared as
@@ -642,9 +672,21 @@ impl<'a> AttachCx<'a> {
         firmware_ok: bool,
         adopt_console: bool,
     ) -> Result<MmioGrant<Bytes>, ResourceError> {
-        let (va, pa, len, sharing) = self.map_memory(index, 1, firmware_ok, adopt_console)?;
-        let bytes = usize::try_from(len).map_err(|_| ResourceError::MapFailed)?;
-        Ok(MmioGrant {
+        let mapped = self.map_memory(index, 1, firmware_ok, adopt_console)?;
+        Ok(self.bytes_grant(mapped))
+    }
+
+    /// The grant of all that [`AttachCx::map_range`] mapped.
+    fn bytes_grant(&self, mapped: Mapped) -> MmioGrant<Bytes> {
+        let Mapped {
+            va,
+            pa,
+            len,
+            sharing,
+        } = mapped;
+        // Kernels are 64-bit: `u64` and `usize` are the same size.
+        let bytes = usize::try_from(len).expect("64-bit");
+        MmioGrant {
             // SAFETY: as in `mmio_grant`, for all `len` bytes.
             regs: unsafe { Mmio::new(va, bytes) },
             va,
@@ -653,7 +695,7 @@ impl<'a> AttachCx<'a> {
             sharing,
             mgr: self.mgr,
             ledger: Arc::clone(&self.ledger),
-        })
+        }
     }
 
     /// Maps the `index`th memory resource as register block `B`. A range
@@ -688,6 +730,34 @@ impl<'a> AttachCx<'a> {
         self.mmio_bytes_grant(index, true, false)
     }
 
+    /// Maps `len` bytes of registers at physical `base`, which no resource
+    /// of the device describes: a table names them (the control area of a
+    /// TPM), or the chip has them at a fixed place (`bus_set_resource`,
+    /// `bus_space_map`). A firmware-shared range is granted, as by
+    /// [`AttachCx::mmio_shared`]. RAM the kernel knows of is refused
+    /// ([`ResourceError::Sensitive`]).
+    pub fn mmio_bytes_at(
+        &mut self,
+        base: u64,
+        len: u64,
+    ) -> Result<MmioGrant<Bytes>, ResourceError> {
+        if self.injected() {
+            return Err(ResourceError::MapFailed);
+        }
+        if len == 0 {
+            return Err(ResourceError::TooSmall);
+        }
+        // Below the widest physical address, so that no sum of the two wraps.
+        if base.checked_add(len).is_none_or(|end| end > 1 << 52) {
+            return Err(ResourceError::MapFailed);
+        }
+        if self.mgr.platform().is_ram(base, len) {
+            return Err(ResourceError::Sensitive);
+        }
+        let mapped = self.map_range((base, len), false, true, false)?;
+        Ok(self.bytes_grant(mapped))
+    }
+
     /// [`AttachCx::mmio_bytes`] for the driver of the display the kernel's
     /// boot console draws on: maps the `index`th memory resource
     /// write-combining even though the loader's framebuffer, which the
@@ -713,6 +783,15 @@ impl<'a> AttachCx<'a> {
             })
             .nth(index)
             .ok_or(ResourceError::NoSuchResource)?;
+        self.claim_ports(base, len, firmware_ok)
+    }
+
+    fn claim_ports(
+        &mut self,
+        base: u16,
+        len: u16,
+        firmware_ok: bool,
+    ) -> Result<IoGrant, ResourceError> {
         let sharing = self.mgr.claim(io_range(base, len), firmware_ok)?;
         self.ledger.issue();
         Ok(IoGrant {
@@ -735,6 +814,15 @@ impl<'a> AttachCx<'a> {
     /// environment controller the firmware's thermal methods also read).
     pub fn io_ports_shared(&mut self, index: usize) -> Result<IoGrant, ResourceError> {
         self.io_grant(index, true)
+    }
+
+    /// Claims the `len` I/O ports at `base`, which no resource of the
+    /// device describes, as [`AttachCx::mmio_bytes_at`] does for memory.
+    pub fn io_ports_at(&mut self, base: u16, len: u16) -> Result<IoGrant, ResourceError> {
+        if self.injected() || len == 0 || base.checked_add(len - 1).is_none() {
+            return Err(ResourceError::NoSuchResource);
+        }
+        self.claim_ports(base, len, true)
     }
 
     /// The `index`th interrupt resource.

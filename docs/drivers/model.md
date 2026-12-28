@@ -459,6 +459,9 @@ ledger records. Drivers never see a physical address to map and never build an `
   refused (`FirmwareShared`), so no driver races firmware without knowing. A driver written to share
   asks with `mmio_shared`, `mmio_bytes_shared` or `io_ports_shared`; it only reads, or uses registers
   the fields leave alone. Regions a method creates while running are not recorded.
+- **Registers no resource describes** (the control area an ACPI table names, a chipset's block at a
+  fixed address) are asked for by address, with `mmio_bytes_at` or `io_ports_at`. The claim is the
+  same, a firmware-shared range is granted, and RAM is refused.
 - **Ranges two nodes share** are refused unless the platform description declares them
   (`SharedRange`); then both sides are granted the overlap. A register block several drivers program
   (a syscon) is never granted to them: its owner publishes a `RegisterRegion` provider that leases

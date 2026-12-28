@@ -466,6 +466,7 @@ dependencies = [
  "ichwd",
  "igc",
  "iicbus",
+ "intsmb",
  "isa",
  "linlondp",
  "mmc",
@@ -981,6 +982,18 @@ dependencies = [
 [[package]]
 name = "intmap"
 version = "0.0.0"
+
+[[package]]
+name = "intsmb"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "devtree",
+ "pci",
+ "regs",
+ "sched",
+ "smbus",
+]
 
 [[package]]
 name = "iommu"
@@ -2151,6 +2164,9 @@ name = "tpm"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "acpi",
+ "acpi-corpus",
+ "aml",
  "bus",
  "devtree",
  "regs",

@@ -3487,6 +3487,20 @@ pub(crate) mod bus_test {
         }
         fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
             let label = *cx.bus_data::<u8>().expect("label");
+            // By address, without a resource: never RAM, nothing empty, and
+            // nothing past the end of memory.
+            let Some(&Resource::Memory { base, .. }) = cx.resources().first() else {
+                return Err(AttachError::Decline);
+            };
+            for (at, len) in [
+                (base, 4),
+                (base - 4, 8),
+                (base, 0),
+                (u64::MAX, 4),
+                (1 << 52, 4),
+            ] {
+                assert!(cx.mmio_bytes_at(at, len).is_err(), "{at:#x}+{len:#x}");
+            }
             let mut got = cx.mmio_bytes(0);
             if let Err(e) = got {
                 SHARED_GRANTS.lock().push((label, Err(e)));
@@ -4588,7 +4602,8 @@ ktest! {
     fn tpm_answers_and_gives_entropy() {
         let s = cx();
         let m = bus::manager();
-        let Some(dev) = m.lookup("tpmtis0", &s) else {
+        let tpm = ["tpmtis0", "tpmcrb0"].iter().find_map(|n| m.lookup(n, &s));
+        let Some(dev) = tpm else {
             kprintln!("tpm: no TPM in this machine");
             return;
         };

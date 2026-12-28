@@ -7,12 +7,17 @@ publish.workspace = true
 
 [dependencies]
 abi = { path = "../../../lib/base/abi" }
+acpi = { path = "../../../sys/acpi" }
+aml = { path = "../../../lib/firmware/aml" }
 bus = { path = "../../../sys/bus" }
 devtree = { path = "../../../lib/firmware/devtree" }
 regs = { path = "../../../lib/base/regs" }
 sched = { path = "../../../sys/sched" }
 sync = { path = "../../../sys/sync" }
 vfs = { path = "../../../sys/vfs" }
+
+[dev-dependencies]
+acpi-corpus = { path = "../../../lib/firmware/acpi-corpus" }
 
 [lints]
 workspace = true

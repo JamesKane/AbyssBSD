@@ -272,27 +272,30 @@ fn no_driver_table_has_ties() {
     assert!(n == 0, "{n} unresolved tie(s) in the driver tables");
 }
 
+/// The class code of the first function `vendor:device` in a recorded
+/// `pciconf -lv`, and the drivers of the x86_64 table that want it.
+fn bids(pciconf: &'static str, vendor: u16, device: u16) -> (u32, Vec<&'static str>) {
+    let functions = pci_in(pciconf);
+    let i = functions
+        .iter()
+        .find(|i| (i.vendor, i.device) == (vendor, device))
+        .expect("recorded");
+    let bids = Isa::X86_64
+        .drivers()
+        .iter()
+        .filter(|d| matches!(d.ids, Ids::Pci(t) if t.iter().any(|id| id.rank_for(i).is_some())))
+        .map(|d| d.name)
+        .collect();
+    (i.class, bids)
+}
+
 /// The Dell OptiPlex 3060's functions have drivers: the
 /// RTL8168H, and an AHCI controller its firmware has in RAID mode, whose
 /// class does not say AHCI.
 #[test]
 fn the_optiplexs_functions_have_drivers() {
-    let functions = pci_in(include_str!(
-        "../../../tests/corpus/opt3060/freebsd/pciconf-lvbc.txt"
-    ));
-    let driver = |vendor: u16, device: u16| {
-        let i = functions
-            .iter()
-            .find(|i| (i.vendor, i.device) == (vendor, device))
-            .expect("recorded");
-        let bids: Vec<&str> = Isa::X86_64
-            .drivers()
-            .iter()
-            .filter(|d| matches!(d.ids, Ids::Pci(t) if t.iter().any(|id| id.rank_for(i).is_some())))
-            .map(|d| d.name)
-            .collect();
-        (i.class, bids)
-    };
+    let recorded = include_str!("../../../tests/corpus/opt3060/freebsd/pciconf-lvbc.txt");
+    let driver = |vendor, device| bids(recorded, vendor, device);
     assert_eq!(driver(0x10ec, 0x8168), (0x02_00_00, Vec::from(["re"])));
     assert_eq!(driver(0x8086, 0x2822), (0x01_04_00, Vec::from(["ahci"])));
     // The chipset's thermal sensor.
@@ -301,6 +304,16 @@ fn the_optiplexs_functions_have_drivers() {
         (0x11_80_00, Vec::from(["pchtherm"]))
     );
     assert_eq!(driver(0x8086, 0xa323), (0x0c_05_00, Vec::from(["ichsmb"])));
+}
+
+/// The X870E's SMBus controller, on the processor's die.
+#[test]
+fn the_x870es_smbus_has_a_driver() {
+    let recorded = include_str!("../../../tests/corpus/x870e/abyssbsd/pciconf-lv.txt");
+    assert_eq!(
+        bids(recorded, 0x1022, 0x790b),
+        (0x0c_05_00, Vec::from(["intsmb"]))
+    );
 }
 
 /// The tables differ only by each ISA's own drivers: everything in one
@@ -328,6 +341,7 @@ fn the_tables_share_the_common_drivers() {
             "amdtemp",
             "pchtherm",
             "ichsmb",
+            "intsmb",
             "smbus",
             "smb",
             "asmc"

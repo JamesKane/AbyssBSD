@@ -101,9 +101,9 @@ Status words:
 | ACPI namespace | AML interpreter, `_STA`/`_CRS`/`_PRT`/`_DEP`, host bridges (`pcib`), power resources | `sys/acpi`, `lib/firmware/aml` | Supported (QEMU, bhyve, corpus, X870E, Orange Pi); Experimental (OptiPlex, Mac Pro) |
 | PCIe (`pci`, `pcib`) | ECAM (MCFG), bridges, capabilities, BARs, MSI/MSI-X | `sys/pci` | Supported |
 | ISA/LPC (`isab`, `isa`) | For chipset peripherals (`ichwd`, `amdsbwd`) | `drivers/bus/isa` | Supported |
-| SMBus (`ichsmb`, `smbus`, `smb`) | Intel chipsets, ICH to Panther Lake; `smbmsg(8)` once `smb` is loaded | `drivers/bus/smbus/ichsmb`, `sys/smbus` | Supported (QEMU q35); Experimental (OptiPlex: DIMM EEPROM reads as under FreeBSD) |
+| SMBus (`ichsmb`, `intsmb`, `smbus`, `smb`) | Intel chipsets, ICH to Panther Lake (`ichsmb`); AMD chipsets since the SB800 (`intsmb`); `smbmsg(8)` once `smb` is loaded | `drivers/bus/smbus/*`, `sys/smbus` | `ichsmb`: Supported (QEMU q35); Experimental (OptiPlex: DIMM EEPROM reads as under FreeBSD). `intsmb`: Experimental, host-tested only |
 | WMI (`acpi_wmi`) | Management block list, `/dev/wmistatN`, `dev.acpi_wmi.N.bmof`; x86 only, as FreeBSD; no vendor driver on top | `sys/acpi/src/wmi.rs` | Experimental (OptiPlex) |
-| TPM 2.0 (`tpmtis`) | FIFO interface (`MSFT0101`, start method 6): `/dev/tpm0`, entropy. The command-buffer interface (`tpmcrb`, AMD firmware TPMs) is not written | `drivers/misc/tpm` | Supported (QEMU); Experimental (OptiPlex, Nuvoton NPCT75x) |
+| TPM 2.0 (`tpmtis`, `tpmcrb`) | `MSFT0101`: `/dev/tpm0`, entropy. The FIFO interface (`tpmtis`, start method 6) and the command-buffer interface (`tpmcrb`, start methods 7 and 2, the second of AMD's firmware TPMs) | `drivers/misc/tpm` | `tpmtis`: Supported (QEMU); Experimental (OptiPlex, Nuvoton NPCT75x). `tpmcrb`: Supported (QEMU, method 7); method 2 Experimental, host-tested only |
 | VirtIO PCI | Modern and transitional, MSI-X/INTx | `sys/virtio` | Supported |
 | xHCI and USB | PCI class `0c0330` and ACPI `PNP0D10`, MSI-X, bulk streams, root and external hubs | `drivers/usb/xhci/*`, `sys/usb`, `lib/protocol/usb` | Supported (QEMU, X870E on PCI; Orange Pi on ACPI); Experimental (OptiPlex, Mac Pro) |
 | HID (`usbhid`, `hidbus`) | Transport and report descriptor parser | `sys/hid`, `lib/protocol/hid` | Supported |
@@ -280,7 +280,8 @@ The AMD64 Tier 1 physical machine.
 | USB | AMD 800 chipset xHCI ×2, CPU xHCI ×3, ASM4242 USB4 + xHCI | xHCI on PCI. USB4 tunneling out of scope |
 | Serial | No SPCR; FCH UARTs (`AMDI0020` ×5) and `PNP0500` ×4, no known rear COM port | No serial console |
 | Sound | HD Audio ×3 (ALC1220, RTX 4070, Radeon) | `hdac` runs all three |
-| Other | TPM 2.0 (command-buffer interface), PSP/CCP, I²C `AMDI0010`, GPIO `AMDI0030` | No driver |
+| TPM, SMBus | TPM 2.0 (command-buffer interface, started through ACPI); SMBus `1022:790b` revision 71h with the DDR5 modules' SPD5118 hubs | `tpmcrb`, `intsmb`: not yet tried here |
+| Other | PSP/CCP, I²C `AMDI0010`, GPIO `AMDI0030` | No driver |
 
 ### 5.3 Console strategy without serial
 
@@ -362,7 +363,7 @@ tooling ([build-and-test.md](../dev/build-and-test.md)).
 | Storage | `nda0` WD SN850X 1 TB (Windows), `nda1` Samsung 990 PRO 1 TB (FreeBSD `zroot`), `ahci0` `8086:7ae2` with the SSD and `cd0` | See rules |
 | Network | I225-V (`8086:15f3` rev 03, 4 queues, 5 MSI-X) | `igc` runs on it |
 | USB | Intel 600 xHCI (`8086:7ae0`, 32-byte context, 64-bit DMA), HID keyboard and mouse | |
-| Other | eSPI `8086:7a84`, SMBus `7aa3`, SPI `7aa4`, HDA `8086:7ad0` (ALC897) and Navi HDMI (`1002:ab28`), GNA `464f`, PMT `467d`, HECI `7ae8` | Not driven |
+| Other | eSPI `8086:7a84`, SPI `7aa4`, GNA `464f`, PMT `467d`, HECI `7ae8` | Not driven |
 
 Access: FreeBSD 15.2, user `jkane`, `doas`, alias `abyss-build` (address from DHCP).
 
