@@ -49,8 +49,9 @@ fn class_request(request: u8, value: u16, iface: u8, length: u16) -> Setup {
 struct Transport {
     dev: Arc<UsbDevice>,
     iface: u8,
-    ep: u8,
-    len: u16,
+    /// The interrupt IN endpoint and its packet size, if it has one (a Corsair
+    /// mouse's third interface has only an OUT one).
+    input: Option<(u8, u16)>,
     /// The interrupt OUT endpoint and its packet size, if it has one.
     out: Option<(u8, u16)>,
     sink: SpinLock<Option<Sink>>,
@@ -61,29 +62,26 @@ struct Transport {
 
 impl Transport {
     fn arm(self: &Arc<Self>) {
+        let Some((ep, len)) = self.input else { return };
         let me = Arc::clone(self);
-        let t = Transfer::new(
-            IoBuf::from(vec![0; usize::from(self.len)]),
-            0,
-            move |buf, r| {
-                me.pending.fetch_sub(1, Ordering::AcqRel);
-                let running = me.running.load(Ordering::Acquire);
-                if running && let (Ok(n), IoBuf::Owned(b)) = (r, &buf) {
-                    let sink = me.sink.lock().clone();
-                    if let Some(f) = sink {
-                        f(&b[..n.min(b.len())]);
-                    }
+        let t = Transfer::new(IoBuf::from(vec![0; usize::from(len)]), 0, move |buf, r| {
+            me.pending.fetch_sub(1, Ordering::AcqRel);
+            let running = me.running.load(Ordering::Acquire);
+            if running && let (Ok(n), IoBuf::Owned(b)) = (r, &buf) {
+                let sink = me.sink.lock().clone();
+                if let Some(f) = sink {
+                    f(&b[..n.min(b.len())]);
                 }
-                let again = running
-                    && !me.dev.is_gone()
-                    && matches!(r, Ok(_) | Err(usbus::UsbError::Transaction));
-                if again {
-                    me.arm();
-                }
-            },
-        );
+            }
+            let again = running
+                && !me.dev.is_gone()
+                && matches!(r, Ok(_) | Err(usbus::UsbError::Transaction));
+            if again {
+                me.arm();
+            }
+        });
         self.pending.fetch_add(1, Ordering::AcqRel);
-        if self.dev.submit(self.ep, t).is_err() {
+        if self.dev.submit(ep, t).is_err() {
             self.pending.fetch_sub(1, Ordering::AcqRel);
         }
     }
@@ -105,7 +103,9 @@ impl HidTransport for Arc<Transport> {
 
     fn stop(&self, s: &Sleepable) {
         self.running.store(false, Ordering::Release);
-        self.dev.abort(s, self.ep);
+        if let Some((ep, _)) = self.input {
+            self.dev.abort(s, ep);
+        }
         *self.sink.lock() = None;
     }
 
@@ -214,13 +214,12 @@ impl Driver for Usbhid {
         let s = cx.sleepable();
         let dev = Arc::clone(&iface.device);
         let number = iface.desc.number;
-        let ep = iface
+        let input = iface
             .desc
             .endpoints
             .iter()
             .find(|e| e.is_in() && e.transfer_type() == TransferType::Interrupt)
-            .ok_or(AttachError::Device("no interrupt endpoint"))?;
-        let (ep, len) = (ep.address, ep.max_packet().max(1));
+            .map(|e| (e.address, e.max_packet().max(1)));
         let out = iface
             .desc
             .endpoints
@@ -267,8 +266,7 @@ impl Driver for Usbhid {
         let transport = Arc::new(Transport {
             dev: Arc::clone(&dev),
             iface: number,
-            ep,
-            len,
+            input,
             out,
             sink: SpinLock::new(None),
             running: AtomicBool::new(false),
