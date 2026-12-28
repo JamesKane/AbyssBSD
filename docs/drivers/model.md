@@ -970,7 +970,8 @@ A device is also reset from outside its driver (`DEV_RESET`), by its bus (`Child
   it. One with neither is refused (`EOPNOTSUPP`) before its driver is touched. A bridge's reset is
   one of all behind it.
 - **The bus behind a PCI Express port** (`devctl reset pci1`) by taking the port's link down. Until the
-  link is up again nothing below the port is touched (§10.3).
+  link is up again nothing below the port is touched (§10.3). A port that is known to stop answering
+  when its link goes down (the CIX Sky1's) is refused (`EOPNOTSUPP`): only a restart brings it back.
 - The drivers of the device and of all below it are suspended first and resumed after (§6.3), so a
   mounted disk goes on; one that does not suspend makes it `EOPNOTSUPP`.
 - With `DEVF_RESET_DETACH` they detach instead, with reason `Reset`; one that refuses makes it

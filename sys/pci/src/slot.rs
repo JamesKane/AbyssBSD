@@ -19,7 +19,10 @@ use devtree::strings::PciAddress;
 use crate::bus::PciBusData;
 use crate::caps::{Capability, find, id};
 use crate::config::ConfigSpace;
-use crate::header::COMMAND;
+use crate::header::{COMMAND, VENDOR};
+
+/// The device number, beside the vendor's.
+const DEVICE: u16 = VENDOR + 2;
 
 /// PCI Express capability registers, from its start.
 mod reg {
@@ -51,6 +54,18 @@ const SLOT_STATUS_PRESENT: u16 = 0x0040;
 /// link and slot are on their secondary side.
 const TYPE_ROOT_PORT: u16 = 0x4;
 const TYPE_DOWNSTREAM_PORT: u16 = 0x6;
+
+/// Ports that stop answering when their link goes down, by Link Disable or by
+/// a secondary bus reset, so that nothing can bring it up again before the
+/// next boot: vendor and device.
+///
+/// The CIX Sky1's root port (Cadence's), seen on the Orange Pi 6 Plus.
+const GONE_WITH_LINK: &[(u16, u16)] = &[(0x17cd, 0x0100)];
+
+/// Whether the port with these numbers survives its link going down.
+pub(crate) fn survives_link_down(vendor: u16, device: u16) -> bool {
+    !GONE_WITH_LINK.contains(&(vendor, device))
+}
 
 /// The bridge a bus is behind.
 #[derive(Debug)]
@@ -94,6 +109,12 @@ impl Port {
     /// Whether the bus behind the port is a link, which it can reset.
     pub(crate) fn has_link(&self) -> bool {
         self.link(self.on.cfg).is_some()
+    }
+
+    /// Whether [`Self::reset_link`] can bring the link back.
+    pub(crate) fn can_reset_link(&self) -> bool {
+        let id = |at| self.on.cfg.read16(self.addr, at);
+        survives_link_down(id(VENDOR), id(DEVICE))
     }
 
     /// Takes the port's link down and up again, which resets what is at its

@@ -240,3 +240,33 @@ fn nothing_below_a_port_is_asked_until_its_link_is_back() {
         assert!(!asked.load(core::sync::atomic::Ordering::Relaxed));
     }
 }
+
+/// A port that is only its numbers.
+struct Numbered(u32);
+
+impl ConfigSpace for Numbered {
+    fn read32(&self, _: PciAddress, offset: u16) -> u32 {
+        if offset == 0 { self.0 } else { 0 }
+    }
+
+    fn write32(&self, _: PciAddress, _: u16, _: u32) {
+        panic!("nothing may be written to find this out");
+    }
+}
+
+#[test]
+fn a_port_that_goes_with_its_link_is_not_reset() {
+    // The Orange Pi 6 Plus's root port, and the X870E's.
+    for (id, can) in [(0x0100_17cd, false), (0x14db_1022, true)] {
+        let on = Arc::new(PciBusData {
+            cfg: Box::leak(Box::new(Numbered(id))),
+            adr_paths: Vec::new(),
+            intx: Vec::new(),
+            depth: 0,
+            upstream: crate::requester::Upstream::Host,
+            port: None,
+            apertures: Vec::new(),
+        });
+        assert_eq!(Port::new(at(0), &[], &on).can_reset_link(), can);
+    }
+}

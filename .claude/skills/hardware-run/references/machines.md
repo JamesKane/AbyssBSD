@@ -40,15 +40,18 @@ Ryzen 9 7900X, Gigabyte X870E AORUS ELITE WIFI7. `docs/hardware/platforms.md` §
 CIX Sky1, arm64. `docs/hardware/platforms.md` §4, `docs/hardware/orangepi-6-plus/`. **Ask every time, even for ssh:** it is
 lent back and forth with another project, which has partitions and boot entries on the same disk.
 
-- **Address:** 192.168.0.9 on 2026-12-24, which is the Dell's since 2026-12-28: ask for the new one. FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
+- **Address:** 192.168.0.23 (2026-12-28). FreeBSD: `ssh -o HostKeyAlias=192.168.0.20 jkane@ADDR`, then `su`.
   AbyssBSD: `ssh -o UserKnownHostsFile=~/.ssh/known_hosts.abyss -o HostKeyAlias=192.168.0.20 root@ADDR`.
 - **May write:** only `nda1p1` (`abyssefi`) and `nda1p2` (`abyssroot`) of the Samsung 990 PRO, serial
   `S7LANU0Y715456L`. Never the Crucial P3 (ESP, Ubuntu, FreeBSD).
 - **Boot:** FreeBSD is the default and stays so. AbyssBSD is `Boot000C`, by BootNext; only `efibootmgr -v` lists it.
   `Boot0007` belongs to the other project.
+- **Never take a PCI Express link down** (`devctl reset` of a bus, a write to a port's link or bridge control): the port
+  itself stops answering, and what is behind it is gone until a restart. Our kernel refuses it; FreeBSD's would do it.
+- **Serial:** `/dev/ttyUSB0` at 115200 when the cable is in (it was on 2026-12-28). AbyssBSD logs in root there, which helps when the network is what
+  broke. FreeBSD does not use it.
 - **It sometimes jams on a software restart** (about 5 in 150 by 2026-12-23): no serial output, and only a power
   cycle helps. That is the board, not your kernel. BootNext survives it. Keep restarts few.
-- **Serial:** `/dev/ttyUSB0` at 115200 when the cable is in; it often is not.
 - Never read `/dev/mem` under FreeBSD: it panics. Stock FreeBSD's graphics driver resets the board.
 
 ## Radxa Dragon Q8B

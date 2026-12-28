@@ -282,7 +282,10 @@ impl PciChild {
 
     /// Whether [`Self::reset_alone`] can work.
     pub(crate) fn can_reset(&self) -> bool {
-        self.has_flr() || self.has_power_reset()
+        let i = &self.function.header.ident;
+        // A port's own reset may take its link down.
+        crate::slot::survives_link_down(i.vendor, i.device)
+            && (self.has_flr() || self.has_power_reset())
     }
 
     /// Resets the function, whose driver has stopped, and waits until it
@@ -481,6 +484,9 @@ impl bus::ChildOps for Link {
     ) -> Result<(), Errno> {
         let port = self.data.port.as_ref().filter(|p| p.has_link());
         let port = port.ok_or(Errno::ENXIO)?;
+        if !port.can_reset_link() {
+            return Err(Errno::EOPNOTSUPP);
+        }
         let below = behind(self.domain, self.buses);
         quiet()?;
         let pause = pause(s);
