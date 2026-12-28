@@ -716,7 +716,13 @@ unsafe impl msi::MsiPlatform for FakeIts {
         Some((&raw mut *table).expose_provenance())
     }
     fn unmap(&self, _: usize, _: u64) {}
+    fn raise(&self, at: irq::Place) {
+        RAISED.store(at.root, core::sync::atomic::Ordering::Relaxed);
+    }
 }
+
+/// The root id [`FakeIts`] was last asked to raise.
+static RAISED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 static FAKE_ITS: FakeIts = FakeIts;
 
@@ -997,6 +1003,13 @@ fn a_moved_message_is_rewritten_when_it_changes() {
             // Still masked, and at the doorbell's mapping.
             assert_eq!(msix(), [(DOORBELL_IOVA + 0x44) as u32, 0, 9, 1]);
         }
+    }
+    // After a move each is raised once, the one with a mask too: some
+    // functions forget what came while it was set.
+    for (hw, root) in [(hws[0], 8194), (hw, 8195)] {
+        let cpu = hal::CpuId(2);
+        msi::PCI_MSI.raise(hw, Place { cpu, root });
+        assert_eq!(RAISED.load(core::sync::atomic::Ordering::Relaxed), root);
     }
     // Off, having no mask, until it is unmasked.
     assert_eq!(msi_regs(), (0, (TRANSLATER + 4) as u32, 9));

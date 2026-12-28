@@ -242,17 +242,6 @@ impl Source {
         }
     }
 
-    /// Whether an interrupt that comes while the source is masked is kept,
-    /// and sent after.
-    fn keeps_masked(self) -> bool {
-        match self {
-            Self::MsiX { .. } => true,
-            Self::Msi { cfg, addr, cap } => {
-                cfg.read16(addr, u16::from(cap) + 2) & MSI_MASKABLE != 0
-            }
-        }
-    }
-
     /// Masks or unmasks the source. A function without a mask has its
     /// messages turned off instead (as `pci_remap_intr_method` does), and
     /// what it would have sent is lost. Once this has masked, every message
@@ -271,9 +260,9 @@ impl Source {
                         v & !ENTRY_MASKED
                     };
                     hal::io::write(p, v);
-                    if masked {
-                        let _ = hal::io::read(p);
-                    }
+                    // The write is there once this answers: what comes after an
+                    // unmask is sent, what came before is for `raise`.
+                    let _ = hal::io::read(p);
                 }
             }
             Self::Msi { cfg, addr: a, cap } => {
@@ -504,13 +493,15 @@ impl IrqDomain for MsiDomain {
         }
     }
 
-    /// One lost while a function's messages were off.
+    /// One lost while the message was masked. A function without a mask has
+    /// its messages off meanwhile; one with a mask should keep what comes and
+    /// send it after, but not all do (Realtek's RTL8168H forgets it), so this
+    /// does not rely on it.
     fn raise(&self, hw: u32, at: Place) {
         let _table = TABLES.enter();
         // One asleep sends nothing.
         if let (Some(i), Some(p)) = (self.input(hw), PLATFORM.get())
             && !i.asleep
-            && !i.source.keeps_masked()
         {
             p.raise(at);
         }
