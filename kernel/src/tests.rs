@@ -8988,11 +8988,11 @@ mod user_memory {
             drop(blocks);
         }
         // Held together, more than is free: the files' pages must go for them.
-        let blocks: alloc::vec::Vec<_> = (0..256)
+        let blocks: alloc::vec::Vec<_> = (0..768)
             .map_while(|_| tag.coherent::<u8>(64 << 10).ok())
             .collect();
-        kprintln!("lowmem: {} of 256 blocks of 64 KiB", blocks.len());
-        assert_eq!(blocks.len(), 256);
+        kprintln!("lowmem: {} of 768 blocks of 64 KiB", blocks.len());
+        assert_eq!(blocks.len(), 768);
         drop(blocks);
         let mut failures = alloc::string::String::new();
         crate::mm::blocks::failures(&mut failures);

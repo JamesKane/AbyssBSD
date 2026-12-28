@@ -668,8 +668,9 @@ impl Drop for Swtpm {
     }
 }
 
-/// The low-memory cases' RAM.
-const LOWMEM_MEM: &str = "512M";
+/// The low-memory cases' RAM: the loader must find room for the test kernel and, in one piece, the
+/// memory disk.
+const LOWMEM_MEM: &str = "640M";
 /// The same for ZFS's cases (`abyss.test.kld_small`), whose cache limits
 /// (128 MiB) must be less than what the memory disk and the kernel leave.
 const KLD_LOWMEM_MEM: &str = "544M";
