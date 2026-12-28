@@ -8132,10 +8132,14 @@ mod user_memory {
             reserv::set_enabled(true);
             let space = AddressSpace::new().unwrap();
             enter(&space);
-            // Not a whole 2 MiB, nor at the start of one: four runs are enough.
-            let at = VirtAddr::new(HINT.get().next_multiple_of(reserv::PAGES * PAGE) + 3 * RUN);
-            let a = space.map_anonymous(&s, None, at, PAGES * PAGE, Prot::RW).unwrap().get();
-            assert_eq!(a, at.get());
+            // Not a whole 2 MiB, nor at the start of one: four runs are enough. The page
+            // before them, touched first, is in none.
+            let block = HINT.get().next_multiple_of(reserv::PAGES * PAGE);
+            let at = VirtAddr::new(block + 3 * RUN - PAGE);
+            let edge = space.map_anonymous(&s, None, at, (PAGES + 1) * PAGE, Prot::RW).unwrap();
+            assert_eq!(edge, at);
+            UserPtr::<u64>::new(edge.get()).write(&1).unwrap();
+            let a = edge.get() + PAGE;
             let size = |space: &AddressSpace, page: u64| {
                 space.leaf(VirtAddr::new(a + page * PAGE)).unwrap().size
             };

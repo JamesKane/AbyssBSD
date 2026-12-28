@@ -545,10 +545,12 @@ fn indices(base: u64) -> Range<u64> {
 impl Object {
     /// The index a reservation for a fault on page `index`, mapped at `page`
     /// by an entry covering `entry`, would start at: `None` if reservations
-    /// are off, the object takes none, or the addresses around `page` that one
-    /// mapping could cover ([`PageOps::least_run`], 2 MiB at most) are not the
-    /// entry's whole or do not line up with the object's colour. It may start
-    /// before index 0, wrapped: the frames before are for no page then.
+    /// are off, the object takes none, the addresses do not line up with its
+    /// colour, or the entry has nothing in the 2 MiB around `page` that one
+    /// mapping could cover ([`PageOps::least_run`]). The pages beside such a
+    /// run take their frames from the block too: others there would keep it
+    /// from being made. It may start before index 0, wrapped: the frames
+    /// before are for no page then.
     pub(crate) fn reservation_at(
         &self,
         page: VirtAddr,
@@ -574,15 +576,14 @@ impl Object {
         }
         let at = index.wrapping_add(color) % PAGES;
         let least = self.pages_ops.least_run();
-        let before = at % least;
-        let start = page.get().checked_sub(before * PAGE_SIZE)?;
-        if start < entry.start.get()
-            || start.checked_add(least * PAGE_SIZE)? > entry.end.get()
-            || index.checked_sub(before)?.checked_add(least)? > self.limit()
-        {
-            return None;
-        }
-        Some(index.wrapping_sub(at))
+        // By page number: what of the block the entry and the object have.
+        let page = page.get() / PAGE_SIZE;
+        let start = page.checked_sub(at)?;
+        let first = start.max(entry.start.get().div_ceil(PAGE_SIZE));
+        let end = (start + PAGES)
+            .min(entry.end.get() / PAGE_SIZE)
+            .min(page.saturating_add(self.limit().saturating_sub(index)));
+        (first.next_multiple_of(least) + least <= end).then(|| index.wrapping_sub(at))
     }
 
     /// This object's name in a [`Table`], given at its first use and no

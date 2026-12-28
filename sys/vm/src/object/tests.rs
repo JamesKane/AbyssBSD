@@ -1296,27 +1296,26 @@ fn where_a_mapping_covers_less_that_much_is_worth_a_block() {
     let o = Object::process_anonymous(mem);
     // 40 pages from 3 before a multiple of 16, far into a 2 MiB.
     let zero = 7 * BLOCK + (160 - 3) * 4096;
-    let a = fault_at(&o, zero, 40, 3, None);
-    assert_eq!(a.0 % reserv::PAGES, 160, "at its place in the block");
-    for i in 4..35 {
-        assert_eq!(fault_at(&o, zero, 40, i, None).0, a.0 + i - 3);
+    // From its first page on, which is in no whole 16: its frame must not
+    // keep the others from theirs.
+    let a = fault_at(&o, zero, 40, 0, None);
+    assert_eq!(a.0 % reserv::PAGES, 157, "at its place in the block");
+    for i in 1..40 {
+        assert_eq!(fault_at(&o, zero, 40, i, None).0, a.0 + i);
     }
-    assert_eq!((mem.live(), mem.reserved()), (32, 480));
-    // What is left at both ends fills no 16.
-    for i in [2, 35] {
-        assert!(fault_at(&o, zero, 40, i, None).0 < BLOCKS);
-    }
-    // A page before index 0's own is nobody's; one that goes comes back.
+    assert_eq!((mem.live(), mem.reserved()), (40, 472));
+    // One that goes comes back.
     o.free_range(20, 21);
-    assert_eq!(fault_at(&o, zero, 40, 20, None).0, a.0 + 17);
+    assert_eq!(fault_at(&o, zero, 40, 20, None).0, a.0 + 20);
     // The entry grown over the boundary: a second block, whole indices.
     let far = fault_at(&o, zero, 600, 400, None);
     assert_eq!(far.0 % reserv::PAGES, (157 + 400) % 512);
     assert_eq!(mem.table.get().unwrap().stats().made, 2);
-    // Too small for one, and an object that ends too soon.
-    let small = Object::process_anonymous(mem);
-    assert!(fault_at(&small, 7 * BLOCK, 15, 0, None).0 < BLOCKS);
-    drop(small);
+    // Too small for one, and large enough but with no whole 16 in it.
+    for (zero, pages) in [(7 * BLOCK, 15), (7 * BLOCK + 4096, 30)] {
+        let small = Object::process_anonymous(mem);
+        assert!(fault_at(&small, zero, pages, 14, None).0 < BLOCKS);
+    }
     drop(o);
     assert_eq!((mem.live(), mem.reserved()), (0, 0));
 }
