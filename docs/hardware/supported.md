@@ -90,7 +90,7 @@ USB4 and Thunderbolt tunneling have no driver.
 | virtio-gpu | `virtio-gpu` | CI, 2D; Sway on both architectures; Vulkan over Venus with a driver built by hand |
 | NVIDIA cards | `drmn` | Identified only. The framebuffer console works |
 | HD Audio controllers and codecs | `hdac`, `hdacc`, `hdaa`, `pcm` | CI: `x86_64-audio`, `x86_64-audio-file`, `aarch64-audio`, `aarch64-audio-file`. X870E, 2026-12-12: the Realtek ALC1220 and the NVIDIA and Radeon HDMI/DisplayPort devices, with `sndstat`, mixers and `dev.hdaa` as FreeBSD 15.1 shows them; rear analog output played and recorded. OptiPlex 3060, 2026-12-24: the Realtek ALC255 as FreeBSD 15.2 shows it, heard on both front jacks (FreeBSD leaves the headphone one off) and over HDMI, with `i915kms`. Its DisplayPort sound is not tried. Mac Pro, 2026-12-26: the speaker (Cirrus Logic CS4208), and DisplayPort on the D700. Z690-A, 2026-12-26: the Realtek ALC897's front jack, and DisplayPort on the RX 6750 XT |
-| Sky1 audio (Realtek ALC269) | `hdac`, on ACPI | Orange Pi, 2026-12-20: the analog codec plays. No sound over DisplayPort, no jack sensing |
+| Sky1 audio (Realtek ALC269) | `hdac`, on ACPI | Orange Pi, 2026-12-28: the headphone jack plays and is sensed, by polling. No sound over DisplayPort |
 | USB audio (Class 1) | `uaudio` | CI: `x86_64-uaudio`, `x86_64-uaudio-unplug`, `x86_64-uaudio-aggregate`, `aarch64-uaudio-aggregate`. X870E, 2026-12-12: a Sound Blaster X-Fi Go! Pro plays and records, and survives unplug and replug under playback. USB Audio Class 2 is not supported |
 
 ## 7. Platform functions
