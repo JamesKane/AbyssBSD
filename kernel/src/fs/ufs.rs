@@ -909,7 +909,8 @@ impl Shared {
         {
             let left = deps.with(s, |d| d.len());
             stuck = left != 0;
-            if stuck {
+            // While it stays mounted, writers go on adding to them.
+            if stuck && clean {
                 kprintln!("ufs: {}: {left} soft dependencies left:", io.disk.name());
                 let held = deps.with(s, |d| d.describe());
                 for line in held.lines().take(12) {
