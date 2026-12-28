@@ -93,7 +93,9 @@ pub(crate) fn run(s: &Sleepable, g: &Arc<Group>, unit: u32) {
         let news = ear.heard.swap(0, Ordering::AcqRel);
         let polling = ctlr.polling();
         // The general purpose pins `sysctl` shows are read here, where a codec command may wait.
-        if gpio && (g.gpio_asked.swap(false, Ordering::AcqRel) || due && polling) {
+        // Taken on a codec without any too: left set, it would end every wait below at once.
+        let asked = g.gpio_asked.swap(false, Ordering::AcqRel);
+        if gpio && (asked || due && polling) {
             *g.gpio.lock() = crate::tree::Gpio::read(s, &g.link, g.nid);
         }
         for pin in &pins {
