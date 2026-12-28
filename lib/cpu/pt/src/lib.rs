@@ -29,6 +29,10 @@ pub use addr::{PhysAddr, VirtAddr};
 /// Entries per table.
 pub const ENTRIES: usize = 512;
 
+/// Entries of the last level that one TLB entry may stand for together, where the format has such
+/// runs ([`Format::RUNS`]): 64 KiB.
+pub const RUN: usize = 16;
+
 /// One page-table frame.
 pub type Frame = [u64; ENTRIES];
 
@@ -37,6 +41,10 @@ pub type Frame = [u64; ENTRIES];
 pub enum PageSize {
     /// 4 KiB, a level-1 leaf (x86 PTE, Arm level 3 page).
     Size4K,
+    /// 64 KiB, a run of [`RUN`] level-1 leaves marked as one (Arm's contiguous
+    /// bit). Only user memory has them, of leaves alike in all but their
+    /// frames, which follow each other from one aligned to 64 KiB.
+    Size64K,
     /// 2 MiB, a level-2 leaf (x86 PDE with PS, Arm level 2 block).
     Size2M,
     /// 1 GiB, a level-3 leaf (x86 PDPTE with PS, Arm level 1 block).
@@ -49,6 +57,7 @@ impl PageSize {
     pub const fn bytes(self) -> u64 {
         match self {
             Self::Size4K => 1 << 12,
+            Self::Size64K => 1 << 16,
             Self::Size2M => 1 << 21,
             Self::Size1G => 1 << 30,
         }
@@ -58,7 +67,7 @@ impl PageSize {
     #[must_use]
     pub const fn level(self) -> Level {
         match self {
-            Self::Size4K => Level(1),
+            Self::Size4K | Self::Size64K => Level(1),
             Self::Size2M => Level(2),
             Self::Size1G => Level(3),
         }
@@ -168,6 +177,18 @@ pub trait Format {
     /// through an invalid entry, with its translations flushed between
     /// (Arm's break-before-make).
     const BREAK_BEFORE_MAKE: bool;
+    /// Whether [`RUN`] leaves of the last level can be marked as one
+    /// ([`PageSize::Size64K`]): the CPU may then keep one translation for
+    /// all, so that they differ in nothing, and none changes on its own.
+    const RUNS: bool = false;
+    /// Whether a valid leaf of the last level is in such a run.
+    fn in_run(_entry: u64) -> bool {
+        false
+    }
+    /// The leaf marked as in a run, or not.
+    fn with_run(entry: u64, _on: bool) -> u64 {
+        entry
+    }
     /// The level the root table is at: how many levels there are.
     fn root() -> Level;
     /// A pointer to a next-level table.
@@ -230,6 +251,8 @@ pub trait Memory {
     }
     /// A 2 MiB leaf was replaced by a table of small ones (for counting).
     fn demoted(&mut self) {}
+    /// A run of small leaves was taken apart (for counting).
+    fn run_demoted(&mut self) {}
 }
 
 /// Why a mapping failed.
@@ -252,7 +275,7 @@ pub enum UnmapError {
     Misaligned,
     /// Part of the range is not mapped.
     NotMapped(VirtAddr),
-    /// Part of the range is mapped by a 2 MiB or 1 GiB leaf.
+    /// Part of the range is mapped by a 2 MiB or 1 GiB leaf, or a run.
     LargePage(VirtAddr),
 }
 
@@ -288,9 +311,11 @@ pub struct Split {
 enum Visit {
     /// A 4 KiB leaf: its address and entry.
     Small(VirtAddr, u64),
-    /// A 2 MiB user leaf at `first`, of which `[from, to)` is in the range.
+    /// A 2 MiB user leaf, or a run of small ones, at `first`, of which
+    /// `[from, to)` is in the range; the entry is the run's first.
     Large {
         first: VirtAddr,
+        size: PageSize,
         entry: u64,
         from: u64,
         to: u64,
@@ -560,6 +585,9 @@ impl<F: Format> PageTable<F> {
             if !F::is_valid(*slot) {
                 return Err(UnmapError::NotMapped(v));
             }
+            if F::in_run(*slot) {
+                return Err(UnmapError::LargePage(v));
+            }
             let pa = F::address(*slot, level);
             *slot = 0;
             f(pa);
@@ -637,15 +665,17 @@ impl<F: Format> PageTable<F> {
         let table = self
             .leaf_table(mem, va, true)?
             .ok_or(MapError::OutOfMemory)?;
-        let slot = &mut mem.frame(table)[Level(1).index(va)];
+        let i = Level(1).index(va);
+        if F::in_run(mem.frame(table)[i]) {
+            Self::demote_run(mem, table, i, va);
+        }
+        let slot = &mut mem.frame(table)[i];
         let old = F::is_valid(*slot).then(|| Translation {
             pa: F::address(*slot, Level(1)),
             size: PageSize::Size4K,
             attrs: F::attrs(*slot, Level(1)),
         });
-        let leaf = F::leaf(pa, PageSize::Size4K, attrs);
-        let leaf = F::with_referenced(leaf, used != Used::Not || !F::MARKS);
-        *slot = F::with_written(leaf, used == Used::Written);
+        *slot = Self::small_leaf(pa, attrs, used);
         Ok(old)
     }
 
@@ -658,6 +688,7 @@ impl<F: Format> PageTable<F> {
         };
         let slot = &mut mem.frame(table)[i];
         let attrs = F::attrs(*slot, level);
+        // A run that is writable was written ([`Self::promote_run`]).
         if !attrs.user || !attrs.write || F::written(*slot) {
             return false;
         }
@@ -805,6 +836,123 @@ impl<F: Format> PageTable<F> {
         Ok(small)
     }
 
+    /// The first entry of the run that entry `i` of a last-level table is
+    /// in, and its address, `va` being any in entry `i`.
+    fn run_at(i: usize, va: VirtAddr) -> (usize, VirtAddr) {
+        let first = va.get() & !(PageSize::Size64K.bytes() - 1);
+        (i & !(RUN - 1), VirtAddr::new(first))
+    }
+
+    /// Whether the last-level leaf `e` may be in a run: a user's, of
+    /// ordinary memory, and written if it is writable. So the first write
+    /// to a page is still told from one to its neighbours.
+    fn fit_for_run(e: u64) -> bool {
+        let a = F::attrs(e, Level(1));
+        F::RUNS && a.user && a.cache == Cache::WriteBack && (!a.write || F::written(e))
+    }
+
+    /// Fills the run from entry `first` of `table`: `head`, and the same for
+    /// the frames after it.
+    fn fill_run(mem: &mut impl Memory, table: PhysAddr, first: usize, head: u64) {
+        for (n, slot) in (0u64..).zip(&mut mem.frame(table)[first..first + RUN]) {
+            *slot = head + n * PageSize::Size4K.bytes();
+        }
+    }
+
+    /// Replaces the live entries of the run from entry `first` of `table`,
+    /// at `va`, as [`Self::fill_run`]: through invalid ones, with their
+    /// translations flushed between, as they come to be one or cease to be
+    /// (`pmap_update_strided`).
+    fn replace_run(mem: &mut impl Memory, table: PhysAddr, first: usize, va: VirtAddr, head: u64) {
+        mem.frame(table)[first..first + RUN].fill(0);
+        mem.invalidate_broken_range(va, PageSize::Size64K.bytes());
+        Self::fill_run(mem, table, first, head);
+    }
+
+    /// Marks the 64 KiB of small leaves around `va` as a run, if they are
+    /// alike and map consecutive frames from one aligned to 64 KiB
+    /// (`pmap_promote_l3c`). No CPU keeps a translation of theirs from
+    /// before, and nothing is left to flush.
+    pub fn promote_run(&mut self, mem: &mut impl Memory, va: VirtAddr) -> Result<(), Declined> {
+        if !F::RUNS {
+            return Err(Declined::NotFilled);
+        }
+        let Some((table, i, Level(1))) = self.leaf_at(mem, va) else {
+            return Err(Declined::NotFilled);
+        };
+        let (first, start) = Self::run_at(i, va);
+        let entries = &mem.frame(table)[first..first + RUN];
+        let head = entries[0];
+        // From the end: one filled from its start fails at once.
+        if F::in_run(head) || !entries.iter().rev().all(|&e| F::is_valid(e)) {
+            return Err(Declined::NotFilled);
+        }
+        let alike = (0u64..)
+            .zip(entries)
+            .all(|(n, &e)| e == head + n * PageSize::Size4K.bytes());
+        if !alike
+            || !F::address(head, Level(1)).is_aligned(PageSize::Size64K.bytes())
+            || !Self::fit_for_run(head)
+        {
+            return Err(Declined::Unlike);
+        }
+        Self::replace_run(mem, table, first, start, F::with_run(head, true));
+        Ok(())
+    }
+
+    /// Makes the run that entry `i` of `table`, at `va`, is in small leaves
+    /// again (`pmap_demote_l3c`).
+    fn demote_run(mem: &mut impl Memory, table: PhysAddr, i: usize, va: VirtAddr) {
+        let (first, start) = Self::run_at(i, va);
+        let head = F::with_run(mem.frame(table)[first], false);
+        Self::replace_run(mem, table, first, start, head);
+        mem.run_demoted();
+    }
+
+    /// Maps the 64 KiB at `va` to `pa`, both aligned to it, as one run, if
+    /// the format has them and nothing is mapped there yet
+    /// (`pmap_enter_l3c`); returns whether it did. The leaves are marked as
+    /// by [`Self::set_for`], and there is nothing to flush.
+    pub fn set_run_for(
+        &mut self,
+        mem: &mut impl Memory,
+        va: VirtAddr,
+        pa: PhysAddr,
+        attrs: Attrs,
+        used: Used,
+    ) -> Result<bool, MapError> {
+        let size = PageSize::Size64K.bytes();
+        if !F::RUNS || !va.is_aligned(size) || !pa.is_aligned(size) {
+            return Ok(false);
+        }
+        if !F::is_canonical(va) {
+            return Err(MapError::BadAddress(va));
+        }
+        let leaf = Self::small_leaf(pa, attrs, used);
+        if !Self::fit_for_run(leaf) {
+            return Ok(false);
+        }
+        let table = self
+            .leaf_table(mem, va, true)?
+            .ok_or(MapError::OutOfMemory)?;
+        let first = Level(1).index(va);
+        if mem.frame(table)[first..first + RUN]
+            .iter()
+            .any(|&e| F::is_valid(e))
+        {
+            return Ok(false);
+        }
+        Self::fill_run(mem, table, first, F::with_run(leaf, true));
+        Ok(true)
+    }
+
+    /// The small leaf for a page mapped for `used`.
+    fn small_leaf(pa: PhysAddr, attrs: Attrs, used: Used) -> u64 {
+        let leaf = F::leaf(pa, PageSize::Size4K, attrs);
+        let leaf = F::with_referenced(leaf, used != Used::Not || !F::MARKS);
+        F::with_written(leaf, used == Used::Written)
+    }
+
     /// Keeps `table`, which [`Self::promote`] returned and whose 2 MiB the
     /// caller has flushed since, for a later demotion.
     pub fn set_aside(&mut self, mem: &mut impl Memory, table: PhysAddr) {
@@ -828,7 +976,7 @@ impl<F: Format> PageTable<F> {
 
     /// Replaces the 2 MiB leaf at index `i` of `table`, which maps `va`,
     /// with a table of 512 small leaves that map the same, marked as
-    /// it was (`pmap_demote_pde`), and returns the table: one set aside,
+    /// it was, in runs if they may be (`pmap_demote_pde`), and returns the table: one set aside,
     /// or else a new one. `None` with no frame for it: the leaf is as it
     /// was. The caller flushes `va`'s translation along with whatever it
     /// changes.
@@ -845,7 +993,8 @@ impl<F: Format> PageTable<F> {
         let (base, attrs) = (F::address(e, level), F::attrs(e, level));
         for (n, slot) in (0u64..).zip(mem.frame(small).iter_mut()) {
             let leaf = F::leaf(base + n * PageSize::Size4K.bytes(), PageSize::Size4K, attrs);
-            *slot = F::marked_as(leaf, e);
+            let leaf = F::marked_as(leaf, e);
+            *slot = F::with_run(leaf, Self::fit_for_run(leaf));
         }
         if F::BREAK_BEFORE_MAKE {
             mem.frame(table)[i] = 0;
@@ -856,17 +1005,22 @@ impl<F: Format> PageTable<F> {
         Some(small)
     }
 
-    /// `f` with each small page of the 2 MiB mapping of `base` at `start`.
-    fn each_page(base: PhysAddr, start: VirtAddr, f: &mut impl FnMut(VirtAddr, PhysAddr)) {
+    /// `f` with each small page of the mapping of `base` at `start`.
+    fn each_page(
+        base: PhysAddr,
+        start: VirtAddr,
+        size: PageSize,
+        f: &mut impl FnMut(VirtAddr, PhysAddr),
+    ) {
         let small = PageSize::Size4K.bytes();
-        for n in 0..ENTRIES as u64 {
+        for n in 0..size.bytes() / small {
             f(start + n * small, base + n * small);
         }
     }
 
     /// Visits what is mapped in `[va, va + len)`; `f` returns each entry's
-    /// new value (0 to clear it), or `None` for a 2 MiB leaf to have it
-    /// demoted and its pages in the range visited. Absent tables are
+    /// new value (0 to clear it; a run's all follow its first), or `None` for a 2 MiB leaf or a run
+    /// to have it demoted and its pages in the range visited. Absent tables are
     /// skipped whole at every level, so a sparse range costs what is
     /// mapped in it; leaves larger than 2 MiB, and the kernel's of 2 MiB,
     /// are left alone.
@@ -907,6 +1061,30 @@ impl<F: Format> PageTable<F> {
             let i = level.index(VirtAddr::new(v));
             let e = mem.frame(table)[i];
             if F::is_valid(e) {
+                if level.0 == 1 && F::in_run(e) {
+                    let (at, first) = Self::run_at(i, VirtAddr::new(v));
+                    let past = first.get() + PageSize::Size64K.bytes();
+                    let to = past.min(end);
+                    let run = Visit::Large {
+                        first,
+                        size: PageSize::Size64K,
+                        entry: mem.frame(table)[at],
+                        from: v,
+                        to,
+                        whole: v == first.get() && to == past,
+                    };
+                    match f(run) {
+                        Some(0) => mem.frame(table)[at..at + RUN].fill(0),
+                        Some(head) => Self::fill_run(mem, table, at, head),
+                        None => {
+                            Self::demote_run(mem, table, i, first);
+                            // The same again, as small ones.
+                            continue;
+                        }
+                    }
+                    v = to;
+                    continue;
+                }
                 if level.0 == 1 {
                     if let Some(new) = f(Visit::Small(VirtAddr::new(v), e)) {
                         mem.frame(table)[i] = new;
@@ -919,6 +1097,7 @@ impl<F: Format> PageTable<F> {
                     let whole = v == first.get() && next - v == span;
                     let large = Visit::Large {
                         first,
+                        size: PageSize::Size2M,
                         entry: e,
                         from: v,
                         to: next,
@@ -966,12 +1145,15 @@ impl<F: Format> PageTable<F> {
                 Visit::Small(v, e) => f(v, F::address(e, Level(1))),
                 Visit::Large {
                     first,
+                    size,
                     entry,
                     whole: true,
                     ..
-                } => Self::each_page(F::address(entry, Level(2)), first, &mut f),
+                } => Self::each_page(F::address(entry, size.level()), first, size, &mut f),
                 Visit::Large { .. } => return None,
-                Visit::Aborted(first, base) => Self::each_page(base, first, &mut f),
+                Visit::Aborted(first, base) => {
+                    Self::each_page(base, first, PageSize::Size2M, &mut f);
+                }
             }
             Some(0)
         });
@@ -980,7 +1162,7 @@ impl<F: Format> PageTable<F> {
     /// Reads and clears the referenced bit of each 4 KiB page mapped in
     /// `[va, va + len)` (`pmap_ts_referenced`): `f` gets the address, the
     /// page's physical address, and whether it was referenced since the
-    /// last time. The pages of a 2 MiB mapping share one bit, which is
+    /// last time. The pages of a 2 MiB mapping, or of a run, share one bit, which is
     /// cleared only when the range holds the one page of it that the
     /// address and the table's root pick, and the mapping is never
     /// demoted for this. Nothing is flushed: as FreeBSD does on x86, a TLB
@@ -1002,14 +1184,15 @@ impl<F: Format> PageTable<F> {
             }
             Visit::Large {
                 first,
+                size,
                 entry,
                 from,
                 to,
                 ..
             } => {
                 let small = PageSize::Size4K.bytes();
-                let base = F::address(entry, Level(2));
-                let picked = ((first.get() >> 21) ^ root) % ENTRIES as u64;
+                let base = F::address(entry, size.level());
+                let picked = ((first.get() / size.bytes()) ^ root) % (size.bytes() / small);
                 let mut clear = false;
                 for at in (from..to).step_by(4096) {
                     let n = (at - first.get()) / small;
@@ -1029,8 +1212,9 @@ impl<F: Format> PageTable<F> {
 
     /// Rewrites the attributes of the mappings in `[va, va + len)` with
     /// `f`, calling `changed` for each mapping that changed (once, with
-    /// its first address, for a 2 MiB user one the range covers). A 2 MiB
-    /// mapping covered in part, whose attributes `f` would change, is
+    /// its first address, for a 2 MiB user one the range covers; for each
+    /// page of a run, whose translations a CPU may hold one by one). A 2 MiB
+    /// mapping, or a run, covered in part, whose attributes `f` would change, is
     /// demoted first; with no frame for that it is removed whole, its
     /// pages passed to `removed` (and `changed`). The caller flushes the
     /// TLB.
@@ -1056,24 +1240,33 @@ impl<F: Format> PageTable<F> {
             }
             Visit::Large {
                 first,
+                size,
                 entry,
                 whole,
                 ..
             } => {
-                let old = F::attrs(entry, Level(2));
+                let old = F::attrs(entry, size.level());
                 let new = f(old);
                 if new == old {
                     Some(entry)
                 } else if whole {
-                    changed(first);
-                    let leaf = F::leaf(F::address(entry, Level(2)), PageSize::Size2M, new);
-                    Some(F::marked_as(leaf, entry))
+                    let base = F::address(entry, size.level());
+                    if size == PageSize::Size2M {
+                        changed(first);
+                        return Some(F::marked_as(F::leaf(base, size, new), entry));
+                    }
+                    let leaf = F::marked_as(F::leaf(base, PageSize::Size4K, new), entry);
+                    if !Self::fit_for_run(leaf) {
+                        return None;
+                    }
+                    Self::each_page(base, first, size, &mut |v, _| changed(v));
+                    Some(F::with_run(leaf, true))
                 } else {
                     None
                 }
             }
             Visit::Aborted(first, base) => {
-                Self::each_page(base, first, &mut |v, pa| {
+                Self::each_page(base, first, PageSize::Size2M, &mut |v, pa| {
                     changed(v);
                     removed(v, pa);
                 });
@@ -1187,6 +1380,9 @@ impl<F: Format> PageTable<F> {
             }
             let size = PageSize::at_level(level).ok_or(RetypeError::Misaligned)?;
             let e = mem.frame(table)[index];
+            if level.0 == 1 && F::in_run(e) {
+                return Err(RetypeError::LargePage(v));
+            }
             let attrs = F::attrs(e, level);
             if attrs.cache != cache {
                 let new = F::leaf(F::address(e, level), size, Attrs { cache, ..attrs });
@@ -1266,6 +1462,11 @@ impl<F: Format> PageTable<F> {
                 written: attrs.write && F::written(e),
             };
             let pa = F::address(e, level) + offset;
+            let size = if level.0 == 1 && F::in_run(e) {
+                PageSize::Size64K
+            } else {
+                size
+            };
             return Some((Translation { pa, size, attrs }, marks));
         }
     }
@@ -1644,10 +1845,21 @@ mod tests {
             (va.get() + LARGE - 0x2000, 0x80_0000 + LARGE - 0x2000)
         );
         let t = pt.translate(&mut mem, va + 0x5000).unwrap();
-        assert_eq!((t.pa.get(), t.size), (0x80_5000, PageSize::Size4K));
+        let size = if F::RUNS {
+            PageSize::Size64K
+        } else {
+            PageSize::Size4K
+        };
+        assert_eq!((t.pa.get(), t.size), (0x80_5000, size));
         assert!(t.attrs.write && t.attrs.user);
         assert_eq!(pt.resident(&mut mem, va, 3 * LARGE), 2 * 512 - 4 + 1);
-        assert_eq!(mem.broken.len(), if F::BREAK_BEFORE_MAKE { 2 } else { 0 });
+        // Each large leaf, and the run in it that the range cuts.
+        let broken = match (F::BREAK_BEFORE_MAKE, F::RUNS) {
+            (true, true) => 2 + 2 * RUN,
+            (true, false) => 2,
+            _ => 0,
+        };
+        assert_eq!(mem.broken.len(), broken);
 
         // No frame to demote with: the whole mapping goes, all reported.
         let (mut mem, mut pt, va) = large_mappings::<F>();
@@ -2029,6 +2241,253 @@ mod tests {
         copies_large::<crate::aarch64::Aarch64>();
         copies_large::<crate::riscv64::Sv39>();
         copies_large::<crate::riscv64::Sv48>();
+    }
+
+    /// The runs of the aarch64 format, 2 MiB of small leaves at a time.
+    mod runs {
+        use super::*;
+        use crate::aarch64::Aarch64;
+
+        const RUN_BYTES: u64 = 16 * 4096;
+
+        /// Everything the MMU may assume of a run holds in every table.
+        fn check(mem: &mut VecMemory, pt: &PageTable<Aarch64>, va: VirtAddr) {
+            let Some((table, _, Level(1))) = pt.leaf_at(mem, va) else {
+                return;
+            };
+            for run in mem.frame(table).as_chunks::<RUN>().0 {
+                if !run.iter().any(|&e| Aarch64::in_run(e)) {
+                    continue;
+                }
+                assert!(PageTable::<Aarch64>::fit_for_run(run[0]));
+                assert!(Aarch64::address(run[0], Level(1)).is_aligned(RUN_BYTES));
+                for (n, &e) in (0u64..).zip(run) {
+                    assert_eq!(e, run[0] + n * 4096, "entry {n} unlike the first");
+                }
+            }
+        }
+
+        fn sizes(mem: &mut VecMemory, pt: &PageTable<Aarch64>, va: VirtAddr) -> (u32, u32) {
+            let mut n = (0, 0);
+            for page in 0..ENTRIES as u64 {
+                match pt.translate(mem, va + page * 4096) {
+                    Some(t) if t.size == PageSize::Size64K => n.1 += 1,
+                    Some(_) => n.0 += 1,
+                    None => {}
+                }
+            }
+            n
+        }
+
+        #[test]
+        fn a_filled_run_becomes_one_and_comes_apart() {
+            let (mut mem, mut pt, va, user) = filled::<Aarch64>(0x80_0000);
+            assert_eq!(pt.promote_run(&mut mem, va + 0x1_5000), Ok(()));
+            assert_eq!(
+                mem.broken,
+                (16..32).map(|n| va.get() + n * 4096).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                pt.promote_run(&mut mem, va + 0x1_0000),
+                Err(Declined::NotFilled),
+                "already one"
+            );
+            let t = pt.translate(&mut mem, va + 0x1_7123).unwrap();
+            assert_eq!(
+                (t.size, t.pa, t.attrs),
+                (PageSize::Size64K, PhysAddr::new(0x81_7123), user)
+            );
+            assert_eq!(sizes(&mut mem, &pt, va), (496, 16));
+            check(&mut mem, &pt, va);
+            // One page replaced: the others are what they were.
+            mem.broken.clear();
+            let old = pt
+                .set(&mut mem, va + 0x1_3000, PhysAddr::new(0x9000), user)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (old.pa, old.size),
+                (PhysAddr::new(0x81_3000), PageSize::Size4K)
+            );
+            assert_eq!(mem.broken.len(), RUN);
+            assert_eq!(sizes(&mut mem, &pt, va), (512, 0));
+            let t = pt.translate(&mut mem, va + 0x1_4000).unwrap();
+            assert_eq!(t.pa, PhysAddr::new(0x81_4000));
+            assert_eq!(
+                pt.promote_run(&mut mem, va + 0x1_0000),
+                Err(Declined::Unlike)
+            );
+        }
+
+        #[test]
+        fn only_what_is_alike_is_joined() {
+            let ro = |a: Attrs| Attrs { write: false, ..a };
+            // Frames that do not begin at 64 KiB.
+            let (mut mem, mut pt, va, user) = filled::<Aarch64>(0x80_1000);
+            assert_eq!(pt.promote_run(&mut mem, va), Err(Declined::Unlike));
+            // A hole, a page with other rights, and one not written yet.
+            let (mut mem, mut pt, va, _) = filled::<Aarch64>(0x80_0000);
+            pt.clear(&mut mem, va + 0xf000, 4096, |_, _| ());
+            assert_eq!(pt.promote_run(&mut mem, va), Err(Declined::NotFilled));
+            let pa = PhysAddr::new(0x80_f000);
+            pt.set_for(&mut mem, va + 0xf000, pa, ro(user), Used::Read)
+                .unwrap();
+            assert_eq!(pt.promote_run(&mut mem, va), Err(Declined::Unlike));
+            pt.set_for(&mut mem, va + 0xf000, pa, user, Used::Read)
+                .unwrap();
+            assert_eq!(pt.promote_run(&mut mem, va), Err(Declined::Unlike));
+            assert!(pt.mark_written(&mut mem, va + 0xf000));
+            assert_eq!(pt.promote_run(&mut mem, va), Ok(()));
+            // All read and none written: no run, or the first write would
+            // count for all.
+            for n in 16..32 {
+                let pa = PhysAddr::new(0x80_0000 + n * 4096);
+                pt.set_for(&mut mem, va + n * 4096, pa, user, Used::Read)
+                    .unwrap();
+            }
+            assert_eq!(
+                pt.promote_run(&mut mem, va + 0x1_0000),
+                Err(Declined::Unlike)
+            );
+            // The kernel's own, and memory that is not ordinary.
+            for a in [
+                Attrs::KERNEL_RW,
+                Attrs {
+                    cache: Cache::WriteCombining,
+                    ..user
+                },
+            ] {
+                for n in 32..48 {
+                    pt.set(
+                        &mut mem,
+                        va + n * 4096,
+                        PhysAddr::new(0x80_0000 + n * 4096),
+                        a,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    pt.promote_run(&mut mem, va + 0x2_0000),
+                    Err(Declined::Unlike)
+                );
+            }
+            check(&mut mem, &pt, va);
+        }
+
+        #[test]
+        fn a_whole_run_is_mapped_where_there_is_nothing() {
+            let mut mem = VecMemory::default();
+            let mut pt = PageTable::<Aarch64>::new(&mut mem, PageSize::Size2M).unwrap();
+            let (va, pa) = (VirtAddr::new(0x40_0000), PhysAddr::new(0x123_0000));
+            let user = Attrs {
+                user: true,
+                global: false,
+                ..Attrs::KERNEL_RO
+            };
+            assert_eq!(pt.set_run_for(&mut mem, va, pa, user, Used::Not), Ok(true));
+            assert_eq!(sizes(&mut mem, &pt, va), (0, 16));
+            assert_eq!(pt.set_run_for(&mut mem, va, pa, user, Used::Not), Ok(false));
+            assert_eq!(
+                pt.set_run_for(&mut mem, va + 0x1000, pa, user, Used::Not),
+                Ok(false)
+            );
+            let rw = Attrs {
+                write: true,
+                ..user
+            };
+            let next = va + RUN_BYTES;
+            assert_eq!(
+                pt.set_run_for(&mut mem, next, pa, rw, Used::Read),
+                Ok(false)
+            );
+            assert_eq!(
+                pt.set_run_for(&mut mem, next, pa, rw, Used::Written),
+                Ok(true)
+            );
+            check(&mut mem, &pt, va);
+            assert!(mem.broken.is_empty(), "nothing was there to break");
+            // A format without them maps none.
+            let mut mem = VecMemory::default();
+            let mut pt =
+                PageTable::<crate::x86_64::X86_64>::new(&mut mem, PageSize::Size2M).unwrap();
+            assert_eq!(pt.set_run_for(&mut mem, va, pa, user, Used::Not), Ok(false));
+            assert_eq!(pt.promote_run(&mut mem, va), Err(Declined::NotFilled));
+        }
+
+        #[test]
+        fn a_large_leaf_comes_apart_into_runs() {
+            let (mut mem, mut pt, va, user) = filled::<Aarch64>(0x80_0000);
+            let table = pt.promote(&mut mem, va).unwrap();
+            pt.set_aside(&mut mem, table);
+            let mut gone = Vec::new();
+            pt.clear(&mut mem, va + 0x1_1000, 0x1000, |v, _| gone.push(v));
+            assert_eq!(gone, [va + 0x1_1000]);
+            assert_eq!(sizes(&mut mem, &pt, va), (15, 496));
+            check(&mut mem, &pt, va);
+            // Filled again, it is large again, runs or not.
+            pt.set(&mut mem, va + 0x1_1000, PhysAddr::new(0x81_1000), user)
+                .unwrap();
+            assert!(pt.promote(&mut mem, va).is_ok());
+        }
+
+        /// Every operation on every range near a run's edges, against a
+        /// plain list of what each page should be.
+        #[test]
+        fn ranges_do_what_they_do_to_small_leaves() {
+            let ro = |a: Attrs| Attrs { write: false, ..a };
+            for from in [0, 1, 15, 16, 17, 31] {
+                for pages in [1, 2, 15, 16, 17, 32, 40] {
+                    for op in 0..4 {
+                        let (mut mem, mut pt, va, user) = filled::<Aarch64>(0x80_0000);
+                        for r in 0..32 {
+                            pt.promote_run(&mut mem, va + r * RUN_BYTES).unwrap();
+                        }
+                        let inside = |n: u64| (from..from + pages).contains(&n);
+                        let (at, len) = (va + from * 4096, pages * 4096);
+                        let mut told = Vec::new();
+                        match op {
+                            0 => pt.clear(&mut mem, at, len, |v, pa| {
+                                assert_eq!(pa.get() - 0x80_0000, v.get() - va.get());
+                                told.push(v);
+                            }),
+                            1 => {
+                                pt.protect(&mut mem, at, len, ro, |v| told.push(v), |_, _| panic!())
+                            }
+                            2 => pt.age(&mut mem, at, len, |v, pa, _| {
+                                assert_eq!(pa.get() - 0x80_0000, v.get() - va.get());
+                                told.push(v);
+                            }),
+                            _ => {
+                                pt.protect(&mut mem, at, len, |a| a, |_| panic!(), |_, _| panic!())
+                            }
+                        }
+                        if op != 3 {
+                            let want: Vec<_> =
+                                (from..from + pages).map(|n| va + n * 4096).collect();
+                            assert_eq!(told, want, "op {op}, {pages} pages from {from}");
+                        }
+                        check(&mut mem, &pt, va);
+                        for n in 0..ENTRIES as u64 {
+                            let t = pt.translate(&mut mem, va + n * 4096);
+                            if op == 0 && inside(n) {
+                                assert!(t.is_none());
+                                continue;
+                            }
+                            let t = t.unwrap();
+                            assert_eq!(t.pa, PhysAddr::new(0x80_0000 + n * 4096));
+                            let a = if op == 1 && inside(n) { ro(user) } else { user };
+                            assert_eq!(t.attrs, a, "op {op}, page {n}");
+                            // Only the runs cut by the range came apart.
+                            let first = n / 16 * 16;
+                            let cut = op < 2
+                                && (first..first + 16).any(inside)
+                                && !(first..first + 16).all(inside);
+                            assert_eq!(t.size == PageSize::Size4K, cut, "op {op}, page {n}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

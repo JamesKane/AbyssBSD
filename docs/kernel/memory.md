@@ -186,6 +186,27 @@ mappings. The page daemon looks at the first only; whether a file's page is dirt
 
 Tests: `pt`'s `marks_every_format`, `tests/user/mincore.c`.
 
+### 3.5 Runs of 64 KiB on arm64
+
+Between 4 KiB and 2 MiB, arm64 maps user memory in runs: 16 leaves of the last level with the contiguous
+bit, for which the CPU may keep one translation (FreeBSD's `L3C`; `Format::RUNS`, `PageSize::Size64K`).
+Reservations put the frames in a row, so memory touched in order comes to be mapped so without 2 MiB of it.
+
+- **The rule:** the leaves of a run differ in nothing but their frames, which follow each other from one
+  aligned to 64 KiB. No code changes one of them alone: `pt` takes the run apart first
+  (`demote_run`), or changes all 16.
+- A run is made or taken apart through 16 invalid entries, flushed on every CPU before the new ones are
+  in, all under the tables' lock with interrupts masked. An access that comes between faults and is
+  tried again.
+- Pages become a run when a fault or a first write completes one (`promote_run`), or at once when all 16
+  are mapped together where nothing was (`set_run_for`). A 2 MiB leaf comes apart into runs.
+- A run that is writable was written, all of it: memory that was only read stays in single leaves until then,
+  so `mincore` still tells its pages apart. FreeBSD makes such a run read-only instead.
+- Counters: `vm.pmap.l3c`. `getpagesizes(3)` lists 64 KiB, and `mincore` gives it as size 1.
+
+Tests: `pt`'s `runs` module, `user_memory_is_mapped_in_runs`. QEMU does not cache a run as one translation, so
+only hardware shows a mistake in the flushes.
+
 ## 4. Swap
 
 ### 4.1 Devices

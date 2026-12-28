@@ -172,9 +172,57 @@ pub(crate) static RESERVED_FRAMES: sync::PerCpuCounter = sync::PerCpuCounter::ne
 pub(crate) static PROMOTIONS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static PROMOTION_FAILURES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static DEMOTIONS: AtomicU64 = AtomicU64::new(0);
+/// The same of runs of 64 KiB, and those mapped as one from the start
+/// (`vm.pmap.l3c`).
+pub(crate) static RUN_PROMOTIONS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RUN_FAILURES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RUN_DEMOTIONS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RUN_MAPPINGS: AtomicU64 = AtomicU64::new(0);
+
+/// The bytes of a run.
+const RUN: u64 = pt::PageSize::Size64K.bytes();
 
 /// The bytes one large mapping covers.
 const LARGE: u64 = reserv::PAGES * PAGE_SIZE;
+
+/// Marks the 64 KiB of small mappings around `va` as a run, if they amount
+/// to one (`pmap_promote_l3c`). Then no CPU keeps a translation of the page
+/// from before, and it needs no flush. As with 2 MiB, only where
+/// reservations are on: they are what puts frames in a row.
+fn promote_run(tables: &mut PageTable<Format>, va: VirtAddr) -> bool {
+    if !<Format as pt::Format>::RUNS || !reserv::enabled() {
+        return false;
+    }
+    match tables.promote_run(&mut Frames, va) {
+        Ok(()) => {
+            RUN_PROMOTIONS.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+        Err(pt::Declined::NotFilled) => false,
+        Err(pt::Declined::Unlike) => {
+            RUN_FAILURES.fetch_add(1, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+/// The first pages of `pages`, if they fill a run and map frames that do,
+/// alike, and the pages after them.
+fn whole_run(pages: &[fault::Resolved]) -> Option<(&[fault::Resolved], &[fault::Resolved])> {
+    if !<Format as pt::Format>::RUNS || !reserv::enabled() {
+        return None;
+    }
+    let (run, after) = pages.split_at_checked(pt::RUN)?;
+    let head = &run[0];
+    let whole = head.page.is_aligned(RUN)
+        && head.pfn.addr().is_aligned(RUN)
+        && (0u64..).zip(run).all(|(n, p)| {
+            p.page == head.page + n * PAGE_SIZE
+                && p.pfn.addr() == head.pfn.addr() + n * PAGE_SIZE
+                && (p.prot, p.attr) == (head.prot, head.attr)
+        });
+    whole.then_some((run, after))
+}
 
 /// Whether the 2 MiB of frames around `pfn` is a reservation all in use.
 fn reservation_full(pfn: vm::Pfn) -> bool {
@@ -1834,7 +1882,10 @@ impl AddressSpace {
     ) -> Result<(), FaultError> {
         // The first write to a page that was mapped writable to be read.
         if access == Access::Write && self.mark_written(va) {
-            self.flush(VirtAddr::new(va.get() & !(PAGE_SIZE - 1)), PAGE_SIZE);
+            // It may have been the last its run waited for.
+            if !promote_run(&mut self.tables.lock(), va) {
+                self.flush(VirtAddr::new(va.get() & !(PAGE_SIZE - 1)), PAGE_SIZE);
+            }
             return Ok(());
         }
         // With no page free, the fault waits for the page daemon (FreeBSD's
@@ -1902,7 +1953,7 @@ impl AddressSpace {
         // thread's fault made it, or this one met it half made) stays
         // whole: only this CPU's stale view of the page is to go.
         let there = tables.translate(&mut Frames, r.page).is_some_and(|t| {
-            t.size == pt::PageSize::Size2M && t.pa == r.pfn.addr() && t.attrs == wanted
+            t.size != pt::PageSize::Size4K && t.pa == r.pfn.addr() && t.attrs == wanted
         });
         let replaced = if there {
             None
@@ -1914,6 +1965,10 @@ impl AddressSpace {
             set_leaf(&mut tables, r.page, r.pfn.addr(), wanted, used)
                 .map_err(|_| FaultError::OutOfMemory)?
         };
+        let edge = near
+            .iter()
+            .map(|n| n.page)
+            .find(|p| p.get() / RUN != r.page.get() / RUN);
         for n in near {
             // Out of table memory: the page faults in later instead.
             let _ = set_leaf(
@@ -1924,8 +1979,13 @@ impl AddressSpace {
                 Used::Not,
             );
         }
+        let joined = !there && promote_run(&mut tables, r.page);
+        // The neighbors reach into one run more, before or after.
+        if let Some(edge) = edge {
+            promote_run(&mut tables, edge);
+        }
         drop(tables);
-        if there || replaced.is_some() {
+        if there || replaced.is_some() && !joined {
             self.flush(r.page, PAGE_SIZE);
         }
         if !there && reservation_full(r.pfn) {
@@ -2003,7 +2063,24 @@ impl AddressSpace {
         };
         sync_code(map, run.iter());
         let mut tables = self.tables.lock();
-        for n in &run {
+        let mut rest = run.as_slice();
+        while let Some((n, after)) = rest.split_first() {
+            if let Some((whole, after)) = whole_run(rest)
+                && let Ok(true) = tables.set_run_for(
+                    &mut Frames,
+                    n.page,
+                    n.pfn.addr(),
+                    attrs(n.prot, n.attr),
+                    Used::Not,
+                )
+            {
+                RUN_MAPPINGS.fetch_add(1, Ordering::Relaxed);
+                for page in whole {
+                    super::mapped::add(page.pfn.addr());
+                }
+                rest = after;
+                continue;
+            }
             // Out of table memory: the page faults in later instead.
             let _ = set_leaf(
                 &mut tables,
@@ -2012,6 +2089,14 @@ impl AddressSpace {
                 attrs(n.prot, n.attr),
                 Used::Not,
             );
+            // The last of a run may complete one begun by faults.
+            if after
+                .first()
+                .is_none_or(|next| next.page.get() / RUN != n.page.get() / RUN)
+            {
+                promote_run(&mut tables, n.page);
+            }
+            rest = after;
         }
         drop(tables);
         // Each 2 MiB the run reached, by the last of its pages there.
@@ -2406,14 +2491,16 @@ pub(crate) fn load_kernel_tables() {
 
 /// The page sizes user memory may have (`pagesizes`, the vector `AT_PAGESIZES`
 /// points at, `hw.pagesizes`): the base page, then 2 MiB when superpages are
-/// on (`mm::reservations_from_env`), the rest zero.
-/// arm64 would list 64 KiB between (its contiguous bit, which the tables
-/// here do not use) and is left at the base page.
+/// on (`mm::reservations_from_env`), after 64 KiB where the tables have
+/// runs of that, the rest zero.
 pub(crate) fn page_sizes() -> [u64; abi::exec::MAXPAGESIZES] {
     let mut sizes = [0u64; abi::exec::MAXPAGESIZES];
     sizes[0] = PAGE_SIZE;
-    if Mmu::LARGE_PAGE_INDEX == 1 && reserv::enabled() {
-        sizes[1] = LARGE;
+    if reserv::enabled() {
+        if <Format as pt::Format>::RUNS {
+            sizes[1] = RUN;
+        }
+        sizes[usize::from(Mmu::LARGE_PAGE_INDEX)] = LARGE;
     }
     sizes
 }
@@ -2447,6 +2534,7 @@ pub(crate) fn report_mappers(pa: u64) {
             }
             let bytes = match size {
                 pt::PageSize::Size4K => 4096,
+                pt::PageSize::Size64K => RUN,
                 pt::PageSize::Size2M => 2 << 20,
                 pt::PageSize::Size1G => 1 << 30,
             };

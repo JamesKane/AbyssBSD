@@ -199,6 +199,49 @@ pub(crate) fn init() {
             )
             .expect("vm.pmap's large pages");
         }
+        if <<arch::mmu::Mmu as hal::mmu::Paging>::Format as pt::Format>::RUNS {
+            let runs = t
+                .add_node(
+                    pmap,
+                    Number::Auto,
+                    "l3c",
+                    "L3C (64KB/2MB) page mapping counters",
+                )
+                .expect("vm.pmap.l3c");
+            for (name, about, count) in [
+                (
+                    "demotions",
+                    "L3C (64KB/2MB) page demotions",
+                    &crate::mm::space::RUN_DEMOTIONS,
+                ),
+                (
+                    "mappings",
+                    "L3C (64KB/2MB) page mappings",
+                    &crate::mm::space::RUN_MAPPINGS,
+                ),
+                (
+                    "p_failures",
+                    "L3C (64KB/2MB) page promotion failures",
+                    &crate::mm::space::RUN_FAILURES,
+                ),
+                (
+                    "promotions",
+                    "L3C (64KB/2MB) page promotions",
+                    &crate::mm::space::RUN_PROMOTIONS,
+                ),
+            ] {
+                t.add_value(
+                    runs,
+                    Number::Auto,
+                    name,
+                    about,
+                    Value::Ulong(alloc::boxed::Box::new(move || {
+                        count.load(core::sync::atomic::Ordering::Relaxed)
+                    })),
+                )
+                .expect("vm.pmap.l3c's counters");
+            }
+        }
         t.add_value(
             v,
             Number::Auto,

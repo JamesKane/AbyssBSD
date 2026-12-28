@@ -8115,6 +8115,80 @@ mod user_memory {
     }
 
     ktest! {
+        /// Where the page tables have runs of 64 KiB, memory filled in order
+        /// comes to be mapped by them, and each way to change a page of one
+        /// leaves the others as they were.
+        fn user_memory_is_mapped_in_runs() {
+            use vm::object::reserv;
+            type Format = <crate::arch::mmu::Mmu as hal::mmu::Paging>::Format;
+            if !<Format as pt::Format>::RUNS {
+                return;
+            }
+            const RUN: u64 = pt::RUN as u64 * PAGE;
+            const PAGES: u64 = 4 * pt::RUN as u64;
+            let s = cx();
+            let before = settled_free_pages(&s);
+            let was = reserv::enabled();
+            reserv::set_enabled(true);
+            let space = AddressSpace::new().unwrap();
+            enter(&space);
+            let at = VirtAddr::new(HINT.get().next_multiple_of(reserv::PAGES * PAGE));
+            let a = space.map_anonymous(&s, None, at, reserv::PAGES * PAGE, Prot::RW).unwrap().get();
+            let size = |space: &AddressSpace, page: u64| {
+                space.leaf(VirtAddr::new(a + page * PAGE)).unwrap().size
+            };
+            let (small, run) = (pt::PageSize::Size4K, pt::PageSize::Size64K);
+            let write = |page: u64, v: u64| UserPtr::<u64>::new(a + page * PAGE).write(&v);
+            for page in 0..PAGES {
+                write(page, page).unwrap();
+                let whole = (page + 1).is_multiple_of(pt::RUN as u64);
+                assert_eq!(size(&space, page), if whole { run } else { small }, "page {page}");
+            }
+            // A spurious fault leaves it whole.
+            space.fault(&s, VirtAddr::new(a + 3 * PAGE), vm::fault::Access::Write).unwrap();
+            assert_eq!(size(&space, 3), run);
+            // One page gone, one made read-only, and a whole run made so.
+            space.unmap(&s, VirtAddr::new(a + 5 * PAGE)..VirtAddr::new(a + 6 * PAGE)).unwrap();
+            assert_eq!(read_u64(a + 5 * PAGE), Err(Fault));
+            let p = |page: u64| VirtAddr::new(a + page * PAGE);
+            space.protect(&s, p(20)..p(21), Prot::READ, None).unwrap();
+            assert_eq!(write(20, 9), Err(Fault));
+            write(21, 21).unwrap();
+            space.protect(&s, p(32)..p(48), Prot::READ, None).unwrap();
+            assert_eq!([size(&space, 6), size(&space, 21), size(&space, 33)], [small, small, run]);
+            for page in 32..48 {
+                assert_eq!(write(page, 9), Err(Fault), "page {page}");
+            }
+            // The parent's writes after a fork go to its own copies.
+            let child = space.fork(&s).unwrap();
+            for page in 48..64 {
+                write(page, 1000 + page).unwrap();
+                assert_eq!(read_u64(a + page * PAGE), Ok(1000 + page));
+            }
+            let holds = |own: u64| {
+                for page in (0..PAGES).filter(|&p| p != 5) {
+                    let add = if page >= 48 { own } else { 0 };
+                    assert_eq!(read_u64(a + page * PAGE), Ok(add + page), "page {page}");
+                }
+            };
+            holds(1000);
+            enter(&child);
+            holds(0);
+            write(50, 77).unwrap();
+            assert_eq!(read_u64(a + 51 * PAGE), Ok(51));
+            enter(&space);
+            holds(1000);
+            assert!(space.leaf(VirtAddr::new(a + RUN)).is_some());
+            leave();
+            drop(child);
+            drop(space);
+            reserv::set_enabled(was);
+            let after = settled_free_pages(&s);
+            assert_eq!(after, before, "pages or tables lost: {before:?} then {after:?}");
+        }
+    }
+
+    ktest! {
         /// With reservations on, a 2 MiB of anonymous memory takes its
         /// pages from one block, each at its own place in it, zeroed as it
         /// is claimed whatever the block held; reclaiming takes back only

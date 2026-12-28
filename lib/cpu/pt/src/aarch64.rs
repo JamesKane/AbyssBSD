@@ -24,6 +24,9 @@ pub(crate) const NOT_GLOBAL: u64 = 1 << 11;
 /// first write faults (FreeBSD's `ATTR_SW_DBM`). The hardware looks at it
 /// only with `TCR_EL1.HD` set.
 const UNWRITTEN: u64 = 1 << 51;
+/// Contiguous: one of 16 leaves of the last level that the TLB may keep as
+/// one.
+const CONTIGUOUS: u64 = 1 << 52;
 pub(crate) const PXN: u64 = 1 << 53;
 pub(crate) const UXN: u64 = 1 << 54;
 pub(crate) const ADDR_MASK: u64 = 0x0000_ffff_ffff_f000;
@@ -43,6 +46,19 @@ pub enum Aarch64 {}
 
 impl Format for Aarch64 {
     const BREAK_BEFORE_MAKE: bool = true;
+    const RUNS: bool = true;
+
+    fn in_run(entry: u64) -> bool {
+        entry & (VALID | CONTIGUOUS) == VALID | CONTIGUOUS
+    }
+
+    fn with_run(entry: u64, on: bool) -> u64 {
+        if on {
+            entry | CONTIGUOUS
+        } else {
+            entry & !CONTIGUOUS
+        }
+    }
 
     #[inline]
     fn root() -> Level {

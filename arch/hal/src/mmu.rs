@@ -73,9 +73,8 @@ pub trait Paging {
     const CODE_NEEDS_SYNC: bool;
 
     /// The place of 2 MiB among the sizes the unit can map, 4 KiB being 0:
-    /// 1, or 2 where 64 KiB comes between. `mincore` shows it, and
-    /// `getpagesizes` lists 2 MiB only where it is 1: the tables here do not
-    /// use the size between, and the list may have no gap.
+    /// 1, or 2 where 64 KiB comes between (`pt::Format::RUNS`). `mincore`
+    /// and `getpagesizes` show it.
     const LARGE_PAGE_INDEX: u8;
 
     /// The largest leaf the unit takes.

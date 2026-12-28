@@ -608,6 +608,7 @@ fn mincore_bits(t: pt::Translation, marks: pt::Marks) -> u8 {
     // The leaf's index among the page sizes.
     let psind: u8 = match t.size {
         pt::PageSize::Size4K => 0,
+        pt::PageSize::Size64K => 1,
         pt::PageSize::Size2M => Mmu::LARGE_PAGE_INDEX,
         pt::PageSize::Size1G => Mmu::LARGE_PAGE_INDEX + 1,
     };
