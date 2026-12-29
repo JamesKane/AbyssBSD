@@ -100,20 +100,21 @@ fn device_backed(map: &VmMap, va: VirtAddr) -> bool {
 /// hold locks no sleep may), then has the heap give back what it caches.
 /// `None` only when neither frees a page.
 /// Maps the page at `va` to `pa` in a user's tables (`PageTable::set`),
-/// counted in test kernels (`mm::mapped`).
+/// counted in test kernels (`mm::mapped`). Returns whether the caller must
+/// flush the page.
 fn set_leaf(
     tables: &mut PageTable<Format>,
     va: VirtAddr,
     pa: PhysAddr,
     attrs: Attrs,
     used: Used,
-) -> Result<Option<pt::Translation>, pt::MapError> {
+) -> Result<bool, pt::MapError> {
     let replaced = tables.set_for(&mut Frames, va, pa, attrs, used)?;
     if let Some(old) = &replaced {
         super::mapped::remove(va.get(), old.pa);
     }
     super::mapped::add(pa);
-    Ok(replaced)
+    Ok(replaced.is_some_and(|old| old.may_linger()))
 }
 
 pub(super) fn user_page() -> Option<vm::PhysAddr> {
@@ -174,10 +175,10 @@ pub(crate) static PROMOTION_FAILURES: AtomicU64 = AtomicU64::new(0);
 pub(crate) static DEMOTIONS: AtomicU64 = AtomicU64::new(0);
 /// The same of runs of 64 KiB, and those mapped as one from the start
 /// (`vm.pmap.l3c`).
-pub(crate) static RUN_PROMOTIONS: AtomicU64 = AtomicU64::new(0);
-pub(crate) static RUN_FAILURES: AtomicU64 = AtomicU64::new(0);
-pub(crate) static RUN_DEMOTIONS: AtomicU64 = AtomicU64::new(0);
-pub(crate) static RUN_MAPPINGS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RUN_PROMOTIONS: sync::PerCpuCounter = sync::PerCpuCounter::new();
+pub(crate) static RUN_FAILURES: sync::PerCpuCounter = sync::PerCpuCounter::new();
+pub(crate) static RUN_DEMOTIONS: sync::PerCpuCounter = sync::PerCpuCounter::new();
+pub(crate) static RUN_MAPPINGS: sync::PerCpuCounter = sync::PerCpuCounter::new();
 
 /// The bytes of a run.
 const RUN: u64 = pt::PageSize::Size64K.bytes();
@@ -195,12 +196,12 @@ fn promote_run(tables: &mut PageTable<Format>, va: VirtAddr) -> bool {
     }
     match tables.promote_run(&mut Frames, va) {
         Ok(()) => {
-            RUN_PROMOTIONS.fetch_add(1, Ordering::Relaxed);
+            RUN_PROMOTIONS.add(1, Ordering::Relaxed);
             true
         }
         Err(pt::Declined::NotFilled) => false,
         Err(pt::Declined::Unlike) => {
-            RUN_FAILURES.fetch_add(1, Ordering::Relaxed);
+            RUN_FAILURES.add(1, Ordering::Relaxed);
             false
         }
     }
@@ -1369,8 +1370,7 @@ impl AddressSpace {
             if len > 64 * PAGE_SIZE {
                 Mmu::flush_space(self.tag);
             } else {
-                let pages = (0..len.div_ceil(PAGE_SIZE)).map(|n| va + n * PAGE_SIZE);
-                Mmu::flush_user(pages, self.tag);
+                Mmu::flush_user_range(va, len.next_multiple_of(PAGE_SIZE), self.tag);
             }
         });
     }
@@ -1569,7 +1569,7 @@ impl AddressSpace {
     /// page it came from would outlive that page (it is freed once the
     /// shadow is folded into, `Object::collapse`). The map is locked.
     fn enter_resolved(&self, r: &fault::Resolved) -> Result<(), FaultError> {
-        let replaced = set_leaf(
+        let stale = set_leaf(
             &mut self.tables.lock(),
             r.page,
             r.pfn.addr(),
@@ -1577,7 +1577,7 @@ impl AddressSpace {
             Used::Written,
         )
         .map_err(|_| FaultError::OutOfMemory)?;
-        if replaced.is_some() {
+        if stale {
             self.flush(r.page, PAGE_SIZE);
         }
         Ok(())
@@ -1963,8 +1963,8 @@ impl AddressSpace {
         let there = tables.translate(&mut Frames, r.page).is_some_and(|t| {
             t.size != pt::PageSize::Size4K && t.pa == r.pfn.addr() && t.attrs == wanted
         });
-        let replaced = if there {
-            None
+        let stale = if there {
+            true
         } else {
             let used = match access {
                 Access::Write | Access::Copy => Used::Written,
@@ -1987,13 +1987,16 @@ impl AddressSpace {
                 Used::Not,
             );
         }
-        let joined = !there && promote_run(&mut tables, r.page);
+        // A page out of step with its frame is in no run, as most of a file's
+        // are: known without a look (`pmap_enter`).
+        let in_step = r.page.get() % RUN == r.pfn.addr().get() % RUN;
+        let joined = !there && in_step && promote_run(&mut tables, r.page);
         // The neighbors reach into one run more, before or after.
         if let Some(edge) = edge {
             promote_run(&mut tables, edge);
         }
         drop(tables);
-        if there || replaced.is_some() && !joined {
+        if stale && !joined {
             self.flush(r.page, PAGE_SIZE);
         }
         if !there && reservation_full(r.pfn) {
@@ -2082,7 +2085,7 @@ impl AddressSpace {
                     Used::Not,
                 )
             {
-                RUN_MAPPINGS.fetch_add(1, Ordering::Relaxed);
+                RUN_MAPPINGS.add(1, Ordering::Relaxed);
                 for page in whole {
                     super::mapped::add(page.pfn.addr());
                 }
@@ -2133,7 +2136,10 @@ impl AddressSpace {
                 return;
             }
         };
-        self.flush(VirtAddr::new(va.get() & !(LARGE - 1)), LARGE);
+        // Where the entry was broken first, the old ones were flushed then.
+        if !<Format as pt::Format>::BREAK_BEFORE_MAKE {
+            self.flush(VirtAddr::new(va.get() & !(LARGE - 1)), LARGE);
+        }
         self.tables.lock().set_aside(&mut Frames, table);
         PROMOTIONS.fetch_add(1, Ordering::Relaxed);
     }
@@ -2207,14 +2213,14 @@ impl AddressSpace {
             if write {
                 // The page may have been replaced by its copy: what is
                 // mapped there now must be it.
-                let replaced = set_leaf(
+                let stale = set_leaf(
                     &mut self.tables.lock(),
                     r.page,
                     r.pfn.addr(),
                     attrs(r.prot, r.attr),
                     Used::Written,
                 );
-                if let Ok(Some(_)) = replaced {
+                if let Ok(true) = stale {
                     self.flush(r.page, PAGE_SIZE);
                 }
                 // SAFETY: as above.

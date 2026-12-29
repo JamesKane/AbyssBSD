@@ -372,6 +372,7 @@ impl MrsRead {
 
 /// `AT_HWCAP` bits (`HWCAP_*`, the same as Linux's).
 pub mod midr;
+pub mod tlb;
 
 pub mod hwcap {
     pub const FP: u64 = 1 << 0;

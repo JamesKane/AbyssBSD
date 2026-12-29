@@ -204,6 +204,9 @@ must hold the whole 2 MiB. Its pages beside the runs come from the same block. T
   are mapped together where nothing was (`set_run_for`). A 2 MiB leaf comes apart into runs.
 - A run that is writable was written, all of it: memory that was only read stays in single leaves until then,
   so `mincore` still tells its pages apart. FreeBSD makes such a run read-only instead.
+- A page replaced in a run (a write after `fork`) goes in as the run comes apart, under the one flush. A fault looks
+  for a run to make only where page and frame are at the same place in 64 KiB.
+- Flushes of more than a page use the CPUs' range instructions (`FEAT_TLBIRANGE`) where all have them.
 - Counters: `vm.pmap.l3c`. `getpagesizes(3)` lists 64 KiB, and `mincore` gives it as size 1.
 
 Tests: `pt`'s `runs` module, `user_memory_is_mapped_in_runs`. QEMU does not cache a run as one translation, so

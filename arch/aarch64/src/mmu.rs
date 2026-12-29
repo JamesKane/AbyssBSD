@@ -2,10 +2,11 @@
 //! Loading page tables, and TLB and cache maintenance.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use addr::{PhysAddr, VirtAddr};
 use hal::mmu::{Paging, SpaceTag};
+use idregs::tlb::{self, Step};
 
 use crate::cpu::read_sysreg;
 
@@ -23,9 +24,16 @@ const TCR_TBI0: u64 = 1 << 37;
 /// (`pmap_multiple_tlbi`).
 static REPEAT: AtomicBool = AtomicBool::new(false);
 
-/// Notes what this CPU needs of broadcast invalidations; before it is
-/// online.
+/// Whether CPUs have the instructions that invalidate a range of pages: 1 if
+/// one has, and 2 if one has not. Used where all have, as they are broadcast.
+static RANGES: AtomicU8 = AtomicU8::new(0);
+
+/// Notes what this CPU can do and needs of broadcast invalidations; before it
+/// is online.
 pub(crate) fn init_cpu() {
+    let ranges = tlb::has_ranges(read_sysreg!("id_aa64isar0_el1"));
+    // Relaxed: as below. This CPU, which may lack them, sees its own store.
+    RANGES.fetch_or(if ranges { 1 } else { 2 }, Ordering::Relaxed);
     let midr = u32::try_from(crate::cpu::midr() & 0xffff_ffff).unwrap_or(0);
     if idregs::midr::Model(midr).repeats_broadcast_invalidation() {
         // Relaxed: the flag only ever goes on, and a CPU that flushes for
@@ -44,6 +52,24 @@ pub(crate) fn finish_broadcast() {
     }
     // SAFETY: barriers only.
     unsafe { asm!("dsb ish", "isb", options(nostack)) };
+}
+
+/// The broadcast invalidations for the pages of `[va, va + len)`, between the
+/// caller's barriers: `page` makes one for a page, by its number, and `range`
+/// one with a range's operand.
+#[inline]
+fn each_step(va: VirtAddr, len: u64, page: impl Fn(u64), range: impl Fn(u64)) {
+    let pages = len.div_ceil(4096);
+    if pages == 1 || RANGES.load(Ordering::Relaxed) != 1 {
+        (0..pages).for_each(|n| page(operand(va + n * 4096)));
+        return;
+    }
+    for step in tlb::steps(operand(va), pages) {
+        match step {
+            Step::Page(p) => page(p),
+            Step::Range(r) => range(r),
+        }
+    }
 }
 
 /// Stops lower-half walks (a starting CPU's identity map) and flushes this
@@ -249,10 +275,14 @@ impl Paging for Mmu {
     fn flush_range(va: VirtAddr, len: u64) {
         // SAFETY: a barrier only.
         unsafe { asm!("dsb ishst", options(nostack)) };
-        for n in 0..len.div_ceil(4096) {
+        each_step(
+            va,
+            len,
             // SAFETY: TLB invalidation has no effect on memory contents.
-            unsafe { asm!("tlbi vaae1is, {}", in(reg) operand(va + n * 4096), options(nostack)) };
-        }
+            |p| unsafe { asm!("tlbi vaae1is, {}", in(reg) p, options(nostack)) },
+            // SAFETY: as above: `tlbi rvaae1is`, which every CPU has.
+            |r| unsafe { asm!("sys #0, c8, c2, #3, {}", in(reg) r, options(nostack)) },
+        );
         finish_broadcast();
     }
 
@@ -308,6 +338,21 @@ impl Paging for Mmu {
             // SAFETY: TLB invalidation has no effect on memory contents.
             unsafe { asm!("tlbi vae1is, {}", in(reg) operand(page) | asid(tag), options(nostack)) };
         }
+        finish_broadcast();
+    }
+
+    #[inline]
+    fn flush_user_range(va: VirtAddr, len: u64, tag: SpaceTag) {
+        // SAFETY: a barrier only.
+        unsafe { asm!("dsb ishst", options(nostack)) };
+        each_step(
+            va,
+            len,
+            // SAFETY: TLB invalidation has no effect on memory contents.
+            |p| unsafe { asm!("tlbi vae1is, {}", in(reg) p | asid(tag), options(nostack)) },
+            // SAFETY: as above: `tlbi rvae1is`, which every CPU has.
+            |r| unsafe { asm!("sys #0, c8, c2, #1, {}", in(reg) r | asid(tag), options(nostack)) },
+        );
         finish_broadcast();
     }
 

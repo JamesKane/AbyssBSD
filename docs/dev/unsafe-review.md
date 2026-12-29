@@ -124,6 +124,7 @@ None is known to be a memory error that current code can reach unless stated.
 - TTBR/TCR changes touch only the half the caller vouches is unused or correctly
   mapped; TLB invalidations and barriers change no memory; `with_tables` runs with interrupts
   disabled, restores TTBR0/TCR and `SP_EL0` (the running thread) after the firmware call.
+- The range invalidations (`sys` c8, c2) are undefined on a CPU without them. `RANGES` is 1 only while every CPU that reached `init_cpu` has them, and a CPU without them sees its own mark; `idregs::tlb` makes their operands.
 
 ### arch/aarch64/src/smp.rs
 - `ap_start` gets a live `ApStart` and a `CpuBlock` dedicated to this CPU, at kernel addresses, with interrupts masked.

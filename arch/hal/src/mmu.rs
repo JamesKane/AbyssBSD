@@ -158,6 +158,13 @@ pub trait Paging {
     /// `tag`: of the space that is loaded, where there are no tags.
     fn flush_user(pages: impl Iterator<Item = VirtAddr>, tag: SpaceTag);
 
+    /// [`Self::flush_user`] for the pages of `[va, va + len)`; both are
+    /// page-aligned.
+    #[inline]
+    fn flush_user_range(va: VirtAddr, len: u64, tag: SpaceTag) {
+        Self::flush_user((0..len / 4096).map(|n| va + n * 4096), tag);
+    }
+
     /// Drops all of this CPU's translations under `tag`: every user one,
     /// where there are no tags.
     fn flush_space(tag: SpaceTag);

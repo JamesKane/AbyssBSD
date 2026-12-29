@@ -236,7 +236,9 @@ pub(crate) fn init() {
                     name,
                     about,
                     Value::Ulong(alloc::boxed::Box::new(move || {
-                        count.load(core::sync::atomic::Ordering::Relaxed)
+                        count
+                            .sum(core::sync::atomic::Ordering::Relaxed)
+                            .unsigned_abs()
                     })),
                 )
                 .expect("vm.pmap.l3c's counters");

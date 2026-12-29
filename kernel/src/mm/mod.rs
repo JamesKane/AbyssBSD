@@ -704,7 +704,7 @@ impl pt::Memory for Frames {
     }
 
     fn run_demoted(&mut self) {
-        space::RUN_DEMOTIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        space::RUN_DEMOTIONS.add(1, core::sync::atomic::Ordering::Relaxed);
     }
 
     fn free_frame(&mut self, pa: PhysAddr) {
