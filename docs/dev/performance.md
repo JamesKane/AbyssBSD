@@ -275,21 +275,23 @@ Raw reports are in `tests/perf/x870e/results/`. These suites ran
 The closest gate is `kbuild` (its two confidence intervals reach 1.021 and 1.022).
 
 Orange Pi 6 Plus, kernel `4f75b79d` against the recorded FreeBSD 16.0-CURRENT runs (§6.3), 3 runs a side,
-not the 10 of §3 (`tests/perf/board/results/2026-12-28-4f75b79d.txt`). All components pass on every core
-class but three of `p2`:
+not the 10 of §3 (`tests/perf/board/results/2026-12-28-4f75b79d.txt`); `page`, `tlb`, `mtx`, `malloc`, `proc`
+and `vm` are of kernel `59bebdf8` (`2026-12-28-59bebdf8.txt`), whose `p2` was not run over all cores. All
+components pass on every core class but two of `p2`:
 
 | Component | big | mid | little | all |
 |---|---|---|---|---|
-| page | **1.185** | **1.150** | 0.979 | **1.176** |
-| tlb | **1.037** | **1.036** | **1.037** | **1.036** |
-| mtx | 0.485 | 0.703 | **1.291** | 0.741 |
-| malloc | 1.002 | 0.994 | 0.862 | 1.000 |
-| proc | 0.968 | 0.985 | 0.789 | 0.995 |
-| vm | 0.742 | 0.756 | 0.442 | 0.731 |
+| page | 0.260 | 0.250 | 0.349 | |
+| tlb | **1.032** | **1.037** | **1.037** | |
+| mtx | 0.486 | 0.703 | **1.249** | |
+| malloc | 0.354 | 0.355 | 0.518 | |
+| proc | 0.948 | 0.978 | 0.808 | 0.968 |
+| vm | 0.717 | 0.725 | 0.483 | 0.706 |
 | fs.ufs | 0.504 | 0.508 | 0.563 | 0.513 |
 | fs.tmpfs | 0.518 | 0.496 | 0.658 | 0.495 |
 | tcp | 0.452 | 0.445 | 0.487 | 0.468 |
 
-`page` is a page taken from the CPU's cache and given back (60 ns against 49), `tlb` one broadcast flush (334
-against 322), and `mtx` on the A520s a lock two or four CPUs contend for (54 against 32). Slower inside passing
-components: `proc.exec` 1.20 to 1.23 on the A720s, loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2.
+`tlb` is one broadcast flush (332 ns against 322), and `mtx` on the A520s a lock two or four CPUs contend for (51
+against 32). Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
+`vm.fault.cow` takes 0.64 of the time on the big cores, `vm.fault.anon` 0.76 and `proc.exec` 0.90. Slower inside
+passing components: `proc.exec` 1.22 on the A720s, loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2.

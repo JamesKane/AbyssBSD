@@ -1,0 +1,194 @@
+AbyssBSD kernel: 59bebdf8, release, Orange Pi 6 Plus, 2026-12-28; FreeBSD: the golden sets (tests/perf/board/golden/, 3 runs, 2026-11-24).
+p2: 2 AbyssBSD runs a core class (not run for "all"). p4: 5 runs, each after p2 in the same boot. Not the gate's 10.
+"no large": one more p4 run, booted with vm.pmap.superpages_enabled=0 (no reservations, 64 KiB runs or 2 MiB mappings).
+Medians; ns, but bytes or MB/s where the name says so. Ratio: AbyssBSD to FreeBSD, no large left out.
+
+class   benchmark                   FreeBSD     AbyssBSD   ratio     no large
+all     io.null.write                 186.2         94.0   0.505         94.2
+all     io.zero.read                 1832.2        220.7   0.120        220.6
+all     pipe.bw                     32558.1      15905.3   0.489      20843.9
+all     pipe.pingpong               12717.7       5184.5   0.408       5108.3
+all     proc.exec                   99549.8     121948.0   1.225     109921.6
+all     proc.fork                   45049.8      38144.1   0.847      37051.1
+all     proc.vfork_exec            156539.6     136865.6   0.874     121557.6
+all     sig.deliver                   972.7        930.4   0.957        929.7
+all     syscall.getpid                116.2         64.9   0.559         64.9
+all     vm.fault.anon                 899.2        645.0   0.717        506.0
+all     vm.fault.cow                 1847.5       1355.6   0.734        994.7
+all     vm.mmap                       459.6        307.0   0.668        305.4
+big     callout.armcancel              55.6         50.8   0.914            -
+big     callout.latency.p50          1280.0        375.0   0.293            -
+big     callout.latency.p99          1910.0        700.0   0.366            -
+big     ctxsw.cross                   957.4        939.2   0.981            -
+big     ctxsw.same                    290.5        251.3   0.865            -
+big     io.null.write                 185.6         94.1   0.507         94.0
+big     io.zero.read                 1831.7        220.6   0.120        220.6
+big     ipi.rtt                       758.6        580.0   0.765            -
+big     malloc.hit.t1                  41.0         14.0   0.341            -
+big     malloc.miss.t1                 41.5         15.2   0.367            -
+big     mtx.t1                         23.5         16.1   0.682            -
+big     mtx.t2                         54.6         18.2   0.333            -
+big     mtx.t4                         46.7         23.7   0.507            -
+big     page.hit.t1                    48.7         12.8   0.263            -
+big     page.miss.t1                   53.2         13.7   0.257            -
+big     pipe.bw                      9109.5       5892.6   0.647       6135.4
+big     pipe.pingpong                3727.8       3139.9   0.842       3241.6
+big     proc.exec                   99571.6     121414.4   1.219     108939.1
+big     proc.fork                   45854.9      38167.8   0.832      36517.4
+big     proc.vfork_exec            158051.2     132489.9   0.838     121328.2
+big     rw.rd.t1                       24.3         16.2   0.663            -
+big     rw.rd.t2                       59.0         25.6   0.434            -
+big     rw.rd.t4                       70.8         26.8   0.379            -
+big     rw.wr.t1                       23.6         16.5   0.699            -
+big     rw.wr.t2                       53.2         19.8   0.371            -
+big     rw.wr.t4                       39.7         23.2   0.585            -
+big     sig.deliver                   971.9        930.3   0.957        930.5
+big     sx.rd.t1                       24.4         16.1   0.661            -
+big     sx.rd.t2                       58.6         25.7   0.438            -
+big     sx.rd.t4                       71.1         26.9   0.379            -
+big     sx.wr.t1                       23.7         16.5   0.696            -
+big     sx.wr.t2                       55.0         19.2   0.349            -
+big     sx.wr.t4                       39.8         21.3   0.536            -
+big     syscall.getpid                116.6         64.9   0.557         64.9
+big     tlb.shootdown                 321.7        332.1   1.032            -
+big     vm.fault.anon                 891.0        644.2   0.723        492.4
+big     vm.fault.cow                 1782.9       1343.0   0.753        863.6
+big     vm.mmap                       453.5        306.3   0.675        305.2
+big     wakeup.latency.p50           1510.0       1390.0   0.921            -
+big     wakeup.latency.p99           4010.0       1505.0   0.375            -
+little  callout.armcancel             278.4        175.1   0.629            -
+little  callout.latency.p50          7010.0        985.0   0.141            -
+little  callout.latency.p99          7910.0       1740.0   0.220            -
+little  ctxsw.cross                  2824.4       2284.4   0.809            -
+little  ctxsw.same                   1254.8        809.7   0.645            -
+little  io.null.write                 496.6        300.5   0.605        295.4
+little  io.zero.read                 5214.4       1124.3   0.216       1124.4
+little  ipi.rtt                      1146.0        700.3   0.611            -
+little  malloc.hit.t1                 180.0         96.5   0.536            -
+little  malloc.miss.t1                200.8        100.6   0.501            -
+little  mtx.t1                         28.0         23.3   0.833            -
+little  mtx.t2                         32.3         50.8   1.571            -
+little  mtx.t4                         30.6         45.6   1.490            -
+little  page.hit.t1                   174.0         88.8   0.510            -
+little  page.miss.t1                  375.9         89.9   0.239            -
+little  pipe.bw                     38123.2      20459.2   0.537      25898.3
+little  pipe.pingpong               13453.1      11248.1   0.836      11306.6
+little  proc.exec                  757893.0     619205.3   0.817     502196.8
+little  proc.fork                  274688.8     213088.9   0.776     211057.5
+little  proc.vfork_exec            859323.7     716160.6   0.833     597784.7
+little  rw.rd.t1                       35.3         14.4   0.409            -
+little  rw.rd.t2                       75.5         22.7   0.301            -
+little  rw.rd.t4                       80.3         23.4   0.292            -
+little  rw.wr.t1                       28.0         22.2   0.794            -
+little  rw.wr.t2                       32.7         39.6   1.212            -
+little  rw.wr.t4                       30.3         31.6   1.043            -
+little  sig.deliver                  6548.1       3965.6   0.606       3716.2
+little  sx.rd.t1                       36.8         14.4   0.393            -
+little  sx.rd.t2                       74.9         22.3   0.297            -
+little  sx.rd.t4                       81.7         22.9   0.281            -
+little  sx.wr.t1                       28.6         22.8   0.798            -
+little  sx.wr.t2                       33.0         52.3   1.586            -
+little  sx.wr.t4                       30.9         45.2   1.464            -
+little  syscall.getpid                295.6        206.8   0.700        213.5
+little  tlb.shootdown                 328.5        340.5   1.037            -
+little  vm.fault.anon                5925.2       2279.3   0.385       1712.2
+little  vm.fault.cow                 9364.1       4182.9   0.447       3245.9
+little  vm.mmap                      2068.9       1356.8   0.656       1316.7
+little  wakeup.latency.p50           3180.0       2790.0   0.877            -
+little  wakeup.latency.p99           3700.0       3000.0   0.811            -
+mid     callout.armcancel              63.1         53.0   0.840            -
+mid     callout.latency.p50          6090.0        410.0   0.067            -
+mid     callout.latency.p99          6690.0        545.0   0.081            -
+mid     ctxsw.cross                   979.5        885.4   0.904            -
+mid     ctxsw.same                    329.9        280.9   0.851            -
+mid     io.null.write                 211.6        106.2   0.502        106.4
+mid     io.zero.read                 2070.3        249.6   0.121        249.6
+mid     ipi.rtt                       752.5        564.6   0.750            -
+mid     malloc.hit.t1                  46.8         15.9   0.340            -
+mid     malloc.miss.t1                 47.3         17.5   0.370            -
+mid     mtx.t1                         26.7         18.2   0.681            -
+mid     mtx.t2                         46.2         26.9   0.581            -
+mid     mtx.t4                         34.1         29.9   0.877            -
+mid     page.hit.t1                    56.2         14.5   0.259            -
+mid     page.miss.t1                   61.9         15.0   0.243            -
+mid     pipe.bw                     11309.8       6637.1   0.587       7107.9
+mid     pipe.pingpong                4217.6       3396.6   0.805       3444.0
+mid     proc.exec                  118727.6     144826.4   1.220     128812.3
+mid     proc.fork                   52949.4      42615.9   0.805      40022.6
+mid     proc.vfork_exec            178957.3     170573.8   0.953     153488.2
+mid     rw.rd.t1                       27.6         18.3   0.662            -
+mid     rw.rd.t2                       72.7         28.0   0.385            -
+mid     rw.rd.t4                       89.0         29.7   0.334            -
+mid     rw.wr.t1                       26.7         18.6   0.697            -
+mid     rw.wr.t2                       53.5         24.0   0.448            -
+mid     rw.wr.t4                       34.2         29.4   0.859            -
+mid     sig.deliver                  1104.9       1058.1   0.958       1057.8
+mid     sx.rd.t1                       27.6         18.2   0.660            -
+mid     sx.rd.t2                       82.6         27.8   0.337            -
+mid     sx.rd.t4                       87.3         29.6   0.338            -
+mid     sx.wr.t1                       26.8         18.6   0.696            -
+mid     sx.wr.t2                       52.8         25.3   0.478            -
+mid     sx.wr.t4                       34.3         31.3   0.913            -
+mid     syscall.getpid                131.8         74.1   0.562         74.1
+mid     tlb.shootdown                 319.3        331.2   1.037            -
+mid     vm.fault.anon                 986.4        735.5   0.746        545.5
+mid     vm.fault.cow                 1974.5       1483.2   0.751       1027.6
+mid     vm.mmap                       514.0        349.7   0.680        348.4
+mid     wakeup.latency.p50           1570.0       1395.0   0.889            -
+mid     wakeup.latency.p99           1620.0       1565.0   0.966            -
+
+components (geometric mean, gate 1.02):
+callout    big     0.461 pass
+callout    little  0.269 pass
+callout    mid     0.166 pass
+ctxsw      big     0.921 pass
+ctxsw      little  0.722 pass
+ctxsw      mid     0.877 pass
+io         all     0.247 pass
+io         big     0.247 pass
+io         little  0.361 pass
+io         mid     0.246 pass
+ipi        big     0.765 pass
+ipi        little  0.611 pass
+ipi        mid     0.750 pass
+malloc     big     0.354 pass
+malloc     little  0.518 pass
+malloc     mid     0.355 pass
+mtx        big     0.486 pass
+mtx        little  1.249 FAIL
+mtx        mid     0.703 pass
+page       big     0.260 pass
+page       little  0.349 pass
+page       mid     0.250 pass
+pipe       all     0.446 pass
+pipe       big     0.738 pass
+pipe       little  0.670 pass
+pipe       mid     0.687 pass
+proc       all     0.968 pass
+proc       big     0.948 pass
+proc       little  0.808 pass
+proc       mid     0.978 pass
+rw         big     0.505 pass
+rw         little  0.575 pass
+rw         mid     0.533 pass
+sig        all     0.957 pass
+sig        big     0.957 pass
+sig        little  0.606 pass
+sig        mid     0.958 pass
+sx         big     0.492 pass
+sx         little  0.627 pass
+sx         mid     0.533 pass
+syscall    all     0.559 pass
+syscall    big     0.557 pass
+syscall    little  0.700 pass
+syscall    mid     0.562 pass
+tlb        big     1.032 FAIL
+tlb        little  1.037 FAIL
+tlb        mid     1.037 FAIL
+vm         all     0.706 pass
+vm         big     0.717 pass
+vm         little  0.483 pass
+vm         mid     0.725 pass
+wakeup     big     0.588 pass
+wakeup     little  0.843 pass
+wakeup     mid     0.926 pass
