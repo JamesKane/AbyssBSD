@@ -192,19 +192,39 @@ static PAGE_CACHES: PageCaches =
 /// How many pages each CPU's cache holds (they count as free in
 /// [`phys_stats`]). Written only by the owning CPU, on its own cache line.
 #[repr(align(64))]
-struct CachedCount(AtomicU64);
-static CACHED_PAGES: [CachedCount; MAX_CPUS] = [const { CachedCount(AtomicU64::new(0)) }; MAX_CPUS];
+struct CachedCount {
+    pages: AtomicU64,
+    /// Pages freed into the cache ([`Count::Freed`]), counted here because
+    /// the line is written then anyway.
+    freed: AtomicU64,
+}
+static CACHED_PAGES: [CachedCount; MAX_CPUS] = [const {
+    CachedCount {
+        pages: AtomicU64::new(0),
+        freed: AtomicU64::new(0),
+    }
+}; MAX_CPUS];
+
+/// Pages freed so far (`v_tfree`).
+pub(crate) fn pages_freed() -> u64 {
+    CACHED_PAGES
+        .iter()
+        .fold(COUNTS.get(Count::Freed as usize), |n, c| {
+            n.wrapping_add(c.freed.load(Ordering::Relaxed))
+        })
+}
 
 /// Runs `f` on this CPU's page cache in a critical section, then
 /// publishes the cache's size. Not from interrupt context.
-fn with_page_cache<R>(f: impl FnOnce(&mut PageMagazine) -> R) -> R {
+fn with_page_cache<R>(f: impl FnOnce(&mut PageMagazine, &CachedCount) -> R) -> R {
     hal::critical::enter();
     let cpu = hal::cpu_id().index();
     // SAFETY: this CPU's slot, in a critical section, from thread context
     // (see `PageCaches`).
     let m = unsafe { &mut *PAGE_CACHES.0[cpu].get() };
-    let r = f(m);
-    CACHED_PAGES[cpu].0.store(m.len() as u64, Ordering::Relaxed);
+    let count = &CACHED_PAGES[cpu];
+    let r = f(m, count);
+    count.pages.store(m.len() as u64, Ordering::Relaxed);
     hal::critical::exit();
     r
 }
@@ -239,7 +259,7 @@ fn publish(a: &PhysAllocator<'_>) {
 /// Allocates a block of `order` from the buddy allocator for the kernel
 /// (`VM_ALLOC_SYSTEM`; `VM_ALLOC_INTERRUPT` in an interrupt handler).
 pub(crate) fn alloc_pages(order: Order) -> Option<PhysAddr> {
-    alloc_pages_for(order, pageout::kernel_class())
+    alloc_pages_by(order, pageout::kernel_class)
 }
 
 /// Allocates a block of `order` for `class`, leaving the free pages that
@@ -248,13 +268,20 @@ pub(crate) fn alloc_pages(order: Order) -> Option<PhysAddr> {
 /// do. In an interrupt handler the class is
 /// [`AllocClass::Interrupt`].
 pub(crate) fn alloc_pages_for(order: Order, class: AllocClass) -> Option<PhysAddr> {
+    alloc_pages_by(order, || class)
+}
+
+/// [`alloc_pages_for`], asking for the class only where it matters: a page
+/// from the cache is anyone's.
+#[inline]
+fn alloc_pages_by(order: Order, class: impl FnOnce() -> AllocClass) -> Option<PhysAddr> {
     if hal::interrupt::active() {
         return alloc_locked(order, AllocClass::Interrupt);
     }
     if order != Order::ZERO {
-        return alloc_locked(order, class);
+        return alloc_locked(order, class());
     }
-    with_page_cache(|m| {
+    with_page_cache(|m, _| {
         if m.is_empty() {
             let mut phys = PHYS.lock();
             let a = phys.as_mut()?;
@@ -274,7 +301,7 @@ pub(crate) fn alloc_pages_for(order: Order, class: AllocClass) -> Option<PhysAdd
             SPILLED.store(spilled, Ordering::Relaxed);
             if m.is_empty() {
                 let page = t
-                    .allows(a.stats().free, class, 1)
+                    .allows(a.stats().free, class(), 1)
                     .then(|| a.alloc(Order::ZERO, USER_ZONE))
                     .flatten();
                 publish(a);
@@ -412,7 +439,7 @@ fn reclaim_for_block(order: Order, tries: u32) -> bool {
 /// Returns the pages this CPU's cache holds to the buddy allocator, so
 /// they can merge into larger blocks. Not from interrupt context.
 pub(crate) fn drain_page_cache() {
-    with_page_cache(|m| {
+    with_page_cache(|m, _| {
         if m.is_empty() {
             return;
         }
@@ -442,13 +469,24 @@ pub(crate) fn free_single_pages_run(pa: PhysAddr, count: u64) {
 
 /// Returns a block from [`alloc_pages`]. A bad free is a kernel bug.
 pub(crate) fn free_pages(pa: PhysAddr, order: Order) {
-    COUNTS.add(Count::Freed as usize, order.pages());
-    free_pages_uncounted(pa, order);
+    if !free_to_cache(pa, order, true) {
+        COUNTS.add(Count::Freed as usize, order.pages());
+        free_to_buddy(pa, order);
+    }
 }
 
 /// [`free_pages`] of a block whose pages were counted as each was freed (a
 /// reservation).
 fn free_pages_uncounted(pa: PhysAddr, order: Order) {
+    if !free_to_cache(pa, order, false) {
+        free_to_buddy(pa, order);
+    }
+}
+
+/// Frees a single page to this CPU's cache, and counts it if `counted`.
+/// `false`: it is not for the cache, and nothing was done.
+#[inline]
+fn free_to_cache(pa: PhysAddr, order: Order, counted: bool) -> bool {
     let pfn = Pfn::containing(pa);
     // An object's page in a reservation goes back to it (`KernelPages::free`),
     // never straight here.
@@ -457,14 +495,14 @@ fn free_pages_uncounted(pa: PhysAddr, order: Order) {
         !reservation_table().is_some_and(|t| t.covers(pfn)),
         "{pfn:?} freed past its reservation"
     );
-    if order == Order::ZERO
-        && !hal::interrupt::active()
-        && (SPILLED.load(Ordering::Relaxed) || !in_kernel_zone(pfn))
+    if order != Order::ZERO
+        || hal::interrupt::active()
+        || !SPILLED.load(Ordering::Relaxed) && in_kernel_zone(pfn)
     {
-        let cached = with_page_cache(|m| {
-            if m.push(pfn).is_ok() {
-                return true;
-            }
+        return false;
+    }
+    with_page_cache(|m, count| {
+        if m.push(pfn).is_err() {
             let mut phys = PHYS.lock();
             let a = phys
                 .as_mut()
@@ -473,12 +511,23 @@ fn free_pages_uncounted(pa: PhysAddr, order: Order) {
                 panic!("free_pages: {e}");
             }
             publish(a);
-            m.push(pfn).is_ok()
-        });
-        if cached {
-            return;
+            if m.push(pfn).is_err() {
+                return false;
+            }
         }
-    }
+        if counted {
+            // Relaxed: a statistic only this CPU's threads write, in a
+            // critical section.
+            let n = count.freed.load(Ordering::Relaxed);
+            count.freed.store(n.wrapping_add(1), Ordering::Relaxed);
+        }
+        true
+    })
+}
+
+/// Frees a block to the buddy allocator.
+fn free_to_buddy(pa: PhysAddr, order: Order) {
+    let pfn = Pfn::containing(pa);
     let mut phys = PHYS.lock();
     let phys = phys
         .as_mut()
@@ -607,7 +656,7 @@ pub(crate) fn phys_stats() -> phys::Stats {
         .unwrap_or_default();
     s.free += CACHED_PAGES
         .iter()
-        .map(|c| c.0.load(Ordering::Relaxed))
+        .map(|c| c.pages.load(Ordering::Relaxed))
         .sum::<u64>();
     s
 }

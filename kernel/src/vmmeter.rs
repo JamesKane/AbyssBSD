@@ -298,7 +298,6 @@ pub(crate) fn init(s: &Sleepable) {
                 "v_io_faults" => Some(Count::IoFaults),
                 "v_cow_faults" => Some(Count::CowFaults),
                 "v_zfod" => Some(Count::ZeroFilled),
-                "v_tfree" => Some(Count::Freed),
                 "v_forks" => Some(Count::Forks),
                 "v_forkpages" => Some(Count::ForkPages),
                 "v_vforks" => Some(Count::Vforks),
@@ -310,6 +309,7 @@ pub(crate) fn init(s: &Sleepable) {
             let read: Box<dyn Fn() -> u64 + Send + Sync> = match (here, counter) {
                 (Some(i), _) => Box::new(move || COUNTS.get(i as usize)),
                 (None, Some(c)) => Box::new(|| c.load(Ordering::Relaxed)),
+                (None, None) if name == "v_tfree" => Box::new(crate::mm::pages_freed),
                 (None, None) if name == "v_pfree" => {
                     Box::new(|| u64::try_from(PAGES_ENDED.sum(Ordering::Relaxed)).unwrap_or(0))
                 }
