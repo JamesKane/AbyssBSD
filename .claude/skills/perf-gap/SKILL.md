@@ -54,6 +54,13 @@ A profile of ours says where our time goes, not which of it FreeBSD does not spe
   **Stock's:** `--freebsd-only --prof` (`p4` and `p5`).
 - **A benchmark that used to be faster:** bisect with `--suite p4 --runs 1 --abyss-only`, about three minutes a step.
 
+- **Count instructions, without the machine:** timings under QEMU's TCG vary twofold, but its count of instructions repeats to
+  0.1%, for a kernel of any date (done on arm64 only so far). `ABYSS_QEMU_EXTRA="-icount shift=0,sleep=off" cargo xtask ubench
+  --arch aarch64` prints them as ns. For where they go: a detached worktree for each kernel (skill `worktree`), `ubench.c`'s
+  `suite_p4` cut to the one benchmark, `-qmp unix:SOCK,server=on,wait=off` added to the variable, and
+  `scripts/count-insns.py`. It shows extra work, not cache, TLB or flush costs. Sampling the program
+  counter over QMP does not do: samples bunch where interrupts are unmasked.
+
 Traps in a profile:
 
 - Samples bunch on the first instruction after `sti`: that is time spent with interrupts masked before it. Right
