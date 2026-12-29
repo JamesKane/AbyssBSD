@@ -3,7 +3,7 @@ arch/aarch64/src/backtrace.rs	768ec677b3430d0f	2	46646038+	review agents (Claude
 arch/aarch64/src/cache.rs	578ae90924f5395d	15	1e3fe743+	the change's author (Claude Opus 5.6), reading; tested
 arch/aarch64/src/clock.rs	7d493df7ee9ef795	4	f41dd938+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 arch/aarch64/src/context.rs	68aff827918afbc2	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-arch/aarch64/src/cpu.rs	4601c313a3735d6b	24	c9be556d+	a review agent (Claude Opus 5.6), reading only, one round; the fixes, to the contract's text, by the author, tested
+arch/aarch64/src/cpu.rs	cd1f7f672d8d0232	25	3e8192fb+	the change's author (Claude Opus 5.6), reading; tested
 arch/aarch64/src/crypto.rs	c23320bd45c3e6c0	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/entry.rs	f9113c26b83ba8d2	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/fixup.rs	a0f6626d47fb99fd	7	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -47,7 +47,7 @@ arch/x86_64/src/crypto.rs	c506e13e29a9496f	2	46646038+	review agents (Claude Fab
 arch/x86_64/src/entry.rs	957044997bb5d69c	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/x86_64/src/fixup.rs	94b3eaf49d18f6dd	10	efcc6945+	review agent (Claude Opus 5.6), reading only; fixes by the lead, tested
 arch/x86_64/src/fpu.rs	8195b4a8e658ec14	9	a0b8bc02+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
-arch/x86_64/src/gdt.rs	971b44c1fa6e1d76	19	44cca3ac+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change, the second covering the fixes of the first; only comments changed after it
+arch/x86_64/src/gdt.rs	756bdcd53551dee2	20	3e8192fb+	the change's author (Claude Opus 5.6), reading; tested
 arch/x86_64/src/isolate.rs	43c36b1e31877837	6	44cca3ac+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change, the second covering the fixes of the first; only comments changed after it
 arch/x86_64/src/lib.rs	d33319ea732470a7	41	e299eb51+	a review agent (Claude Opus 5.6), reading only, one round of the uncommitted change; the fixes by the author, tested, not reviewed again
 arch/x86_64/src/mmu.rs	30a2ffda13d28995	13	44cca3ac+	a review agent (Claude Opus 5.6), reading only, two rounds of the uncommitted change, the second covering the fixes of the first; only comments changed after it

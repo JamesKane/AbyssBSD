@@ -380,7 +380,31 @@ pub fn preempt_owed() -> bool {
 }
 
 /// Adds `delta` to the interrupt nesting; returns the new value.
+///
+/// A look (`delta` 0) is made for every page, lock and statistic, and masking
+/// interrupts costs more than all else it does. A handler stays on its CPU, so
+/// it never reads 0; a thread moved between finding the block and reading it
+/// may read another CPU's count, and looks again if that is not 0.
+#[inline]
 pub fn interrupt_nest(delta: i32) -> u32 {
+    if delta == 0 {
+        let p = read_sysreg!("tpidr_el1");
+        let n: u32;
+        // SAFETY: TPIDR_EL1 points at a CPU's block, which lives forever;
+        // this loads an aligned word of it that its CPU may be changing.
+        unsafe {
+            asm!(
+                "ldr {n:w}, [{p}, {off}]",
+                n = out(reg) n,
+                p = in(reg) p,
+                off = const core::mem::offset_of!(CpuLocal, interrupts),
+                options(nostack, readonly, preserves_flags)
+            );
+        }
+        if n == 0 {
+            return 0;
+        }
+    }
     with_local(|l| {
         l.interrupts = l.interrupts.wrapping_add_signed(delta);
         l.interrupts

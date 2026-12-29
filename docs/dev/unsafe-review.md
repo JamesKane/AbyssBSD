@@ -77,7 +77,7 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### arch/aarch64/src/cpu.rs
 - System-register reads and writes without memory effects.
-- `TPIDR_EL1` points at this CPU's `CpuLocal` (static for CPU 0, a leaked `CpuBlock` for the others) from `init_*cpu` on; only the CPU whose `TPIDR_EL1` points at a block touches it, CPU 0's included.
+- `TPIDR_EL1` points at this CPU's `CpuLocal` (static for CPU 0, a leaked `CpuBlock` for the others) from `init_*cpu` on; only the CPU whose `TPIDR_EL1` points at a block touches it, CPU 0's included. `interrupt_nest(0)` alone may load a word of another CPU's, after a move: an aligned load in assembly, whose answer counts only if it is 0.
 - `with_local` makes its `&mut CpuLocal` with IRQs and FIQs masked (`daifset #3`).
 - `SP_EL0` holds the running thread, which starts with a `hal::ThreadLocal` and outlives its run. `set_current_thread` is an `unsafe fn` private to the crate, called under `hal::set_current_thread`'s contract.
 - `semihosting_exit` declares `x0` as `inout`, since the call returns a result there if it returns.

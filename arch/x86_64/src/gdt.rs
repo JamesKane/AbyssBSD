@@ -495,8 +495,16 @@ pub(crate) fn preempt_owed() -> bool {
 }
 
 /// Adds `delta` to the interrupt nesting; returns the new value.
+#[inline]
 pub(crate) fn interrupt_nest(delta: i32) -> u32 {
     let n: u32;
+    if delta == 0 {
+        // SAFETY: as above; one load of a word at offset 40.
+        unsafe {
+            asm!("mov {n:e}, gs:[40]", n = out(reg) n, options(nostack, readonly, preserves_flags));
+        }
+        return n;
+    }
     // SAFETY: as above; `interrupts` is at offset 40. Changed only with
     // interrupts masked; read anywhere.
     unsafe {

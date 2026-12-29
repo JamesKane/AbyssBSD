@@ -250,6 +250,10 @@ Look for these first when a gap opens.
 - **A search repeated from the top.** Calls often look where the last one did (`mmap` then
   `munmap`). Remember the position and check it against the entries, as FreeBSD's splay tree root
   does.
+- **Masked interrupts on arm64.** Saving, setting and restoring the mask costs more than a page's
+  allocation does otherwise. What only reads a word of the CPU's own (`hal::interrupt::active`, asked for each
+  page and statistic) reads it unmasked, and checks an answer that a move to another CPU could have made
+  wrong. x86_64 needs no mask for it, so its numbers do not show the mistake.
 - **Stale server builds.** After checking out an older revision (a bisect), touch the tree's files
   before the next `--remote` run: rsync keeps their times, and cargo then builds a mixture.
 
