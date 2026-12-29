@@ -93,12 +93,6 @@ fn device_backed(map: &VmMap, va: VirtAddr) -> bool {
     false
 }
 
-/// A page for an object (`VM_ALLOC_NORMAL`): from the free pages above
-/// the reserve, waking the page daemon when they run low. At the reserve,
-/// where FreeBSD's allocation would wait in `vm_wait` for the page daemon,
-/// the allocating thread reclaims clean file pages itself (its caller may
-/// hold locks no sleep may), then has the heap give back what it caches.
-/// `None` only when neither frees a page.
 /// Maps the page at `va` to `pa` in a user's tables (`PageTable::set`),
 /// counted in test kernels (`mm::mapped`). Returns whether the caller must
 /// flush the page.
@@ -117,6 +111,21 @@ fn set_leaf(
     Ok(replaced.is_some_and(|old| old.may_linger()))
 }
 
+/// [`set_leaf`] for a page mapped ahead of its use, where nothing is mapped
+/// yet. Without memory for a table the page faults in later instead.
+fn set_ahead(tables: &mut PageTable<Format>, near: &mut pt::Near, p: &fault::Resolved) {
+    let (pa, attrs) = (p.pfn.addr(), attrs(p.prot, p.attr));
+    if let Ok(true) = tables.set_absent(&mut Frames, near, p.page, pa, attrs, Used::Not) {
+        super::mapped::add(pa);
+    }
+}
+
+/// A page for an object (`VM_ALLOC_NORMAL`): from the free pages above
+/// the reserve, waking the page daemon when they run low. At the reserve,
+/// where FreeBSD's allocation would wait in `vm_wait` for the page daemon,
+/// the allocating thread reclaims clean file pages itself (its caller may
+/// hold locks no sleep may), then has the heap give back what it caches.
+/// `None` only when neither frees a page.
 pub(super) fn user_page() -> Option<vm::PhysAddr> {
     use vm::pageout::AllocClass::Normal;
     if let Some(pa) = alloc_pages_for(Order::ZERO, Normal) {
@@ -472,7 +481,7 @@ fn sync_code<'a>(map: &VmMap, pages: impl Iterator<Item = &'a fault::Resolved>) 
     let code = |x: &fault::Resolved| x.prot.contains(Prot::EXEC) && x.attr == MemAttr::WriteBack;
     let mut kva = alloc::vec::Vec::new();
     let mut synced = alloc::vec::Vec::new();
-    for x in pages.filter(|x| code(x)) {
+    for x in pages.filter(|x| code(x) && !x.synced) {
         let origin = map
             .entry(x.page)
             .and_then(|e| e.object().and_then(|o| o.code_page(e.index_of(x.page))));
@@ -483,6 +492,9 @@ fn sync_code<'a>(map: &VmMap, pages: impl Iterator<Item = &'a fault::Resolved>) 
             synced.push((object, index, x.pfn));
         }
         kva.push(KernelPages::page(x.pfn) as usize);
+    }
+    if kva.is_empty() {
+        return;
     }
     // SAFETY: the pages are RAM, in the direct map.
     unsafe { Mmu::sync_code(&kva, PAGE_BYTES) };
@@ -1946,14 +1958,8 @@ impl AddressSpace {
         } else {
             fault::prefault(&map, va, AROUND)
         };
-        let near: alloc::vec::Vec<_> = {
-            let tables = self.tables.lock();
-            near.into_iter()
-                .filter(|n| tables.translate(&mut Frames, n.page).is_none())
-                .collect()
-        };
         // Code reaches instruction fetch only once synced: the faulting
-        // page and its new neighbors in one batch.
+        // page and its neighbors in one batch.
         sync_code(&map, core::iter::once(&r).chain(near.iter()));
         let mut tables = self.tables.lock();
         let wanted = attrs(r.prot, r.attr);
@@ -1977,15 +1983,9 @@ impl AddressSpace {
             .iter()
             .map(|n| n.page)
             .find(|p| p.get() / RUN != r.page.get() / RUN);
-        for n in near {
-            // Out of table memory: the page faults in later instead.
-            let _ = set_leaf(
-                &mut tables,
-                n.page,
-                n.pfn.addr(),
-                attrs(n.prot, n.attr),
-                Used::Not,
-            );
+        let mut last = pt::Near::default();
+        for n in &near {
+            set_ahead(&mut tables, &mut last, n);
         }
         // A page out of step with its frame is in no run, as most of a file's
         // are: known without a look (`pmap_enter`).
@@ -2066,14 +2066,9 @@ impl AddressSpace {
         if run.is_empty() {
             return;
         }
-        let run: alloc::vec::Vec<_> = {
-            let tables = self.tables.lock();
-            run.into_iter()
-                .filter(|n| tables.translate(&mut Frames, n.page).is_none())
-                .collect()
-        };
         sync_code(map, run.iter());
         let mut tables = self.tables.lock();
+        let mut near = pt::Near::default();
         let mut rest = run.as_slice();
         while let Some((n, after)) = rest.split_first() {
             if let Some((whole, after)) = whole_run(rest)
@@ -2092,14 +2087,7 @@ impl AddressSpace {
                 rest = after;
                 continue;
             }
-            // Out of table memory: the page faults in later instead.
-            let _ = set_leaf(
-                &mut tables,
-                n.page,
-                n.pfn.addr(),
-                attrs(n.prot, n.attr),
-                Used::Not,
-            );
+            set_ahead(&mut tables, &mut near, n);
             // The last of a run may complete one begun by faults.
             if after
                 .first()

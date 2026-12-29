@@ -30,7 +30,9 @@
 use alloc::sync::Arc;
 
 use crate::map::{Entry, Inherit, Prot, Role, VmMap};
-use crate::object::{Evicted, Found, Held, LookupError, MemAttr, Object, PageIndex, PageOps};
+use crate::object::{
+    Evicted, Found, Held, InCore, LookupError, MemAttr, Object, PageIndex, PageOps, WINDOW,
+};
 use crate::{PAGE_SIZE, Pfn, VirtAddr};
 
 /// The kind of access that faulted.
@@ -80,6 +82,9 @@ pub struct Resolved {
     pub prot: Prot,
     /// How to map it: a device's memory as the device says.
     pub attr: MemAttr,
+    /// It is known that instruction fetch sees the page as it is
+    /// ([`Object::icache_synced`]).
+    pub synced: bool,
 }
 
 /// Where the page a fault maps came from.
@@ -130,10 +135,10 @@ fn is_shared_and_there(entry: &Entry, page: VirtAddr) -> bool {
     entry.prot.contains(Prot::WRITE)
         && entry.inherit() == Inherit::Share
         && !entry.needs_copy
-        && entry
-            .object
-            .as_ref()
-            .is_some_and(|o| held_within(o, entry.index_of(page)).is_some())
+        && entry.object.as_ref().is_some_and(|o| {
+            let index = entry.index_of(page);
+            index < o.limit() && o.resident_page(index).is_some()
+        })
 }
 
 /// Gives `entry` an object if it has none yet, and for a write to a
@@ -287,18 +292,17 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
         pfn,
         prot,
         attr,
+        synced: false,
     };
     Ok(Outcome::Map(resolved, source))
 }
 
-/// The page at `index` of a mapping of `object` that some object of its
-/// chain holds, for mapping ahead of a fault. None past the object's end,
-/// where a fault would find none.
-fn held_within(object: &Object, index: PageIndex) -> Option<Pfn> {
-    if index >= object.limit() {
-        return None;
-    }
-    object.resident_page(index)
+/// The pages of `[first, first + n)` of a mapping of `object` that its chain
+/// holds, for mapping ahead of a fault. None past the object's end, where a
+/// fault would find none.
+fn held_within(object: &Object, first: PageIndex, n: u64) -> alloc::vec::Vec<InCore> {
+    let n = n.min(object.limit().saturating_sub(first));
+    object.resident_window(first, usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 /// Pages around a fault worth mapping with it (FreeBSD's
@@ -321,6 +325,12 @@ pub fn prefault(map: &VmMap, va: VirtAddr, around: u64) -> alloc::vec::Vec<Resol
     if prot == Prot::NONE {
         return out;
     }
+    let reach = around * PAGE_SIZE;
+    let low = page.get().saturating_sub(reach).max(entry.start().get());
+    let high = page.get().saturating_add(reach + PAGE_SIZE);
+    let high = high.min(entry.end().get());
+    let first = entry.index_of(VirtAddr::new(low));
+    let held = held_within(object, first, (high - low) / PAGE_SIZE);
     for i in 0..2 * around {
         let step = (i / 2 + 1) * PAGE_SIZE;
         let addr = if i % 2 == 0 {
@@ -328,21 +338,20 @@ pub fn prefault(map: &VmMap, va: VirtAddr, around: u64) -> alloc::vec::Vec<Resol
         } else {
             page.get().checked_add(step)
         };
-        let Some(addr) = addr.map(VirtAddr::new) else {
+        let Some(addr) = addr.filter(|a| (low..high).contains(a)) else {
             continue;
         };
-        if addr < entry.start() || addr >= entry.end() {
-            continue;
-        }
-        match held_within(object, entry.index_of(addr)) {
-            Some(pfn) => out.push(Resolved {
-                page: addr,
-                pfn,
-                prot,
-                attr: object.attr_of(entry.index_of(addr), pfn),
-            }),
-            None => break,
-        }
+        let index = first + (addr - low) / PAGE_SIZE;
+        let Ok(at) = held.binary_search_by_key(&index, |p| p.index) else {
+            break;
+        };
+        out.push(Resolved {
+            page: VirtAddr::new(addr),
+            pfn: held[at].pfn,
+            prot,
+            attr: object.attr_of(index, held[at].pfn),
+            synced: held[at].synced,
+        });
     }
     out
 }
@@ -380,6 +389,7 @@ pub fn resident_in(
             pfn,
             prot,
             attr,
+            synced: false,
         })
         .collect()
 }
@@ -411,15 +421,17 @@ pub fn resident_run(
     let end = end.min(entry.end());
     let mut addr = start.align_down(PAGE_SIZE);
     while addr < end && out.len() < limit {
-        if let Some(pfn) = held_within(object, entry.index_of(addr)) {
-            out.push(Resolved {
-                page: addr,
-                pfn,
-                prot,
-                attr: object.attr_of(entry.index_of(addr), pfn),
-            });
-        }
-        addr = VirtAddr::new(addr.get() + PAGE_SIZE);
+        let first = entry.index_of(addr);
+        let n = ((end.get() - addr.get()) / PAGE_SIZE).min(WINDOW as u64);
+        let held = held_within(object, first, n);
+        out.extend(held.iter().take(limit - out.len()).map(|p| Resolved {
+            page: addr + (p.index - first) * PAGE_SIZE,
+            pfn: p.pfn,
+            prot,
+            attr: object.attr_of(p.index, p.pfn),
+            synced: p.synced,
+        }));
+        addr = addr + n * PAGE_SIZE;
     }
     out
 }

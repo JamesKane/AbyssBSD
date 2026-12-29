@@ -1610,6 +1610,18 @@ fn icache_synced_bit_follows_the_contents() {
     assert!(!object.icache_synced(0, pfn[0]));
     object.set_icache_synced(0, pfn[0]);
     assert!(object.icache_synced(0, pfn[0]));
+    let synced = |o: &crate::object::Object, first| {
+        let all = o.resident_window(first, 2);
+        all.iter().map(|p| p.synced).collect::<Vec<_>>()
+    };
+    assert_eq!(synced(&object, 0), [true, false]);
+    object.set_icache_synced(1, pfn[1]);
+    assert_eq!(
+        synced(&shadow, 0),
+        [true, false],
+        "the file's, through a shadow"
+    );
+    object.forget_synced(1);
     assert!(!object.icache_synced(0, pfn[1]));
     // A wrong frame sets nothing.
     object.set_icache_synced(1, pfn[0]);

@@ -252,19 +252,13 @@ impl<V> RadixMap<V> {
     /// The keys in `range` with their values, in key order.
     pub fn range<R: RangeBounds<u64>>(&self, range: R) -> Range<'_, V> {
         let (from, end) = bounds(&range);
-        let mut r = Range {
-            stack: [const { None }; MAX_HEIGHT as usize],
-            depth: 0,
-            from,
+        Range {
+            root: self.root.as_deref(),
+            height: self.height,
+            at: from,
             end,
-        };
-        if let Some(root) = self.root.as_deref()
-            && covers(self.height, from)
-            && end.is_none_or(|e| from < e)
-        {
-            r.push(root, 0, self.height);
+            vals: &[],
         }
-        r
     }
 
     /// The keys in `range` with their values to change, in key order.
@@ -495,40 +489,57 @@ enum Frame<L, B> {
     Branch { slots: B, base: u64, level: u32 },
 }
 
-type LeafSlots<'a, V> = core::iter::Enumerate<core::slice::Iter<'a, Option<V>>>;
-type BranchSlots<'a, V> = core::iter::Enumerate<core::slice::Iter<'a, Option<Box<Node<V>>>>>;
 type LeafSlotsMut<'a, V> = core::iter::Enumerate<core::slice::IterMut<'a, Option<V>>>;
 type BranchSlotsMut<'a, V> = core::iter::Enumerate<core::slice::IterMut<'a, Option<Box<Node<V>>>>>;
 
-/// [`RadixMap::range`]'s iterator.
+/// [`RadixMap::range`]'s iterator: a place in the tree, found again from the
+/// root at each leaf. Small, as most ranges end in the leaf they begin in.
 pub struct Range<'a, V> {
-    stack: [Option<Frame<LeafSlots<'a, V>, BranchSlots<'a, V>>>; MAX_HEIGHT as usize],
-    depth: usize,
-    from: u64,
+    /// None once at the end.
+    root: Option<&'a Node<V>>,
+    height: u32,
+    /// The key looked for next, that of the first of `vals` if any is left.
+    at: u64,
     end: Option<u64>,
+    /// What is left of the leaf.
+    vals: &'a [Option<V>],
 }
 
 impl<'a, V> Range<'a, V> {
-    fn push(&mut self, node: &'a Node<V>, base: u64, level: u32) {
-        let skip = first_slot(self.from, base, level);
-        let frame = match node {
-            Node::Leaf { vals, .. } => {
-                let mut slots = vals.iter().enumerate();
-                if skip > 0 {
-                    slots.nth(skip - 1);
-                }
-                Frame::Leaf { slots, base }
+    /// Goes on in the leaf of the first key from `at` on, if there is one
+    /// before the end.
+    fn seek(&mut self) -> Option<()> {
+        'root: loop {
+            if self.end.is_some_and(|e| self.at >= e) || !covers(self.height, self.at) {
+                return None;
             }
-            Node::Branch { kids, .. } => {
-                let mut slots = kids.iter().enumerate();
-                if skip > 0 {
-                    slots.nth(skip - 1);
+            let mut node = self.root?;
+            let mut level = self.height;
+            loop {
+                match node {
+                    Node::Leaf { vals, .. } => {
+                        self.vals = &vals[digit(self.at, 1)..];
+                        return Some(());
+                    }
+                    Node::Branch { kids, .. } => {
+                        let from = digit(self.at, level);
+                        // The keys below this node differ in these bits.
+                        let below = u64::MAX >> (u64::BITS - BITS * level);
+                        let next = (from..).zip(&kids[from..]);
+                        let mut held = next.filter_map(|(i, k)| Some((i, k.as_deref()?)));
+                        let Some((i, kid)) = held.next() else {
+                            self.at = (self.at | below).checked_add(1)?;
+                            continue 'root;
+                        };
+                        if i != from {
+                            self.at = (self.at & !below) | (i as u64 * child_span(level));
+                        }
+                        node = kid;
+                        level -= 1;
+                    }
                 }
-                Frame::Branch { slots, base, level }
             }
-        };
-        self.stack[self.depth] = Some(frame);
-        self.depth += 1;
+        }
     }
 }
 
@@ -536,43 +547,28 @@ impl<'a, V> Iterator for Range<'a, V> {
     type Item = (u64, &'a V);
 
     fn next(&mut self) -> Option<Self::Item> {
-        while self.depth > 0 {
-            let child = match &mut self.stack[self.depth - 1] {
-                Some(Frame::Leaf { slots, base }) => match slots.next() {
-                    Some((i, Some(v))) => {
-                        let key = *base + i as u64;
-                        if self.end.is_some_and(|e| key >= e) {
-                            self.depth = 0;
-                            return None;
-                        }
-                        return Some((key, v));
+        self.root?;
+        loop {
+            while let Some((v, rest)) = self.vals.split_first() {
+                let key = self.at;
+                self.vals = rest;
+                match key.checked_add(1) {
+                    Some(next) => self.at = next,
+                    None => self.root = None,
+                }
+                if let Some(v) = v {
+                    if self.end.is_some_and(|e| key >= e) {
+                        self.root = None;
+                        return None;
                     }
-                    Some((_, None)) => continue,
-                    None => None,
-                },
-                Some(Frame::Branch { slots, base, level }) => match slots.next() {
-                    Some((i, Some(c))) => {
-                        let at = *base + i as u64 * child_span(*level);
-                        if self.end.is_some_and(|e| at >= e) {
-                            self.depth = 0;
-                            return None;
-                        }
-                        Some((&**c, at, *level - 1))
-                    }
-                    Some((_, None)) => continue,
-                    None => None,
-                },
-                None => None,
-            };
-            match child {
-                Some((c, at, level)) => self.push(c, at, level),
-                None => {
-                    self.depth -= 1;
-                    self.stack[self.depth] = None;
+                    return Some((key, v));
                 }
             }
+            if self.seek().is_none() {
+                self.root = None;
+                return None;
+            }
         }
-        None
     }
 }
 

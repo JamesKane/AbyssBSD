@@ -1998,6 +1998,20 @@ impl Page {
     }
 }
 
+/// The most pages [`Object::resident_window`] looks for at once.
+pub const WINDOW: usize = 512;
+
+/// A page that an object, or one below it, has in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InCore {
+    /// Its index in the object asked.
+    pub index: PageIndex,
+    /// The frame.
+    pub pfn: Pfn,
+    /// Instruction fetch sees it as it is ([`Object::icache_synced`]).
+    pub synced: bool,
+}
+
 struct Inner {
     pages: RadixMap<Page>,
     /// How many of `pages` are dirty.
@@ -3526,6 +3540,91 @@ impl Object {
             next = object.backing();
         }
         None
+    }
+
+    /// [`Self::resident_page`] of each page of `[first, first + n)`, `n` at
+    /// most [`WINDOW`], in index order and without those there are not: each
+    /// object of the chain is locked and walked once, not once for each page.
+    #[must_use]
+    pub fn resident_window(&self, first: PageIndex, n: usize) -> Vec<InCore> {
+        let n = n.min(WINDOW);
+        // Room made first: the locks are spin locks.
+        let mut out = Vec::with_capacity(n);
+        if let Some(d) = self.device {
+            out.extend((0..n as u64).filter_map(|i| {
+                let index = first.checked_add(i)?;
+                let pfn = Self::device_page(d, index).ok()?;
+                Some(InCore {
+                    index,
+                    pfn,
+                    synced: false,
+                })
+            }));
+            return out;
+        }
+        // The pages that some object has, in memory or not: those below are
+        // older.
+        let mut known = [0u64; WINDOW / 64];
+        let mut left = n;
+        let mut settle = |at: u64| {
+            #[expect(clippy::cast_possible_truncation, reason = "less than WINDOW")]
+            let at = at as usize;
+            let (word, bit) = (&mut known[at / 64], 1 << (at % 64));
+            let new = *word & bit == 0;
+            *word |= bit;
+            left -= usize::from(new);
+            (new, left)
+        };
+        let mut below: Option<Arc<Self>> = None;
+        let mut start = first;
+        let mut sorted = true;
+        loop {
+            let object = below.as_deref().unwrap_or(self);
+            let range = start..start.saturating_add(n as u64);
+            let own = out.len();
+            let mut to_find = n;
+            let next = {
+                let inner = object.inner.lock();
+                // As `icache_synced` has it.
+                let keeps =
+                    object.tracks_dirty() && object.writemappings.load(Ordering::Acquire) == 0;
+                for (i, p) in inner.pages.range(range.clone()) {
+                    let at = i - start;
+                    let (new, left) = settle(at);
+                    to_find = left;
+                    if new && !p.paging {
+                        out.push(InCore {
+                            index: first + at,
+                            pfn: p.pfn,
+                            synced: keeps && p.synced,
+                        });
+                    }
+                }
+                if !inner.swapped.is_empty() {
+                    for (i, _) in inner.swapped.range(range) {
+                        to_find = settle(i - start).1;
+                    }
+                }
+                inner
+                    .backing
+                    .as_ref()
+                    .filter(|_| to_find != 0)
+                    .map(|(b, off)| (Arc::clone(b), *off))
+            };
+            sorted &= own == 0 || own == out.len();
+            let Some((object, off)) = next else {
+                break;
+            };
+            let Some(at) = start.checked_add(off) else {
+                break;
+            };
+            start = at;
+            below = Some(object);
+        }
+        if !sorted {
+            out.sort_unstable_by_key(|p| p.index);
+        }
+        out
     }
 
     /// This object's page `index`: present, or (with `fill`) filled now if

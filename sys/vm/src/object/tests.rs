@@ -5,9 +5,11 @@
 
 extern crate std;
 
+use crate::object::WINDOW;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 
 use allocwatch::{Watched, refusing_past, watch};
 use std::sync::Mutex;
@@ -1039,6 +1041,55 @@ fn a_swapped_copy_survives_a_collapse() {
     assert_eq!(mem.swap.lock().unwrap().0.len(), 1);
     drop(top);
     assert_eq!(mem.swap.lock().unwrap().0.len(), 0);
+}
+
+/// The pages of a window are those looked up one by one, whichever object of
+/// the chain has them.
+#[test]
+fn a_window_finds_what_single_lookups_do() {
+    let mem = Memory::leak();
+    let _one = swap_space_for_test(mem);
+    let bottom = Object::process_anonymous(mem);
+    for i in [0, 3, 4, 8, 9, 70, 600, 700] {
+        bottom.page_for_write(i).unwrap();
+    }
+    let middle = Object::shadow(Arc::clone(&bottom), 3);
+    for i in [1, 2, 66, 530] {
+        middle.page_for_write(i).unwrap();
+    }
+    let top = Object::shadow(Arc::clone(&middle), 1);
+    top.page_for_write(4).unwrap();
+    let same = |o: &Object, first: u64, n: usize| {
+        let one_by_one: Vec<_> = (first..first + n.min(WINDOW) as u64)
+            .filter_map(|i| Some((i, o.resident_page(i)?)))
+            .collect();
+        let window: Vec<_> = o
+            .resident_window(first, n)
+            .iter()
+            .map(|p| (p.index, p.pfn))
+            .collect();
+        assert_eq!(window, one_by_one, "{n} from {first}");
+        window.len()
+    };
+    let all = |o: &Object| {
+        for (first, n) in [
+            (0, 0),
+            (0, 1),
+            (0, 8),
+            (1, 66),
+            (2, 64),
+            (90, 512),
+            (500, 900),
+        ] {
+            same(o, first, n);
+        }
+        same(o, 0, WINDOW)
+    };
+    assert_eq!((all(&top), all(&middle), all(&bottom)), (6, 7, 6));
+    // A copy on the swap device hides the page below it.
+    assert!(swap_out(mem, &middle) > 0);
+    all(&top);
+    assert!(top.resident_window(0, 2).is_empty());
 }
 
 /// A shadow's own copy of a page, out on the swap device, still hides the

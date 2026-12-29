@@ -384,6 +384,11 @@ pub struct Translation {
     pub attrs: Attrs,
 }
 
+/// The table [`PageTable::set_absent`] last put a leaf in, and the start of
+/// what it maps.
+#[derive(Debug, Default)]
+pub struct Near(Option<(u64, PhysAddr)>);
+
 impl Translation {
     /// Of one that [`PageTable::set_for`] replaced: whether a TLB may still
     /// hold it. Not if it was in a run, which was flushed as it came apart.
@@ -707,6 +712,49 @@ impl<F: Format> PageTable<F> {
             size,
             attrs: F::attrs(old, Level(1)),
         }))
+    }
+
+    /// [`Self::set_for`] where nothing is mapped yet; returns whether so.
+    /// There is nothing to flush then. `near` is of the last such call, and of
+    /// use while these tables stay locked: pages of one table cost one walk
+    /// (`pmap_enter_quick_locked`'s `mpte`).
+    pub fn set_absent(
+        &mut self,
+        mem: &mut impl Memory,
+        near: &mut Near,
+        va: VirtAddr,
+        pa: PhysAddr,
+        attrs: Attrs,
+        used: Used,
+    ) -> Result<bool, MapError> {
+        let small = PageSize::Size4K.bytes();
+        if !va.is_aligned(small) || !pa.is_aligned(small) {
+            return Err(MapError::Misaligned);
+        }
+        let start = va.get() & !(Level(2).span() - 1);
+        let table = match near.0 {
+            Some((at, table)) if at == start => table,
+            _ => {
+                if !F::is_canonical(va) {
+                    return Err(MapError::BadAddress(va));
+                }
+                // One larger leaf maps them all.
+                if matches!(self.leaf_at(mem, va), Some((_, _, l)) if l.0 > 1) {
+                    return Ok(false);
+                }
+                let table = self
+                    .leaf_table(mem, va, true)?
+                    .ok_or(MapError::OutOfMemory)?;
+                near.0 = Some((start, table));
+                table
+            }
+        };
+        let slot = &mut mem.frame(table)[Level(1).index(va)];
+        if F::is_valid(*slot) {
+            return Ok(false);
+        }
+        *slot = Self::small_leaf(pa, attrs, used);
+        Ok(true)
     }
 
     /// Marks the user leaf that maps `va` as written, if it is writable and
@@ -2429,6 +2477,38 @@ mod tests {
                 );
             }
             check(&mut mem, &pt, va);
+        }
+
+        #[test]
+        fn absent_pages_alone_are_set_and_one_walk_does_for_a_table() {
+            let mut mem = VecMemory::default();
+            let mut pt = PageTable::<Aarch64>::new(&mut mem, PageSize::Size2M).unwrap();
+            let user = Attrs {
+                user: true,
+                global: false,
+                ..Attrs::KERNEL_RO
+            };
+            let (va, pa) = (VirtAddr::new(0x3f_e000), PhysAddr::new(0x123_0000));
+            // A page there before, and a large mapping after.
+            pt.set(&mut mem, va + 0x1000, PhysAddr::new(0x9000), user)
+                .unwrap();
+            let large = VirtAddr::new(0x60_0000);
+            pt.map(&mut mem, large, PhysAddr::new(0x80_0000), 0x20_0000, user)
+                .unwrap();
+            let mut near = Near::default();
+            let mut set = |mem: &mut VecMemory, va: VirtAddr| {
+                pt.set_absent(mem, &mut near, va, pa, user, Used::Not)
+            };
+            let got = [0, 1, 2, 3, 2].map(|n| set(&mut mem, va + n * 4096));
+            assert_eq!(got, [Ok(true), Ok(false), Ok(true), Ok(true), Ok(false)]);
+            assert_eq!(set(&mut mem, large + 0x5000), Ok(false));
+            assert_eq!(set(&mut mem, va + 0x800), Err(MapError::Misaligned));
+            let at = |mem: &mut VecMemory, va| pt.translate(mem, va).map(|t| (t.pa.get(), t.size));
+            let small = |pa| Some((pa, PageSize::Size4K));
+            assert_eq!(at(&mut mem, va), small(0x123_0000));
+            assert_eq!(at(&mut mem, va + 0x1000), small(0x9000));
+            assert_eq!(at(&mut mem, va + 0x3000), small(0x123_0000));
+            assert_eq!(at(&mut mem, large), Some((0x80_0000, PageSize::Size2M)));
         }
 
         #[test]
