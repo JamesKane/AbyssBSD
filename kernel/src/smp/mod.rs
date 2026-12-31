@@ -250,11 +250,19 @@ enum Targets {
 /// interrupts enabled and no spin locks held: other initiators must be able
 /// to interrupt the wait.
 ///
-/// Where this CPU's flushes broadcast (aarch64), there is no call.
+/// Where this CPU's flushes broadcast (aarch64), there is no call, and
+/// nothing to stay on this CPU for (FreeBSD's `pmap_s1_invalidate_page`
+/// neither pins nor enters a critical section). The count a pin stores
+/// would also sit in the store buffer for the flush's first barrier to
+/// wait out.
 pub(crate) fn shootdown_kernel(va: VirtAddr, len: u64) {
+    if Mmu::BROADCASTS {
+        Mmu::flush_range(va, len);
+        return;
+    }
     let pinned = sched::preempt_disable();
     Mmu::flush_range(va, len);
-    if Mmu::BROADCASTS || sched::online_cpus() <= 1 {
+    if sched::online_cpus() <= 1 {
         return;
     }
     cross_call(&pinned, va, len, Targets::AllOthers);

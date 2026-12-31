@@ -254,6 +254,8 @@ Look for these first when a gap opens.
   allocation does otherwise. What only reads a word of the CPU's own (`hal::interrupt::active`, asked for each
   page and statistic) reads it unmasked, and checks an answer that a move to another CPU could have made
   wrong. x86_64 needs no mask for it, so its numbers do not show the mistake.
+- **A store just before a barrier.** arm64's `dsb ishst` waits for the stores before it. A preemption count
+  stored ahead of a broadcast TLB flush, which needs no pin there, cost 10 to 16 ns of its 320.
 - **A buffer sized for the worst case.** Exec read the first 64 KiB of every program, twice, to parse headers that
   fit in a page: 67k instructions and 60k cycles of clearing and copying in an exec of 300k cycles, and the L2 cache
   refilled behind it. Under QEMU it showed only as `memcpy` calls. Read what FreeBSD reads (a page), and more only
@@ -295,7 +297,8 @@ components pass on every core class but two of `p2`:
 | fs.tmpfs | 0.518 | 0.496 | 0.658 | 0.495 |
 | tcp | 0.452 | 0.445 | 0.487 | 0.468 |
 
-`tlb` is one broadcast flush (332 ns against 322), and `mtx` on the A520s a lock two or four CPUs contend for (51
+`tlb` is one broadcast flush: 332 ns against 322 in the table, 320 on the big cores and 324 against 329 on the
+little ones (one run each) since the flush no longer disables preemption first. `mtx` on the A520s is a lock two or four CPUs contend for (51
 against 32). Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
 `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and `proc.exec` 0.91. Slower inside
 passing components: loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2. `proc.exec` is level with stock on the A720s since exec reads
