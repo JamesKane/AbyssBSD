@@ -69,6 +69,10 @@ name = "addr"
 version = "0.0.0"
 
 [[package]]
+name = "adreno"
+version = "0.0.0"
+
+[[package]]
 name = "ahci"
 version = "0.0.0"
 dependencies = [
@@ -1626,6 +1630,10 @@ dependencies = [
  "sync",
  "sysctl",
 ]
+
+[[package]]
+name = "qcom-cmddb"
+version = "0.0.0"
 
 [[package]]
 name = "qcom-glink"

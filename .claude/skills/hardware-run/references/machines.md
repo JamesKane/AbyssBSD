@@ -58,7 +58,7 @@ lent back and forth with another project, which has partitions and boot entries 
 
 SC8280XP. Read `docs/hardware/radxa-dragon-q8b/lessons.md` first; booting is in its `firmware-acpi-boot.md` §6.
 
-- **Address:** 192.168.0.18 with the cable in `tcx0`, 192.168.0.22 in `tcx1` (2026-12-27; now `tcx0`):
+- **Address:** 192.168.0.6 with the cable in `tcx1` (2026-12-31; it was .18 in `tcx0` and .22 in `tcx1` on 2026-12-27):
   `ssh -o StrictHostKeyChecking=yes -o HostKeyAlias=192.168.0.22 -o UserKnownHostsFile=~/.ssh/known_hosts.abyss-stick-dragon
   root@ADDR`; the key is recorded under that address only. A newly written stick makes a new host key: compare it with the one printed on serial at its first boot.
 - **After moving the cable while it runs**, the old port keeps its address and the route, as on FreeBSD, and nothing
