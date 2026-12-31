@@ -998,10 +998,13 @@ pub(crate) fn cmd_ubench(mut args: Args) -> Result<()> {
             release: true,
             ktest: false,
         };
+        // More for the kernel's command line, a tunable for one, to compare
+        // two settings of the same kernel.
+        let more = std::env::var("ABYSS_UBENCH_CMDLINE").unwrap_or_default();
         let disk = image::build_with(
             arch,
             opts,
-            &format!("abyss.bench=p4 abyss.qemu_exit=1 {NO_ISOLATION}"),
+            &format!("abyss.bench=p4 abyss.qemu_exit=1 {NO_ISOLATION} {more}"),
             &[("usr/bench/ubench", bin.as_path())],
         )?;
         let mut all: BTreeMap<String, Vec<f64>> = BTreeMap::new();

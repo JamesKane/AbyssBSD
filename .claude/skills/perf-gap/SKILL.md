@@ -58,7 +58,8 @@ A profile of ours says where our time goes, not which of it FreeBSD does not spe
   0.1%, for a kernel of any date (done on arm64 only so far). `ABYSS_QEMU_EXTRA="-icount shift=0,sleep=off" cargo xtask ubench
   --arch aarch64` prints them as ns. For where they go: a detached worktree for each kernel (skill `worktree`), `ubench.c`'s
   `suite_p4` cut to the one benchmark, `-qmp unix:SOCK,server=on,wait=off` added to the variable, and
-  `scripts/count-insns.py`. It shows extra work, not cache, TLB or flush costs. Sampling the program
+  `scripts/count-insns.py`. It shows extra work, not cache, TLB or flush costs. Two settings of one kernel need no
+  worktree: `ABYSS_UBENCH_CMDLINE="vm.pmap.superpages_enabled=0"` adds to the kernel's command line. Sampling the program
   counter over QMP does not do: samples bunch where interrupts are unmasked.
 
 Traps in a profile:

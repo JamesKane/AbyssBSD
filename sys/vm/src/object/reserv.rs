@@ -533,7 +533,43 @@ pub fn reclaim(ops: &dyn PageOps, want: u64) -> u64 {
 
 /// The blocks one object has reserved, by the object index each starts at.
 /// One may be gone from the table since, freed or broken.
-pub(super) type Blocks = BTreeMap<u64, Pfn>;
+pub(super) struct Blocks {
+    all: BTreeMap<u64, Pfn>,
+    /// The one found last, if still there. Faults come in rows, so most
+    /// claims are from it, with no search (FreeBSD finds a reservation from
+    /// the page before or after the new one, with none either).
+    last: Option<(u64, Pfn)>,
+}
+
+impl Blocks {
+    pub(super) const fn new() -> Self {
+        Self {
+            all: BTreeMap::new(),
+            last: None,
+        }
+    }
+
+    fn get(&mut self, base: u64) -> Option<Pfn> {
+        if let Some((_, first)) = self.last.filter(|&(b, _)| b == base) {
+            return Some(first);
+        }
+        let first = *self.all.get(&base)?;
+        self.last = Some((base, first));
+        Some(first)
+    }
+
+    fn insert(&mut self, base: u64, first: Pfn) {
+        self.all.insert(base, first);
+        self.last = Some((base, first));
+    }
+
+    fn remove(&mut self, base: u64) {
+        self.all.remove(&base);
+        if self.last.is_some_and(|(b, _)| b == base) {
+            self.last = None;
+        }
+    }
+}
 
 /// The object indices of the reservation that starts at `base`, which may be
 /// before index 0 ([`Object::reservation_at`]).
@@ -651,11 +687,11 @@ impl Object {
     /// not all give back (pages moved to another object, say), as it goes.
     pub(super) fn break_reservations(&mut self) {
         let owner = self.owner();
-        let blocks: Blocks = core::mem::take(&mut self.inner.get_mut().reserved);
+        let blocks = core::mem::replace(&mut self.inner.get_mut().reserved, Blocks::new());
         let Some(table) = self.pages_ops.reservations() else {
             return;
         };
-        for first in blocks.into_values() {
+        for first in blocks.all.into_values() {
             let Some(place) = table.place(first) else {
                 continue;
             };
@@ -675,12 +711,12 @@ impl super::Inner {
     /// `None` if it has none there (one gone since is forgotten), else the
     /// frame, unless it is claimed already.
     fn claim_in(&mut self, table: &Table, owner: u64, base: u64, at: u64) -> Option<Option<Pfn>> {
-        let first = *self.reserved.get(&base)?;
+        let first = self.reserved.get(base)?;
         match table.claim(first, owner, base, at) {
             Claim::Got(pfn) => Some(Some(pfn)),
             Claim::Taken => Some(None),
             Claim::Gone => {
-                self.reserved.remove(&base);
+                self.reserved.remove(base);
                 None
             }
         }
