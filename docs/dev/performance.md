@@ -264,6 +264,10 @@ Look for these first when a gap opens.
   fit in a page: 67k instructions and 60k cycles of clearing and copying in an exec of 300k cycles, and the L2 cache
   refilled behind it. Under QEMU it showed only as `memcpy` calls. Read what FreeBSD reads (a page), and more only
   when the headers point further.
+- **A busy thread left on a slow core.** Placing a thread on the fastest idle CPU when it wakes does nothing for one
+  that never sleeps. Over the A720s and A520s together, one `iperf3` stream ran at the A520s' rate in three runs of
+  five. FreeBSD's `hmp` scheduler moves a busy thread up from its clock tick; so does ours now. A result that falls on
+  two levels, one of them a slower core class's, is this.
 - **Stale server builds.** After checking out an older revision (a bisect), touch the tree's files
   before the next `--remote` run: rsync keeps their times, and cargo then builds a mixture.
 
@@ -321,7 +325,8 @@ four CPUs contend for, is 27.9 against 32.3 ns with two and 27.7 against 30.6 wi
 stock on the A720s (1.02 on the big cores, 1.03 on the mid ones) and 0.75 on the A520s. Large mappings cost here
 more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`, kernel `a448976c`,
 `2026-12-28-a448976c.txt`), `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and
-`proc.exec` 0.91. Slower inside passing components: loopback `tcp.lo.s4` 1.03 to 1.32 by class, `tcp.connect.lo`
-1.08 to 1.12 on the A720s, and over all cores `tcp.rr.lo.p50` 1.22 and `tcp.lo.s1`, whose runs fall on two levels
-(about 170 and 760 ns against 359); `thr.mutex.pshared.t8` 1.29 on the big cores and 1.48 on the mid ones, on two
-levels as well (112 and 167 ns); on the A520s `open_close` 1.34 on tmpfs and 1.16 on UFS, and `sx.wr.t2` 1.27.
+`proc.exec` 0.91. Slower inside passing components: loopback `tcp.lo.s4` 1.03 to 1.13 on one core class,
+`tcp.connect.lo` 1.08 to 1.12 on the A720s, and over all cores `tcp.rr.lo.p50` 1.22. The table's kernel left a busy
+thread on an A520 while an A720 idled; since busy threads move up, over all cores `tcp.lo.s4` is 0.95 and `tcp.lo.s1`
+0.64, for 1.32 and 1.75 (one run). `thr.mutex.pshared.t8` is 1.29 on the big cores and 1.48 on the mid ones, its runs on
+two levels (112 and 167 ns); on the A520s `open_close` 1.34 on tmpfs and 1.16 on UFS, and `sx.wr.t2` 1.27.

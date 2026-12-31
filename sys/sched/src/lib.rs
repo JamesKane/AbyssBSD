@@ -374,6 +374,16 @@ pub fn stat_tick(user: bool) -> TickState {
         TickState::System
     };
     inner.pct.update(hz_now(), true);
+    // A busy thread on a slower CPU while a faster one idles is placed
+    // again at its next switch, which is asked for now.
+    if !inner.pick_cpu
+        && inner.bound.is_none()
+        && inner.pct.at_least(BUSY_PCT)
+        && faster_idle(this_cpu(), inner.allowed)
+    {
+        inner.pick_cpu = true;
+        this_cpu().request_resched();
+    }
     drop(inner);
     let i = match state {
         TickState::User => 0,
@@ -382,6 +392,34 @@ pub fn stat_tick(user: bool) -> TickState {
     };
     t.stat_ticks[i].fetch_add(1, Ordering::Relaxed);
     state
+}
+
+/// The CPU share from which a thread is busy enough to be moved to a
+/// faster CPU (`kern.sched.ule.hmp_busy_pct`).
+const BUSY_PCT: u64 = 25;
+/// How much faster, in percent, a CPU must be to be worth a thread's warm
+/// cache (`kern.sched.ule.hmp_faster_pct`).
+const FASTER_PCT: u32 = 25;
+
+/// Whether a CPU of `allowed` idles that is at least [`FASTER_PCT`] faster
+/// than `c`. Only whether there is one: [`choose_cpu`] picks it.
+///
+/// Behavior reference: the capacity-aware `sched_ule.c` of the FreeBSD the
+/// Orange Pi 6 Plus is measured against (`sched_hmp_misfit`, checked from
+/// `sched_clock`), which looks at no more than eight faster CPUs a tick.
+fn faster_idle(c: &PerCpu, allowed: u64) -> bool {
+    let own = u32::from(c.capacity.load(Ordering::Relaxed));
+    // Nothing is that much faster than the fastest CPUs.
+    if own * (100 + FASTER_PCT) > 1024 * 100 {
+        return false;
+    }
+    (0..online_cpus()).any(|i| {
+        cpu(CpuId(u32::try_from(i).unwrap_or(0))).is_some_and(|o| {
+            in_mask(allowed, o.id)
+                && u32::from(o.capacity.load(Ordering::Relaxed)) * 100 >= own * (100 + FASTER_PCT)
+                && o.load_hint() == 0
+        })
+    })
 }
 
 /// Time-sharing accounting for `ev` (see [`thread::Event`]).
@@ -1616,7 +1654,9 @@ pub(crate) fn switch_away() {
     // A running thread that may not run here goes elsewhere instead of back
     // on this CPU's queue: it is woken once it is off this CPU
     // (`finish_switch`).
-    let moving = state == State::Running && !cur.idle && !inner.may_run(c.id);
+    // So does one the clock found busy here while a faster CPU idled.
+    let pick = core::mem::take(&mut inner.pick_cpu) && inner.bound.is_none();
+    let moving = state == State::Running && !cur.idle && (pick || !inner.may_run(c.id));
     if moving {
         inner.state = State::Sleeping;
     } else if state == State::Running {

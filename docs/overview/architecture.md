@@ -293,7 +293,9 @@ FreeBSD's Mach-derived design, adapted to Rust ownership. Details, including rec
 ### 5.3 Scheduling
 
 - One run queue per CPU, 64 FIFO levels with a bitmap. Idle CPUs steal from the busiest that has two threads or more. A woken
-  thread goes to its last CPU or the least loaded, preferring higher capacity.
+  thread goes to its last CPU or the least loaded, preferring higher capacity. A thread that has used a quarter of a
+  CPU or more, on a CPU while one at least a quarter faster idles, is placed again at its next switch: the statistics
+  clock looks (the `hmp` scheduler of the Orange Pi's FreeBSD does the same from `sched_clock`).
 - A thread runs only on the CPUs of its set (`cpuset(2)`): waking, stealing and switching all look at its mask, and a
   change moves a thread that is queued or running outside it. The kernel's own binding to one CPU goes before the mask.
 - Priorities below 120 are fixed (interrupt, real-time, kernel). Time-sharing threads, from 120 up,

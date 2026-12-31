@@ -81,6 +81,12 @@ impl PctCpu {
         self.ltick.saturating_sub(self.ftick).max(1)
     }
 
+    /// Whether the thread ran for at least `pct` percent of the window, as
+    /// of the last update.
+    pub(crate) fn at_least(&self, pct: u64) -> bool {
+        self.ticks * 100 >= (pct * self.length()) << TICK_SHIFT
+    }
+
     /// The share as `ki_pctcpu` holds it (a fraction of [`FSCALE`]), as of
     /// the last update.
     pub(crate) fn fraction(&self) -> u32 {
@@ -115,6 +121,18 @@ mod tests {
         // Asleep past the window: nothing.
         hog.update(t + 20 * HZ, false);
         assert_eq!(hog.fraction(), 0);
+    }
+
+    #[test]
+    fn a_share_is_compared_with_a_percentage() {
+        let mut p = PctCpu::new(0);
+        assert!(!p.at_least(25));
+        let mut t = 0;
+        for i in 0..40_000 {
+            t += 1;
+            p.update(t, i % 2 == 0);
+        }
+        assert!(p.at_least(25) && p.at_least(45) && !p.at_least(55));
     }
 
     #[test]

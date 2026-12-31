@@ -94,6 +94,10 @@ pub(crate) struct Inner {
     pub(crate) bound: Option<CpuId>,
     /// The CPUs it may run on, one bit each (`td_cpuset`'s mask).
     pub(crate) allowed: u64,
+    /// Set by the clock when this thread is busy on a CPU while a faster one
+    /// idles: at its next switch it is placed again (FreeBSD's
+    /// `TDF_PICKCPU`).
+    pub(crate) pick_cpu: bool,
     /// When the thread last went on a CPU, in platform time.
     pub(crate) since: u64,
     /// Time-sharing state, for threads in the time-sharing range.
@@ -599,6 +603,7 @@ impl Thread {
                 cpu,
                 bound: None,
                 allowed: u64::MAX,
+                pick_cpu: false,
                 since: 0,
                 ts: (priority >= Priority::TIMESHARE && priority < Priority::IDLE)
                     .then(|| crate::ts::Usage::new(priority.get() - Priority::TIMESHARE.get(), 0)),
