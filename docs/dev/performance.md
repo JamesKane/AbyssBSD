@@ -284,27 +284,44 @@ Raw reports are in `tests/perf/x870e/results/`. These suites ran
 
 The closest gate is `kbuild` (its two confidence intervals reach 1.021 and 1.022).
 
-Orange Pi 6 Plus, kernel `4f75b79d` against the recorded FreeBSD 16.0-CURRENT runs (§6.3), 3 runs a side,
-not the 10 of §3 (`tests/perf/board/results/2026-12-28-4f75b79d.txt`); `page`, `tlb`, `mtx`, `malloc`, `proc`
-and `vm` are of kernel `a448976c` (`2026-12-28-a448976c.txt`), whose `p2` was not run over all cores. All
-components pass on every core class but two of `p2`:
+Orange Pi 6 Plus, kernel `5cb9c994` against the recorded FreeBSD 16.0-CURRENT runs (§6.3), 5 runs against 3,
+not the 10 of §3 (`tests/perf/board/results/2026-12-31-5cb9c994.txt`). Every component passes on every core class:
 
 | Component | big | mid | little | all |
 |---|---|---|---|---|
-| page | 0.256 | 0.251 | 0.347 | |
-| tlb | **1.031** | **1.035** | **1.037** | |
-| mtx | 0.488 | 0.707 | **1.252** | |
-| malloc | 0.354 | 0.354 | 0.518 | |
-| proc | 0.917 | 0.955 | 0.837 | 0.966 |
-| vm | 0.675 | 0.679 | 0.578 | 0.664 |
-| fs.ufs | 0.504 | 0.508 | 0.563 | 0.513 |
-| fs.tmpfs | 0.518 | 0.496 | 0.658 | 0.495 |
-| tcp | 0.452 | 0.445 | 0.487 | 0.468 |
+| callout | 0.461 | 0.162 | 0.269 | 0.178 |
+| ctxsw | 0.924 | 0.877 | 0.728 | 0.835 |
+| event | 0.537 | 0.582 | 0.568 | 0.531 |
+| exec | 0.802 | 0.781 | 0.727 | 0.786 |
+| fs.tmpfs | 0.500 | 0.478 | 0.638 | 0.476 |
+| fs.ufs | 0.490 | 0.491 | 0.562 | 0.497 |
+| io | 0.247 | 0.246 | 0.357 | 0.246 |
+| ipi | 0.718 | 0.747 | 0.626 | 0.738 |
+| malloc | 0.352 | 0.353 | 0.519 | 0.353 |
+| mtx | 0.481 | 0.645 | 0.866 | 0.699 |
+| page | 0.260 | 0.249 | 0.352 | 0.250 |
+| pipe | 0.736 | 0.689 | 0.684 | 0.402 |
+| proc | 0.842 | 0.883 | 0.760 | 0.874 |
+| pty | 0.698 | 0.712 | 0.800 | 0.809 |
+| rw | 0.499 | 0.524 | 0.565 | 0.533 |
+| sendfile | 0.423 | 0.377 | 0.843 | 0.373 |
+| sig | 0.964 | 0.963 | 0.602 | 0.963 |
+| sx | 0.495 | 0.519 | 0.561 | 0.526 |
+| syscall | 0.570 | 0.572 | 0.723 | 0.572 |
+| tcp | 0.432 | 0.423 | 0.473 | 0.475 |
+| thr | 0.600 | 0.594 | 0.581 | 0.591 |
+| tlb | 0.997 | 0.991 | 0.986 | 0.991 |
+| udp | 0.376 | 0.373 | 0.528 | 0.385 |
+| unix | 0.393 | 0.381 | 0.564 | 0.551 |
+| vm | 0.670 | 0.669 | 0.452 | 0.658 |
+| wakeup | 0.565 | 0.927 | 0.841 | 0.938 |
 
-`tlb` is one broadcast flush: 332 ns against 322 in the table, 320 on the big cores and 324 against 329 on the
-little ones (one run each) since the flush no longer disables preemption first. `mtx` on the A520s was a lock two or
-four CPUs contend for (51 against 32 ns); since the spinning look at a lock's owner is one read of a table, it is 27.0
-against 32.3 with two and 27.6 against 30.6 with four (one run), the component 0.86. Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
-`vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and `proc.exec` 0.91. Slower inside
-passing components: loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2. `proc.exec` is level with stock on the A720s since exec reads
-one page of the program instead of 64 KiB: 1.01 and 1.00, and 0.71 on the A520s (one run; the table's `proc` row is from before).
+The closest is `tlb`, one broadcast flush: 321 ns against 322 on the big cores. `mtx` on the A520s, a lock two or
+four CPUs contend for, is 27.9 against 32.3 ns with two and 27.7 against 30.6 with four. `proc.exec` is level with
+stock on the A720s (1.02 on the big cores, 1.03 on the mid ones) and 0.75 on the A520s. Large mappings cost here
+more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`, kernel `a448976c`,
+`2026-12-28-a448976c.txt`), `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and
+`proc.exec` 0.91. Slower inside passing components: loopback `tcp.lo.s4` 1.03 to 1.32 by class, `tcp.connect.lo`
+1.08 to 1.12 on the A720s, and over all cores `tcp.rr.lo.p50` 1.22 and `tcp.lo.s1`, whose runs fall on two levels
+(about 170 and 760 ns against 359); `thr.mutex.pshared.t8` 1.29 on the big cores and 1.48 on the mid ones, on two
+levels as well (112 and 167 ns); on the A520s `open_close` 1.34 on tmpfs and 1.16 on UFS, and `sx.wr.t2` 1.27.
