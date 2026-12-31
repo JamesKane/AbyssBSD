@@ -83,16 +83,10 @@ impl MutexCore {
         let max_backoff = super::max_backoff();
         let mut backoff = 1;
         loop {
-            let running = {
-                let _owners = crate::thread::OwnersSection::enter();
-                let word = self.owner.load(Ordering::Relaxed);
-                let owner: *const Thread = ptr::with_exposed_provenance(word & !CONTESTED);
-                // SAFETY: the owner was alive when the word was read, in
-                // this section; if it has released and exited since, its
-                // memory waits for the section's end (`OWNERS`). The
-                // answer only steers spinning.
-                (word != 0).then(|| unsafe { (*owner).on_cpu.load(Ordering::Relaxed) })
-            };
+            // By the owner's address alone (`running`): nothing of the
+            // thread is read, as it may have released and exited since.
+            let word = self.owner.load(Ordering::Relaxed);
+            let running = (word != 0).then(|| crate::running::is(word & !CONTESTED));
             let Some(running) = running else {
                 // Contended (the fast path lost): `hal::atomic::cas`.
                 if hal::atomic::cas(&self.owner, 0, me_word).is_ok() {

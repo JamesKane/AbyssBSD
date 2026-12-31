@@ -144,7 +144,6 @@ impl RwCore {
     /// sleeping does not cost a wakeup per handoff, many as one that is
     /// not.
     fn writer_running(&self, unset: &mut u32) -> bool {
-        let _owners = crate::thread::OwnersSection::enter();
         let w = self.word.load(Ordering::Relaxed);
         if w & WRITER == 0 {
             // Released since the caller looked: try again at once.
@@ -156,11 +155,9 @@ impl RwCore {
             return *unset <= OWNER_UNSET_LOOKS;
         }
         *unset = 0;
-        // SAFETY: the writer was alive when the word was read, in this
-        // section; if it has released and exited since, its memory waits
-        // for the section's end (`OWNERS`). The answer only steers
-        // spinning.
-        unsafe { (*owner).on_cpu.load(Ordering::Relaxed) }
+        // By the writer's address alone (`running`): nothing of the thread
+        // is read, as it may have released and exited since.
+        crate::running::is(owner.addr())
     }
 
     #[inline]

@@ -375,14 +375,14 @@ None is known to be a memory error that current code can reach unless stated.
   access to the value. With the contested bit set under the waiter lock, the owner cannot release
   (its unlock needs that lock), so it is alive. Mutexes on a thread's contested list are held by
   it, so alive.
-- A thread may be freed once it unlocks and exits, so an owner read from a lock word is dereferenced only inside a section of the `OWNERS` epoch, with interrupts masked (`OwnersSection`); `Thread`'s drop waits for every section. `propagate` runs in one and reads the next owner while it holds the blocked thread's lock.
+- A thread may be freed once it unlocks and exits, so an owner read from a lock word is dereferenced only inside a section of the `OWNERS` epoch, with interrupts masked (`OwnersSection`); `Thread`'s drop waits for every section. `propagate` runs in one and reads the next owner while it holds the blocked thread's lock. The spinning look at whether the owner runs dereferences nothing: it asks `sched::running` by the address.
 
 ### sys/sched/src/lock/rw.rs
 - A read guard exists only while the word counts its hold with no writer bit; a
   write guard only while the writer bit is set by its thread; `Sync` needs `T: Send + Sync`,
   `Send` needs `T: Send`; guards are neither.
 - A reader that finds the count's top bit set gives its count back and panics, so the 16-bit count never carries into the owner field.
-- `writer_running` loads the word again inside an `OWNERS` section and dereferences only the owner named by that load.
+- `writer_running` loads the word again and asks `sched::running` by the owner's address; it dereferences nothing.
 - The word drops the address's low four bits: `Thread` is 16-aligned, which a constant assertion in the file checks.
 - `is_write_mine` reads the owner word only.
 

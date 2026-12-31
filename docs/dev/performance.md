@@ -254,6 +254,10 @@ Look for these first when a gap opens.
   allocation does otherwise. What only reads a word of the CPU's own (`hal::interrupt::active`, asked for each
   page and statistic) reads it unmasked, and checks an answer that a move to another CPU could have made
   wrong. x86_64 needs no mask for it, so its numbers do not show the mistake.
+- **A guarded look where FreeBSD reads.** A thread spinning on a held mutex asks whether the owner runs. FreeBSD reads
+  the owner's thread structure, which is never freed; ours entered an epoch section with interrupts masked for
+  each look, and on the A520s two threads then got 46% of one thread's throughput. The answer now comes from a
+  table by the thread's address (`sched::running`).
 - **A store just before a barrier.** arm64's `dsb ishst` waits for the stores before it. A preemption count
   stored ahead of a broadcast TLB flush, which needs no pin there, cost 10 to 16 ns of its 320.
 - **A buffer sized for the worst case.** Exec read the first 64 KiB of every program, twice, to parse headers that
@@ -298,8 +302,9 @@ components pass on every core class but two of `p2`:
 | tcp | 0.452 | 0.445 | 0.487 | 0.468 |
 
 `tlb` is one broadcast flush: 332 ns against 322 in the table, 320 on the big cores and 324 against 329 on the
-little ones (one run each) since the flush no longer disables preemption first. `mtx` on the A520s is a lock two or four CPUs contend for (51
-against 32). Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
+little ones (one run each) since the flush no longer disables preemption first. `mtx` on the A520s was a lock two or
+four CPUs contend for (51 against 32 ns); since the spinning look at a lock's owner is one read of a table, it is 27.0
+against 32.3 with two and 27.6 against 30.6 with four (one run), the component 0.86. Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
 `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and `proc.exec` 0.91. Slower inside
 passing components: loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2. `proc.exec` is level with stock on the A720s since exec reads
 one page of the program instead of 64 KiB: 1.01 and 1.00, and 0.71 on the A520s (one run; the table's `proc` row is from before).

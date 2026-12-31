@@ -38,6 +38,7 @@ mod fpu;
 mod list;
 pub mod lock;
 pub mod pctcpu;
+mod running;
 mod runq;
 mod thread;
 mod ts;
@@ -629,6 +630,7 @@ fn adopt_running(pcpu: &PerCpu, t: Arc<Thread>) {
             .store(inner.priority.get(), Ordering::Relaxed);
     }
     t.on_cpu.store(true, Ordering::Relaxed);
+    running::enter(&t);
     set_current(pcpu, Arc::into_raw(t));
 }
 
@@ -1664,6 +1666,7 @@ pub(crate) fn switch_away() {
         hal::spin_hint();
     }
     next.on_cpu.store(true, Ordering::Relaxed);
+    running::enter(&next);
     {
         let mut inner = next.inner.lock();
         inner.state = State::Running;
@@ -1799,6 +1802,7 @@ fn finish_switch() {
     // Release: everything the outgoing thread did, and its saved context,
     // is visible to the next CPU that resumes it. The thread is that CPU's
     // from here on: its state is not looked at again.
+    running::leave(prev_thread);
     prev_thread.on_cpu.store(false, Ordering::Release);
     match outgoing {
         Outgoing::Queued => {}

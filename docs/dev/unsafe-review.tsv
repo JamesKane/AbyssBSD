@@ -280,8 +280,8 @@ sys/sched/src/lib.rs	46a8cba94f7cf490	38	becc92ef+	review agent (Claude Opus 5.6
 sys/sched/src/list.rs	5c5c872a0bac04f9	8	070d1b50+	self-review by Claude Opus 5.6 (solo, not independent): the panic loses its counters
 sys/sched/src/lock/contention.rs	7d4a01ec0edc320c	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/lock/mod.rs	3999bbf2af21b00f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-sys/sched/src/lock/mutex.rs	d7eb375ad01dfee5	9	d2842718+	third review agent (Claude Fable 5.2); the fixes for its findings by the lead, tested, unreviewed
-sys/sched/src/lock/rw.rs	f2e571d478617d20	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/sched/src/lock/mutex.rs	a82295e2087fc393	8	ab41970b+	the change's author (Claude Fable 5.2), reading: two dereferences removed, none added; tested
+sys/sched/src/lock/rw.rs	60c5e750359041b6	5	ab41970b+	the change's author (Claude Fable 5.2), reading: two dereferences removed, none added; tested
 sys/sched/src/lock/witness.rs	b1db8f5b56878010	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/runq.rs	232c7e39fb1bb2d1	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sched/src/thread.rs	d1e1d3f5b2fb5587	16	80e61b08+	review agent (Claude Sonnet 5.5), reading only
