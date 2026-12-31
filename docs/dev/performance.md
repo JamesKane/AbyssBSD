@@ -268,6 +268,16 @@ Look for these first when a gap opens.
   that never sleeps. Over the A720s and A520s together, one `iperf3` stream ran at the A520s' rate in three runs of
   five. FreeBSD's `hmp` scheduler moves a busy thread up from its clock tick; so does ours now. A result that falls on
   two levels, one of them a slower core class's, is this.
+- **A path too long for the A520's instruction cache.** One byte sent through IP output to loopback takes 10 to
+  14 µs on an A520 and 1.3 to 1.7 µs on an A720; a pipe write that wakes a reader takes 2.6 and 1.2. Nothing in the
+  path stands out in a profile: every function is slow, the first user instructions after the call are too, and 16 KiB
+  more of user code between the calls adds 6 µs to each. Stock's path is no shorter. Time such a path on the A520s by
+  its parts (`wcost` and `lcold` in `tests/perf/board/probes`) before looking for a lock or a flush.
+- **A peer that never sleeps.** Between a client on an A720 and an echo on an A520, `tcp.rr.lo` is the echo's own
+  time. Stock's echo finds the next byte waiting when it comes back to `read`, and never sleeps; ours, which has less
+  left to do after it queues its answer, is back sooner, sleeps, and pays for the wake-up: 35 µs against 29, with each
+  side's CPU time the same or less. An echo that polls takes 25 µs on ours. Count each side's voluntary switches
+  (`getrusage`; `rrprobe` there prints them) before reading a round trip as path cost.
 - **Stale server builds.** After checking out an older revision (a bisect), touch the tree's files
   before the next `--remote` run: rsync keeps their times, and cargo then builds a mixture.
 
@@ -326,7 +336,8 @@ stock on the A720s (1.02 on the big cores, 1.03 on the mid ones) and 0.75 on the
 more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`, kernel `a448976c`,
 `2026-12-28-a448976c.txt`), `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and
 `proc.exec` 0.91. Slower inside passing components: loopback `tcp.lo.s4` 1.03 to 1.13 on one core class,
-`tcp.connect.lo` 1.08 to 1.12 on the A720s, and over all cores `tcp.rr.lo.p50` 1.22. The table's kernel left a busy
+`tcp.connect.lo` 1.08 to 1.12 on the A720s, and over all cores `tcp.rr.lo.p50` 1.22, where our echo on an A520 sleeps between round trips and stock's does
+not (§8). The table's kernel left a busy
 thread on an A520 while an A720 idled; since busy threads move up, over all cores `tcp.lo.s4` is 0.95 and `tcp.lo.s1`
 0.64, for 1.32 and 1.75 (one run). `thr.mutex.pshared.t8` is 1.29 on the big cores and 1.48 on the mid ones, its runs on
 two levels (112 and 167 ns); on the A520s `open_close` 1.34 on tmpfs and 1.16 on UFS, and `sx.wr.t2` 1.27.
