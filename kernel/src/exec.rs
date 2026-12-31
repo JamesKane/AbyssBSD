@@ -664,20 +664,38 @@ pub(crate) fn parse_script(head: &[u8]) -> Result<Option<Script>, Errno> {
     }))
 }
 
-/// [`parse_script`] on `file`'s first bytes.
+/// [`parse_script`] on `file`'s first page (FreeBSD's `MAXSHELLCMDLEN`).
 pub(crate) fn script(s: &Sleepable, file: &vfs::Vnode) -> Result<Option<Script>, Errno> {
-    parse_script(&read_head(s, file)?)
+    parse_script(&read_start(s, file, HEAD_FIRST)?)
 }
 
 /// The start of `file`, where the headers, program headers, branding
 /// notes, and interpreter path sit (the memory disk's files are there
-/// already).
+/// already). As FreeBSD, the first page, and more only for a file whose
+/// headers point past it (`exec_map_first_page`, then `vn_rdwr` for the
+/// notes and the interpreter): reading [`HEAD_MAX`] each time cost every
+/// exec two 64 KiB buffers cleared and filled.
 fn read_head(s: &Sleepable, file: &vfs::Vnode) -> Result<Cow<'static, [u8]>, Errno> {
+    let first = read_start(s, file, HEAD_FIRST)?;
+    if first.len() < HEAD_FIRST {
+        return Ok(first);
+    }
+    let want = Elf::head_extent(&first).map_or(HEAD_MAX, |e| {
+        usize::try_from(e).map_or(HEAD_MAX, |e| e.min(HEAD_MAX))
+    });
+    if want <= first.len() {
+        return Ok(first);
+    }
+    read_start(s, file, want)
+}
+
+/// The first `max` bytes of `file`, or all of it if it is shorter.
+fn read_start(s: &Sleepable, file: &vfs::Vnode, max: usize) -> Result<Cow<'static, [u8]>, Errno> {
     if let Some(d) = file.resident(s) {
         return Ok(Cow::Borrowed(d));
     }
     let size = usize::try_from(file.size(s)?).unwrap_or(usize::MAX);
-    let len = size.min(HEAD_MAX);
+    let len = size.min(max);
     let mut buf = Vec::new();
     buf.try_reserve_exact(len).map_err(|_| Errno::ENOMEM)?;
     buf.resize(len, 0u8);
@@ -890,6 +908,8 @@ fn enforce_limits(elf: &Elf<'_>, rbase: u64, limits: &Limits) -> Result<(u64, u6
 /// page, then whatever the headers point at): everything it needs lies
 /// in the first pages of any executable the base system has.
 const HEAD_MAX: usize = 64 * 1024;
+/// What it reads first: a page, which holds them in nearly every one.
+const HEAD_FIRST: usize = 4096;
 
 /// Maps one `PT_LOAD` segment, `rbase` above where it was linked.
 fn map_segment(

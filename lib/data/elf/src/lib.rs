@@ -132,6 +132,23 @@ impl<'a> Elf<'a> {
         Self::parse_with(head, false)
     }
 
+    /// How much of the file, from its start, loading reads: through the
+    /// program header table, the notes and the interpreter's path, given
+    /// the file's first bytes. `None` if `head` is not an ELF head holding
+    /// the whole table, so that only more of the file can tell.
+    #[must_use]
+    pub fn head_extent(head: &[u8]) -> Option<u64> {
+        let elf = Elf::parse_head(head).ok()?;
+        let mut end = (elf.phoff + elf.phnum * PHDR_SIZE) as u64;
+        for seg in elf.segments() {
+            let seg = seg.ok()?;
+            if matches!(seg.kind, SegmentKind::Note | SegmentKind::Interp) {
+                end = end.max(seg.offset.checked_add(seg.file_size)?);
+            }
+        }
+        Some(end)
+    }
+
     fn parse_with(data: &'a [u8], sections: bool) -> Result<Self, Error> {
         if read::<4>(data, 0)? != *b"\x7fELF" {
             return Err(Error::BadMagic);

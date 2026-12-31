@@ -245,6 +245,39 @@ fn rejects_garbage() {
 /// tag (name "FreeBSD", type 1, the 32-bit `__FreeBSD_version`) and a
 /// second note after it.
 #[test]
+fn the_extent_of_a_head_reaches_its_notes_and_interpreter() {
+    let mut b = vec![0u8; 0x200];
+    put(&mut b, 0, b"\x7fELF\x02\x01\x01\x09");
+    put(&mut b, 16, &2u16.to_le_bytes()); // ET_EXEC
+    put(&mut b, 18, &62u16.to_le_bytes());
+    put(&mut b, 20, &1u32.to_le_bytes());
+    put(&mut b, 32, &64u64.to_le_bytes());
+    put(&mut b, 54, &56u16.to_le_bytes());
+    put(&mut b, 56, &3u16.to_le_bytes());
+    let ph = |b: &mut Vec<u8>, n: usize, kind: u32, off: u64, size: u64| {
+        put(b, 64 + n * 56, &kind.to_le_bytes());
+        put(b, 64 + n * 56 + 8, &off.to_le_bytes());
+        put(b, 64 + n * 56 + 32, &size.to_le_bytes());
+        put(b, 64 + n * 56 + 40, &size.to_le_bytes());
+    };
+    // A PT_LOAD far into the file does not count: it is mapped, not read.
+    ph(&mut b, 0, 1, 0x10_0000, 0x5000);
+    ph(&mut b, 1, 3, 0x180, 0x20); // PT_INTERP
+    ph(&mut b, 2, 4, 0x100, 0x30); // PT_NOTE
+    assert_eq!(Elf::head_extent(&b), Some(0x1a0));
+    // Notes past the bytes given: the extent says how far to read.
+    ph(&mut b, 2, 4, 0x3000, 0x40);
+    assert_eq!(Elf::head_extent(&b), Some(0x3040));
+    // No table within the bytes given, or no ELF file: unknown.
+    assert_eq!(Elf::head_extent(&b[..100]), None);
+    assert_eq!(Elf::head_extent(b"#!/bin/sh\n"), None);
+    // Only the table.
+    ph(&mut b, 1, 1, 0, 0);
+    ph(&mut b, 2, 1, 0, 0);
+    assert_eq!(Elf::head_extent(&b), Some(64 + 3 * 56));
+}
+
+#[test]
 fn branding_and_notes() {
     let mut b = vec![0u8; 0x200];
     put(&mut b, 0, b"\x7fELF\x02\x01\x01\x09");

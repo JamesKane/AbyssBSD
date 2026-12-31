@@ -254,6 +254,10 @@ Look for these first when a gap opens.
   allocation does otherwise. What only reads a word of the CPU's own (`hal::interrupt::active`, asked for each
   page and statistic) reads it unmasked, and checks an answer that a move to another CPU could have made
   wrong. x86_64 needs no mask for it, so its numbers do not show the mistake.
+- **A buffer sized for the worst case.** Exec read the first 64 KiB of every program, twice, to parse headers that
+  fit in a page: 67k instructions and 60k cycles of clearing and copying in an exec of 300k cycles, and the L2 cache
+  refilled behind it. Under QEMU it showed only as `memcpy` calls. Read what FreeBSD reads (a page), and more only
+  when the headers point further.
 - **Stale server builds.** After checking out an older revision (a bisect), touch the tree's files
   before the next `--remote` run: rsync keeps their times, and cargo then builds a mixture.
 
@@ -294,4 +298,5 @@ components pass on every core class but two of `p2`:
 `tlb` is one broadcast flush (332 ns against 322), and `mtx` on the A520s a lock two or four CPUs contend for (51
 against 32). Large mappings cost here more than these benchmarks gain by them: without (`vm.pmap.superpages_enabled=0`),
 `vm.fault.cow` takes 0.68 of the time on the big cores, `vm.fault.anon` 0.85 and `proc.exec` 0.91. Slower inside
-passing components: `proc.exec` 1.16 and 1.17 on the A720s (1.22 not bound to a class), loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2.
+passing components: loopback `tcp.lo.s4` 1.26 to 1.42, `tcp.connect.lo` 1.2. `proc.exec` is level with stock on the A720s since exec reads
+one page of the program instead of 64 KiB: 1.01 and 1.00, and 0.71 on the A520s (one run; the table's `proc` row is from before).
