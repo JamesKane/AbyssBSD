@@ -88,6 +88,14 @@ pub(crate) const MODULES: &[Module] = &[
         c: None,
     },
     Module {
+        name: "msm",
+        package: "module-msm",
+        own: &["module_msm", "adreno_driver", "adreno"],
+        arches: &[Arch::Aarch64],
+        test: false,
+        c: None,
+    },
+    Module {
         name: "panthor",
         package: "module-panthor",
         own: &["module_panthor", "panthor_driver", "panthor"],

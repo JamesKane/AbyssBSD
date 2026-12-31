@@ -1,0 +1,22 @@
+[package]
+name = "module-msm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The shim of msm.ko (docs/drivers/modules.md §5.2). `cargo xtask` links it.
+[lib]
+name = "module_msm"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+bus = { path = "../../sys/bus" }
+adreno-driver = { path = "../../drivers/gpu/qualcomm/adreno/driver" }
+
+[lints]
+workspace = true

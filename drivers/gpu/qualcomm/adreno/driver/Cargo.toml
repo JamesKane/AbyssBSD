@@ -1,0 +1,21 @@
+[package]
+name = "adreno-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "adreno_driver"
+
+[dependencies]
+abi = { path = "../../../../../lib/base/abi" }
+adreno = { path = "../hw" }
+bus = { path = "../../../../../sys/bus" }
+devtree = { path = "../../../../../lib/firmware/devtree" }
+regs = { path = "../../../../../lib/base/regs" }
+sync = { path = "../../../../../sys/sync" }
+sysctl = { path = "../../../../../sys/sysctl" }
+
+[lints]
+workspace = true

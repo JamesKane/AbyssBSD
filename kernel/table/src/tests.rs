@@ -236,6 +236,7 @@ fn module_drivers(isa: Isa) -> &'static [DriverDecl] {
         drmn_nvidia::DRIVER,
         panthor_driver::POWER_DRIVER,
         panthor_driver::DRIVER,
+        adreno_driver::DRIVER,
         sky1_usbdp_phy::acpi_driver::DRIVER,
         sky1_dp::DRIVER,
         linlondp::komeda::DRIVER,

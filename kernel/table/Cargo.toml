@@ -102,6 +102,7 @@ drmn-amd = { path = "../../drivers/gpu/amd/drmn" }
 drmn-nvidia = { path = "../../drivers/gpu/nvidia/drmn" }
 linlondp = { path = "../../drivers/gpu/arm/linlondp" }
 panthor-driver = { path = "../../drivers/gpu/arm/panthor/driver" }
+adreno-driver = { path = "../../drivers/gpu/qualcomm/adreno/driver" }
 sky1-dp = { path = "../../drivers/gpu/cix/sky1-dp" }
 sky1-usbdp-phy = { path = "../../drivers/gpu/cix/sky1-usbdp-phy" }
 

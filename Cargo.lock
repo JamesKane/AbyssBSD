@@ -73,6 +73,19 @@ name = "adreno"
 version = "0.0.0"
 
 [[package]]
+name = "adreno-driver"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "adreno",
+ "bus",
+ "devtree",
+ "regs",
+ "sync",
+ "sysctl",
+]
+
+[[package]]
 name = "ahci"
 version = "0.0.0"
 dependencies = [
@@ -437,6 +450,7 @@ dependencies = [
  "acpi-corpus",
  "acpi-platform",
  "acpi-tad",
+ "adreno-driver",
  "ahci",
  "amdsbwd",
  "amdsmn",
@@ -1412,6 +1426,15 @@ dependencies = [
  "module",
  "sky1-dp",
  "sky1-usbdp-phy",
+]
+
+[[package]]
+name = "module-msm"
+version = "0.0.0"
+dependencies = [
+ "adreno-driver",
+ "bus",
+ "module",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ members = [
     "modules/ktest-spl",
     "modules/nvgpu",
     "modules/panthor",
+    "modules/msm",
     "modules/pf",
     "modules/pf/engine",
     "modules/pflog",
@@ -88,6 +89,7 @@ members = [
     "platform/cix/sky1/gpt",
     "platform/cix/sky1/pd",
     "drivers/gpu/arm/panthor/driver",
+    "drivers/gpu/qualcomm/adreno/driver",
     "platform/cix/sky1/pinctrl",
     "platform/cix/sky1/reset",
     "platform/cix/sky1/audss",
@@ -287,6 +289,7 @@ default-members = [
     "platform/cix/sky1/gpt",
     "platform/cix/sky1/pd",
     "drivers/gpu/arm/panthor/driver",
+    "drivers/gpu/qualcomm/adreno/driver",
     "platform/cix/sky1/pinctrl",
     "platform/cix/sky1/reset",
     "platform/cix/sky1/audss",
@@ -501,6 +504,15 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.panthor]
+opt-level = 2
+
+[profile.dev.package.module-msm]
+opt-level = 2
+
+[profile.dev.package.adreno-driver]
+opt-level = 2
+
+[profile.dev.package.adreno]
 opt-level = 2
 
 [profile.dev.package.module-fusefs]

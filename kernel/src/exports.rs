@@ -36,6 +36,7 @@ pub(crate) fn keep() {
         bus::driver::AttachCx::dma_tag,
         bus::driver::AttachCx::irq,
         bus::driver::AttachCx::mmio_bytes,
+        bus::driver::AttachCx::mmio_bytes_at,
         bus::driver::AttachCx::mmio_bytes_shared,
         bus::driver::AttachCx::power_domain,
         bus::driver::AttachCx::power_sequence,

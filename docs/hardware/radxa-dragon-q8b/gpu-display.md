@@ -47,11 +47,13 @@ Takes over UEFI's pipeline rather than porting DPU/DP drivers.
 
 ## 3. Adreno 690
 
-- GPU `0x3D00000` (chip ID `0xffff06090000`, 4 MB GMEM); GMU `0x3D6A000`; GMU register physical = `0x3d00000 + xmloffset*4`.
+- GPU `0x3D00000` (chip ID `0xffff06090000`, 4 MB GMEM); GMU `0x3D6A000`. Older register descriptions count GMU registers
+  in words from the GPU's base (physical = `0x3d00000 + offset*4`), newer ones in bytes from the GMU's.
 - Firmware: `qcom/a660_sqe.fw`, `qcom/a660_gmu.bin`, zap shader `qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn` into
   `gpu-mem` `0x8bf00000`.
-- ACPI `GPU0` (`QCOM0636`) resources: 0 MDSS `AE00000`, 2 GPU `3D00000`, 3 GMU `3D60000` (**contains** 6, so use 3 plus an
-  offset), 4 GMU PDC `B290000`, 6 GPU CC `3D90000`, 7 RSCC `3DE0000`; IRQs 102–107.
+- ACPI `GPU0` (`QCOM0636`) memory resources: 0 MDSS `AE00000`, 2 GPU `3D00000`, 3 GMU `3D60000` (**contains** 6, so use 3 plus an
+  offset), 4 GMU PDC `B290000`, 6 GPU CC `3D90000`, 7 RSCC `3DE0000`, 9 the video codec `AA00000`. Its six interrupts are
+  GSIV 115 (MDSS), 885, 878, 332 (the GPU), 333, 206 (the video codec). The GMU's two, GSIV 336 and 337, are in no table.
 - **Fully off at boot:** CX and GX GDSCs collapsed, PLLs off.
 
 ### 3.1 Clocks and power (SC8280XP)
