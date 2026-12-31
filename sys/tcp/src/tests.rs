@@ -92,6 +92,10 @@ fn a_lost_segment_is_recovered_with_sack() {
     assert_eq!(s.get(tcps::SACK_RECOVERY_EPISODE), 1);
     assert!(s.get(tcps::SACK_REXMITS) >= 1);
     assert_eq!(s.get(tcps::REXMTTIMEO), 0, "recovered without a timeout");
+    // The server counts the options it sent, the client those it got.
+    let sent = n.hosts[1].stats.get(tcps::SACK_SEND_BLOCKS);
+    assert!(sent >= 1);
+    assert_eq!(s.get(tcps::SACK_RCV_BLOCKS), sent);
 }
 
 #[test]
@@ -138,7 +142,14 @@ fn a_zero_window_is_probed_until_it_opens() {
         n.run(50);
     }
     n.run(20_000);
-    assert!(n.hosts[1].so.rcv.len() <= n.hosts[1].so.rcv_hiwat as usize);
+    // What is offered is the room rounded up to the window's unit, and what
+    // is left of an offer is rounded up again with each acknowledgment
+    // (`tcp_output`'s `roundup2` after it keeps the window from
+    // shrinking): the buffer ends a little over its limit, and stays there.
+    let full = n.hosts[1].so.rcv.len();
+    assert!(full < n.hosts[1].so.rcv_hiwat as usize + 2 * 1448);
+    n.run(60_000);
+    assert_eq!(n.hosts[1].so.rcv.len(), full);
     assert!(n.hosts[0].stats.get(tcps::PERSISTTIMEO) >= 1);
     assert_eq!(n.state(0), State::Established);
     // Reading opens the window; the rest follows.
@@ -154,6 +165,40 @@ fn a_zero_window_is_probed_until_it_opens() {
         got.extend(n.read_all(1));
     }
     assert_eq!(got, data);
+}
+
+#[test]
+fn a_scaled_window_is_remembered_as_it_was_offered() {
+    let mut n = Net::new();
+    n.connect();
+    n.run(100);
+    n.hosts[1].so.rcv_auto = false;
+    // The server does not read. An odd first write leaves room that is no
+    // multiple of the window's unit (256 bytes), so what the server offers
+    // is rounded up; then the client fills the window to its last byte.
+    let data = pattern(100_000);
+    n.write(0, &data[..1001]);
+    n.run(200);
+    let mut off = 1001;
+    for _ in 0..40 {
+        let room = n.hosts[0].so.snd_hiwat as usize - n.hosts[0].so.snd.len();
+        let k = room.min(data.len() - off);
+        if k > 0 {
+            n.write(0, &data[off..off + k]);
+            off += k;
+        }
+        n.run(50);
+    }
+    // What is left of the window is less than a segment: the persist timer
+    // sends it.
+    n.run(20_000);
+    // Every byte the client sent was inside the window the server holds
+    // itself to: none was cut off to be sent again.
+    assert!(n.hosts[1].so.rcv.len() >= n.hosts[1].so.rcv_hiwat as usize);
+    // Once the window is shut, only the client's probes of it are past it.
+    let probes = n.hosts[1].stats.get(tcps::RCVWINPROBE);
+    assert_eq!(n.hosts[1].stats.get(tcps::RCVPACKAFTERWIN), probes);
+    assert_eq!(n.hosts[1].stats.get(tcps::RCVBYTEAFTERWIN), probes);
 }
 
 #[test]

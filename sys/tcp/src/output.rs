@@ -381,6 +381,9 @@ impl Tcpcb {
         // for the segment below.
         let mut optb = [0u8; crate::hdr::MAXOLEN + 4];
         let optn = to.write(&mut optb);
+        if to.has(tof::SACK) && to.nsacks > 0 {
+            cx.stats.inc(tcps::SACK_SEND_BLOCKS);
+        }
         let optlen = if self.flags & tf::NOOPT == 0 {
             optn as i32
         } else {
@@ -529,8 +532,12 @@ impl Tcpcb {
         let win = if flags & th::SYN != 0 {
             so.rcv_space().clamp(0, i64::from(MAXWIN)) as u16
         } else {
-            let r = (recwin + (1 << self.rcv_scale) - 1) & !((1 << self.rcv_scale) - 1);
-            (r >> self.rcv_scale).min(i64::from(u16::MAX)) as u16
+            // Rounded up to the scale's unit, so that scaling does not shrink
+            // the window; `rcv_adv` below remembers what the peer is told,
+            // or the bytes between would be cut off when they come
+            // (`tcp_output`'s `roundup2`).
+            recwin = (recwin + (1 << self.rcv_scale) - 1) & !((1 << self.rcv_scale) - 1);
+            (recwin >> self.rcv_scale).min(i64::from(u16::MAX)) as u16
         };
         if win == 0 {
             self.sndzerowin += 1;
