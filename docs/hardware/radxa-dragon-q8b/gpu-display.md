@@ -66,6 +66,9 @@ Takes over UEFI's pipeline rather than porting DPU/DP drivers.
 
 GX is collapsed through the GMU. CX stays on while loaded (the SMMU is in CX, so a real collapse needs SMMU state restored).
 
+After that sequence, as AbyssBSD's `msm` ran it (2026-12-31): CX GDSC `0xf8282800`, its status `0x80001fe0`, the GMU clock branch
+`0x00006221`; GPU SMMU `sCR0` `0x00240406`, `ID0` `0x4c017e09` (9 stream matches), `ID1` `0x30000007` (7 banks), `ID2` `0x00005511`.
+
 ### 3.2 Secure world, command DB, SMMU
 
 - SCM: ACPI `QCOM04DD`, SMC64, interrupted/resume protocol, EBUSY retry, extended-arguments page below 4 GB.
