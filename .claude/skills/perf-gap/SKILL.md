@@ -59,7 +59,12 @@ A profile of ours says where our time goes, not which of it FreeBSD does not spe
   --arch aarch64` prints them as ns. For where they go: a detached worktree for each kernel (skill `worktree`), `ubench.c`'s
   `suite_p4` cut to the one benchmark, `-qmp unix:SOCK,server=on,wait=off` added to the variable, and
   `scripts/count-insns.py`. It shows extra work, not cache, TLB or flush costs. Two settings of one kernel need no
-  worktree: `ABYSS_UBENCH_CMDLINE="vm.pmap.superpages_enabled=0"` adds to the kernel's command line. Sampling the program
+  worktree: `ABYSS_UBENCH_CMDLINE="vm.pmap.superpages_enabled=0"` adds to the kernel's command line.
+  **Stock's count:** `scripts/stock-arm64-qemu.sh` runs the same `ubench` binary on FreeBSD 15.2 on the build server
+  (build it with clang against `build/dist/15.2-RELEASE/aarch64/sysroot`). Stock runs daemons and `-cpu max` turns on
+  paths the boards lack, so a difference of a tenth is not a finding. `scripts/count-special.py` counts barriers, flushes,
+  interrupt masking and atomics per operation in either kernel. The same count with a slower time means cost per
+  instruction: only the board's counters show that. Sampling the program
   counter over QMP does not do: samples bunch where interrupts are unmasked.
 
 Traps in a profile:
