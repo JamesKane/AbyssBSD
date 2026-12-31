@@ -69,6 +69,9 @@ fn a_malformed_image_ends_with_one_error() {
     let image = block(0, &[0; 3]);
     let got: Vec<_> = blocks(&image).collect();
     assert_eq!(got, [Err(Error::Unaligned(0))]);
+    // Which host memory may be.
+    let image = block(0x4000, &[0; 3]);
+    assert!(blocks(&image).all(|b| b.is_ok()));
     // Out of the end of the instruction memory.
     let image = block(0x3FFC, &[0; 8]);
     let got: Vec<_> = blocks(&image).collect();
@@ -89,8 +92,9 @@ fn the_fixed_buffers_take_only_what_fits() {
     );
     assert_eq!(fixed_buffer(0x00FF_FFFC, 8), None);
     assert_eq!(fixed_buffer(0x6000_0010, 16), Some((Buffer::Dummy, 0x10)));
-    assert_eq!(fixed_buffer(0x6040_6FFC, 4), Some((Buffer::Debug, 0x6FFC)));
-    assert_eq!(fixed_buffer(0x6040_7000, 4), None);
+    assert_eq!(fixed_buffer(0x6000_1FFC, 8), None);
+    // Nothing is loaded into the third buffer.
+    assert_eq!(fixed_buffer(0x6040_0000, 4), None);
     assert_eq!(fixed_buffer(0x2000_0000, 4), None);
 }
 

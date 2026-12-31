@@ -52,6 +52,36 @@ fn the_units_votes_on_the_board() {
 }
 
 #[test]
+fn the_tables_are_the_ones_sent_on_the_board() {
+    // 02 §6.4.
+    let gx: std::vec::Vec<u32> = levels(&SC8280XP_GX, &GFX, &MX)
+        .unwrap()
+        .iter()
+        .map(|l| l.vote)
+        .collect();
+    assert_eq!(
+        gx,
+        [
+            0,
+            0x0040_0201,
+            0x0080_0202,
+            0x00C0_0303,
+            0x00E0_0404,
+            0x0100_0505,
+            0x0140_0606,
+            0x0180_0707,
+            0x01A0_0808
+        ]
+    );
+    let cx: std::vec::Vec<u32> = levels(&SC8280XP_CX, &CX, &MX)
+        .unwrap()
+        .iter()
+        .map(|l| l.vote)
+        .collect();
+    assert_eq!(cx, [0, 0x0040_0202, 0x0080_0203]);
+}
+
+#[test]
 fn a_follower_too_low_gives_its_highest() {
     assert_eq!(vote(416, &GFX, &[0, 16, 128]), Some(416 << 16 | 2 << 8 | 8));
 }

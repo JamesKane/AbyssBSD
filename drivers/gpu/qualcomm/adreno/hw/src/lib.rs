@@ -23,12 +23,15 @@ extern crate std;
 
 pub mod gmu_fw;
 pub mod hfi;
+pub mod power;
 pub mod votes;
 
 #[cfg(test)]
 mod gmu_fw_tests;
 #[cfg(test)]
 mod hfi_tests;
+#[cfg(test)]
+mod power_tests;
 #[cfg(test)]
 mod votes_tests;
 

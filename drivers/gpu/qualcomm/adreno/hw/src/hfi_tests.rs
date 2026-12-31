@@ -7,9 +7,7 @@ use std::cell::RefCell;
 use std::vec;
 use std::vec::Vec;
 
-use crate::hfi::{
-    self, Error, Header, Level, Queue, Reply, Sequence, Shared, init, receive, reply, send,
-};
+use crate::hfi::{self, Error, Header, Level, Reply, Sequence, Shared, init, receive, reply, send};
 
 struct Buffer(RefCell<Vec<u32>>);
 
@@ -38,7 +36,6 @@ impl Shared for Buffer {
 // Where the specification puts things, in words.
 const CMD_HDR: usize = 0x18 / 4;
 const RSP_HDR: usize = 0x48 / 4;
-const DBG_HDR: usize = 0x78 / 4;
 const CMD_RING: usize = 0x1000 / 4;
 const RSP_RING: usize = 0x2000 / 4;
 const READ: usize = 10;
@@ -49,8 +46,10 @@ fn the_table_is_laid_out_as_the_unit_expects() {
     let b = Buffer::new();
     init(&b, 0x6000_5000);
     let table: Vec<u32> = (0..6).map(|i| b.get(i)).collect();
-    assert_eq!(table, [0, 168, 6, 12, 3, 3]);
-    for (i, h) in [CMD_HDR, RSP_HDR, DBG_HDR].into_iter().enumerate() {
+    assert_eq!(table, [0, 120, 6, 12, 2, 2]);
+    // No third queue.
+    assert_eq!(b.get(0x78 / 4), 0);
+    for (i, h) in [CMD_HDR, RSP_HDR].into_iter().enumerate() {
         let words: Vec<u32> = (0..12).map(|w| b.get(h + w)).collect();
         let addr = 0x6000_5000 + 0x1000 * (i as u32 + 1);
         assert_eq!(
@@ -91,6 +90,7 @@ fn a_command_wraps_and_a_full_ring_refuses() {
         send(&b, &big).unwrap();
     }
     assert_eq!(send(&b, &big), Err(Error::Full));
+    assert_eq!(b.get(CMD_HDR + 5), 1);
     assert_eq!(send(&b, &[1; 8]), Err(Error::Full));
     assert_eq!(send(&b, &[1; 4]), Ok(()));
     assert_eq!(send(&b, &[1; 4]), Err(Error::Full));
@@ -106,7 +106,7 @@ fn indexes_outside_the_ring_are_refused() {
     assert_eq!(send(&b, &[1]), Err(Error::Corrupt));
     b.set(RSP_HDR + WRITE, 0xFFFF_FFFF);
     let mut out = Vec::new();
-    assert_eq!(receive(&b, Queue::Response, &mut out), Err(Error::Corrupt));
+    assert_eq!(receive(&b, &mut out), Err(Error::Corrupt));
 }
 
 /// The unit's part: a message into the response ring.
@@ -124,11 +124,11 @@ fn answers_are_read_one_at_a_time() {
     let b = Buffer::new();
     init(&b, 0);
     let mut out = Vec::new();
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(false));
+    assert_eq!(receive(&b, &mut out), Ok(false));
     let cmd = Header::new(hfi::MSG_START, 1, 0x123);
     answer(&b, &[126 | 3 << 8 | 1 << 16, cmd.0, 0]);
     answer(&b, &[100 | 4 << 8, 9, 8, 7]);
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(true));
+    assert_eq!(receive(&b, &mut out), Ok(true));
     assert_eq!(
         reply(&out),
         Some(Reply::Ack {
@@ -137,7 +137,7 @@ fn answers_are_read_one_at_a_time() {
         })
     );
     assert_eq!(b.get(RSP_HDR + READ), 4);
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(true));
+    assert_eq!(receive(&b, &mut out), Ok(true));
     assert_eq!(
         reply(&out),
         Some(Reply::Fault {
@@ -145,7 +145,7 @@ fn answers_are_read_one_at_a_time() {
             payload: [8, 7]
         })
     );
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(false));
+    assert_eq!(receive(&b, &mut out), Ok(false));
     assert!(out.is_empty());
 }
 
@@ -157,7 +157,7 @@ fn an_answer_wraps() {
     b.set(RSP_HDR + WRITE, 1020);
     answer(&b, &[126 | 6 << 8, 1 << 20, 5, 0, 0, 0]);
     let mut out = Vec::new();
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(true));
+    assert_eq!(receive(&b, &mut out), Ok(true));
     assert_eq!(out.len(), 6);
     assert_eq!(reply(&out), Some(Reply::Ack { seq: 1, error: 5 }));
     assert_eq!(b.get(RSP_HDR + READ), 4);
@@ -170,9 +170,19 @@ fn a_message_without_a_length_empties_the_ring() {
     b.set(RSP_RING, 126);
     b.set(RSP_HDR + WRITE, 8);
     let mut out = Vec::new();
-    assert_eq!(receive(&b, Queue::Response, &mut out), Err(Error::Corrupt));
+    assert_eq!(receive(&b, &mut out), Err(Error::Corrupt));
     assert_eq!(b.get(RSP_HDR + READ), 8);
-    assert_eq!(receive(&b, Queue::Response, &mut out), Ok(false));
+    assert_eq!(receive(&b, &mut out), Ok(false));
+    // An answer too long for the host's buffer empties the ring as well.
+    b.set(RSP_RING + 8, 126 | 20 << 8);
+    b.set(RSP_HDR + WRITE, 32);
+    assert_eq!(receive(&b, &mut out), Err(Error::Corrupt));
+    assert_eq!(b.get(RSP_HDR + READ), 32);
+    // Answers are told by the command they repeat, not by their number.
+    assert_eq!(
+        reply(&[7 | 3 << 8, 5 << 20, 0]),
+        Some(Reply::Ack { seq: 5, error: 0 })
+    );
     // A short acknowledgement is no acknowledgement.
     assert_eq!(reply(&[126 | 1 << 8]), None);
     assert_eq!(reply(&[]), None);
@@ -204,6 +214,30 @@ fn the_messages_have_the_specifications_sizes() {
     assert_eq!(hfi::start(0).len(), 1);
     assert_eq!(hfi::perf_vote(0, 3)[1..], [1, 3, 0]);
     assert_eq!(hfi::prepare_slumber(0).len(), 3);
+    // Levels there are not are zero throughout.
+    assert_eq!(&m[9..12], &[0, 0, 0]);
+}
+
+#[test]
+fn the_bus_table_is_the_one_sent_on_the_board() {
+    let r = hfi::BusResources {
+        memory: [0x0005_0004, 0x0005_0000, 0x0005_00AC],
+        config: 0x0005_003C,
+    };
+    let m = hfi::bw_table(2, &r);
+    assert_eq!(m.len(), 160);
+    assert_eq!(Header(m[0]).words(), 160);
+    let at = |byte: usize| m[byte / 4];
+    assert_eq!(
+        [at(0x04), at(0x08), at(0x0C), at(0x10), at(0x14)],
+        [1, 1, 3, 1, 1]
+    );
+    assert_eq!(at(0x18), 0x0005_003C);
+    assert_eq!((at(0x30), at(0x48)), (0x4000_0000, 0x6000_0001));
+    assert_eq!([at(0x60), at(0x64), at(0x68)], r.memory);
+    assert_eq!([at(0x80), at(0x84), at(0x88)], [0x4000_0000; 3]);
+    // Everything else is zero.
+    assert_eq!(m.iter().filter(|&&w| w != 0).count(), 1 + 5 + 1 + 2 + 3 + 3);
 }
 
 #[test]
@@ -214,5 +248,6 @@ fn sequence_numbers_stay_below_all_ones() {
         last = s.take();
         assert!(last < 0xFFF);
     }
-    assert_eq!(last, (0x2000 - 1) % 0xFFF);
+    assert_eq!(last, 0x2000 % 0xFFF);
+    assert_eq!(Sequence::default().take(), 1);
 }

@@ -38,10 +38,10 @@ pub const SC8280XP_GX: [Point; 9] = [
 /// The management unit's own.
 pub const SC8280XP_CX: [Point; 3] = [point(0, 0), point(200_000_000, 48), point(500_000_000, 128)];
 
-/// The names, in the Command DB, of the core's main rail, of the rail that follows it (the
-/// second only if the first is not there), and of the unit's two.
+/// The names, in the Command DB, of the core's main rail, of the rail that follows it, and of
+/// the unit's two.
 pub const GX_RAIL: &str = "gfx.lvl";
-pub const GX_FOLLOWERS: [&str; 2] = ["gmxc.lvl", "mx.lvl"];
+pub const GX_FOLLOWER: &str = "mx.lvl";
 pub const CX_RAIL: &str = "cx.lvl";
 pub const CX_FOLLOWER: &str = "mx.lvl";
 
@@ -55,13 +55,13 @@ pub enum Error {
 }
 
 /// The vote for a frequency that needs `level` of the rail with the levels `main`, whose
-/// follower has the levels `follower` (02 §7.1): the main rail's level and its index, and the
-/// index of the follower's first level that is no lower, or its highest.
+/// follower has the levels `follower` (02 §7.1): the main rail's first level that is no lower,
+/// with its index, and the index of the follower's first such level, or of its highest.
 pub fn vote(level: u16, main: &[u16], follower: &[u16]) -> Option<u32> {
     let p = main.iter().position(|&l| l >= level)?;
     let s = follower
         .iter()
-        .position(|&l| l >= main[p])
+        .position(|&l| l >= level)
         .or(follower.len().checked_sub(1))?;
     // A rail has sixteen levels at most.
     let (p8, s8) = (u8::try_from(p).ok()?, u8::try_from(s).ok()?);

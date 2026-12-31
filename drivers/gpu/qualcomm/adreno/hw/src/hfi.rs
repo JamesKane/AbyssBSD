@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The message queues between the host and the management unit (02 §6): a table and three rings
-//! in 16 KiB of memory both sides reach, and the messages the host sends.
+//! The message queues between the host and the management unit (02 §6): a table and two rings
+//! in 16 KiB of memory both sides reach, and the messages the host sends. (Newer descriptions
+//! add a third ring for the unit's log; the firmware of the Radxa Dragon Q8B ran with two.)
 //!
 //! The unit writes that memory too, so every index read from it is checked: a ring whose
 //! indexes cannot be right is an error, and nothing is read or written outside the buffer.
@@ -20,7 +21,9 @@ pub const BYTES: usize = 0x4000;
 const WORDS_PER_RING: u32 = 1024;
 const TABLE_WORDS: u32 = 6;
 const HEADER_WORDS: u32 = 12;
-const QUEUES: u32 = 3;
+const QUEUES: u32 = 2;
+/// The most words of an answer (02 §6.2).
+const ANSWER_WORDS: u32 = 19;
 
 /// The queues.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,8 +32,6 @@ pub enum Queue {
     Command = 0,
     /// Unit to host: answers and reports.
     Response = 1,
-    /// Unit to host: its log.
-    Debug = 2,
 }
 
 // A queue header's words.
@@ -38,6 +39,7 @@ const Q_STATUS: usize = 0;
 const Q_ADDR: usize = 1;
 const Q_TYPE: usize = 2;
 const Q_SIZE: usize = 3;
+const Q_DROPPED: usize = 5;
 const Q_RX_WATERMARK: usize = 6;
 const Q_TX_WATERMARK: usize = 7;
 const Q_RX_REQUEST: usize = 8;
@@ -55,7 +57,7 @@ fn ring(q: Queue) -> usize {
     (WORDS_PER_RING * (q as u32 + 1)) as usize
 }
 
-/// Writes the table and the three queues' headers, empty, for a buffer the unit reaches at
+/// Writes the table and the two queues' headers, empty, for a buffer the unit reaches at
 /// `addr` (02 §6.1). The buffer must be zero before.
 pub fn init(m: &impl Shared, addr: u32) {
     let table = [
@@ -69,7 +71,7 @@ pub fn init(m: &impl Shared, addr: u32) {
     for (i, v) in table.into_iter().enumerate() {
         m.write(i, v);
     }
-    for q in [Queue::Command, Queue::Response, Queue::Debug] {
+    for q in [Queue::Command, Queue::Response] {
         let h = header(q);
         m.write(h + Q_STATUS, 1);
         m.write(
@@ -117,7 +119,10 @@ pub fn send(m: &impl Shared, message: &[u32]) -> Result<(), Error> {
     let padded = u32::from(words).next_multiple_of(4);
     // One word stays free, so that a full ring does not look empty.
     let free = (WORDS_PER_RING + read - write - 1) % WORDS_PER_RING;
+    // The padding must fit too: a ring written up to its reader would look empty.
     if padded > free {
+        let dropped = header(Queue::Command) + Q_DROPPED;
+        m.write(dropped, m.read(dropped).wrapping_add(1));
         return Err(Error::Full);
     }
     let base = ring(Queue::Command);
@@ -132,18 +137,20 @@ pub fn send(m: &impl Shared, message: &[u32]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Takes the next message from `q` (the response or the debug ring) into `out`, which is
-/// cleared first: `Ok(false)` if the ring is empty.
-pub fn receive(m: &impl Shared, q: Queue, out: &mut Vec<u32>) -> Result<bool, Error> {
+/// Takes the next message from the response ring into `out`, which is cleared first:
+/// `Ok(false)` if the ring is empty, and the unit is then asked to say when it is not.
+pub fn receive(m: &impl Shared, out: &mut Vec<u32>) -> Result<bool, Error> {
+    let q = Queue::Response;
     out.clear();
     let (mut read, write) = indexes(m, q)?;
     if read == write {
+        m.write(header(q) + Q_RX_REQUEST, 1);
         return Ok(false);
     }
     let base = ring(q);
     let words = Header(m.read(base + read as usize)).words();
     let h = header(q);
-    if words == 0 {
+    if words == 0 || words > ANSWER_WORDS {
         // Nothing says where the next message begins: drop what is there.
         m.write(h + Q_READ, write);
         m.barrier();
@@ -206,15 +213,13 @@ pub const MSG_ACK: u32 = 126;
 /// The feature that lets the unit switch the core off between frames.
 pub const FEATURE_IFPC: u32 = 9;
 
-/// What the unit said of a message from the host.
+/// What the unit said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
     /// Its answer to the command of this sequence number, and the command's error (0: none).
     Ack { seq: u32, error: u32 },
     /// An error it reports by itself: its code and two words about it.
     Fault { code: u32, payload: [u32; 2] },
-    /// Something else, by number.
-    Other(u32),
 }
 
 /// Reads a message from the response ring.
@@ -222,29 +227,29 @@ pub enum Reply {
 pub fn reply(message: &[u32]) -> Option<Reply> {
     let h = Header(*message.first()?);
     let at = |i: usize| message.get(i).copied().unwrap_or(0);
+    // Whatever is not an error report answers the command whose first word it repeats: the
+    // firmware's answers are not told by their number.
     Some(match h.id() {
-        MSG_ACK => Reply::Ack {
-            seq: Header(*message.get(1)?).seq(),
-            error: *message.get(2)?,
-        },
         MSG_ERROR => Reply::Fault {
             code: at(1),
             payload: [at(2), at(3)],
         },
-        id => Reply::Other(id),
+        _ => Reply::Ack {
+            seq: Header(*message.get(1)?).seq(),
+            error: *message.get(2)?,
+        },
     })
 }
 
-/// The sequence numbers of the host's messages: twelve bits, and never `0xfff`.
+/// The sequence numbers of the host's messages: twelve bits, never `0xfff`, the first 1.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sequence(u32);
 
 impl Sequence {
     /// The next number.
     pub fn take(&mut self) -> u32 {
-        let n = self.0;
-        self.0 = (self.0 + 1) % 0xFFF;
-        n
+        self.0 = self.0.wrapping_add(1);
+        self.0 % 0xFFF
     }
 }
 
@@ -282,9 +287,11 @@ pub fn perf_table(seq: u32, gx: &[Level], cx: &[Level]) -> Vec<u32> {
     let mut body = Vec::with_capacity(2 + 3 * GX_LEVELS + 2 * CX_LEVELS);
     body.extend([count(gx.len()), count(cx.len())]);
     for i in 0..GX_LEVELS {
-        let l = gx.get(i).copied().unwrap_or_default();
-        // The middle word turns adaptive clock distribution off for the level.
-        body.extend([l.vote, 0xFFFF_FFFF, l.khz]);
+        // The middle word is all ones for a level there is; the rest of the table is zero.
+        match gx.get(i) {
+            Some(l) => body.extend([l.vote, 0xFFFF_FFFF, l.khz]),
+            None => body.extend([0; 3]),
+        }
     }
     for i in 0..CX_LEVELS {
         let l = cx.get(i).copied().unwrap_or_default();
@@ -293,7 +300,34 @@ pub fn perf_table(seq: u32, gx: &[Level], cx: &[Level]) -> Vec<u32> {
     message(MSG_PERF_TABLE, seq, &body)
 }
 
-/// Turns a feature on, with its datum.
+/// The addresses, at the power manager, of the memory and bus resources the unit votes for,
+/// as the Command DB gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BusResources {
+    /// `SH0`, `MC0` and `ACV`.
+    pub memory: [u32; 3],
+    /// `CN0`.
+    pub config: u32,
+}
+
+/// The table of bus votes: one level, the same for every frequency (02 §6.4).
+#[must_use]
+pub fn bw_table(seq: u32, r: &BusResources) -> Vec<u32> {
+    const ON: u32 = 0x4000_0000;
+    let mut body = alloc::vec![0u32; 159];
+    // Levels, bus commands, memory commands, and which of each to wait for.
+    body[..5].copy_from_slice(&[1, 1, 3, 1, 1]);
+    body[5] = r.config;
+    // The bus commands' data, two rows of six.
+    body[11] = ON;
+    body[17] = 0x6000_0001;
+    body[23..26].copy_from_slice(&r.memory);
+    // The memory commands' data, sixteen rows of eight.
+    body[31..34].copy_from_slice(&[ON; 3]);
+    message(MSG_BW_TABLE, seq, &body)
+}
+
+/// Turns a feature on, with its datum. Not sent to the Dragon's firmware.
 #[must_use]
 pub fn feature(seq: u32, feature: u32, data: u32) -> Vec<u32> {
     message(MSG_FEATURE_CTRL, seq, &[feature, 1, data])

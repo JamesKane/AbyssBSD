@@ -15,9 +15,10 @@ pub const ITCM: (u32, u32) = (0, 0x4000);
 pub const DTCM: (u32, u32) = (0x1000_4000, 0x4000);
 
 /// The buffers of host memory the unit reaches at fixed addresses of its own (02 §3.1), each
-/// mapped privileged: address and length.
+/// mapped privileged: address and length. Blocks are loaded into the first two only; one for
+/// the third, or for any other address, is left out and reported.
 pub const ICACHE: (u32, u32) = (0x4000, 0x00FF_C000);
-pub const DUMMY: (u32, u32) = (0x6000_0000, 0x4000);
+pub const DUMMY: (u32, u32) = (0x6000_0000, 0x2000);
 pub const DEBUG: (u32, u32) = (0x6040_0000, 0x7000);
 /// Where the buffers without a fixed address go: from here to the end of the unit's 2 GiB.
 pub const FLOATING: (u32, u32) = (0x6000_1000, 0x8000_0000);
@@ -47,7 +48,7 @@ pub struct Block<'a> {
 pub enum Error {
     /// A header or its contents go past the end of the file (the header's file offset).
     Truncated(usize),
-    /// A block's length is not a whole number of words.
+    /// A block for one of the unit's memories is not a whole number of words.
     Unaligned(usize),
     /// A block begins inside one of the unit's memories and ends outside it.
     Overrun(usize),
@@ -85,9 +86,6 @@ pub fn blocks(image: &[u8]) -> impl Iterator<Item = Result<Block<'_>, Error>> {
                 at = here + HEADER;
                 continue;
             }
-            if size % 4 != 0 {
-                return fail(Error::Unaligned(here));
-            }
             let start = here + HEADER;
             let Some(data) = (size as usize)
                 .checked_add(start)
@@ -102,33 +100,32 @@ pub fn blocks(image: &[u8]) -> impl Iterator<Item = Result<Block<'_>, Error>> {
                 (Some(Err(())), _) | (_, Some(Err(()))) => return fail(Error::Overrun(here)),
                 (None, None) => Target::Memory(addr),
             };
+            // Those two are written through registers, a word at a time.
+            if size % 4 != 0 && !matches!(target, Target::Memory(_)) {
+                return fail(Error::Unaligned(here));
+            }
             return Some(Ok(Block { target, data }));
         }
     })
 }
 
-/// Which of the fixed buffers holds `len` bytes at the unit's address `addr`, and at what offset
-/// in it: `None` if the bytes are not wholly inside one.
+/// Which of the buffers that take blocks holds `len` bytes at the unit's address `addr`, and at
+/// what offset in it: `None` if the bytes are not wholly inside one.
 #[must_use]
 pub fn fixed_buffer(addr: u32, len: u32) -> Option<(Buffer, u32)> {
-    [
-        (Buffer::Icache, ICACHE),
-        (Buffer::Dummy, DUMMY),
-        (Buffer::Debug, DEBUG),
-    ]
-    .into_iter()
-    .find_map(|(b, r)| match within(addr, len, r) {
-        Some(Ok(off)) => Some((b, off)),
-        _ => None,
-    })
+    [(Buffer::Icache, ICACHE), (Buffer::Dummy, DUMMY)]
+        .into_iter()
+        .find_map(|(b, r)| match within(addr, len, r) {
+            Some(Ok(off)) => Some((b, off)),
+            _ => None,
+        })
 }
 
-/// The fixed buffers.
+/// The buffers that take blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Buffer {
     Icache,
     Dummy,
-    Debug,
 }
 
 /// A firmware version, as the unit's data memory holds it once loaded (02 §2.1).
