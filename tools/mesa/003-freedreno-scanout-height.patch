@@ -1,0 +1,20 @@
+freedreno: room for the last rows in a display driver's buffer
+
+With a display driver of its own (kmsro), a scan-out buffer is the display driver's dumb buffer, made
+with the image's height. The layout of a linear image counts rows in fours, so a mode whose height is
+not a multiple of four (1680x1050) got a buffer a few rows short, and the import failed with
+"invalid size".
+
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -1455,6 +1455,10 @@
+ 
+       /* note: alignment is wrong for a6xx */
+       scanout_templat.width0 = align(tmpl->width0, screen->info->gmem_align_w);
++      /* The layout of a linear image has whole groups of four rows: a display
++       * driver's buffer for a mode such as 1680x1050 must have room for them.
++       */
++      scanout_templat.height0 = align(tmpl->height0, 4);
+ 
+       scanout =
+          renderonly_scanout_for_resource(&scanout_templat, screen->ro, &handle);

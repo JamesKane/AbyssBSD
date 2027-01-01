@@ -36,8 +36,6 @@ const RING: u32 = 0;
 /// in milliseconds.
 const FENCE_WAIT_S: u32 = 30;
 const RING_WAIT_MS: u32 = 2000;
-/// How long a closing file waits for its submissions, in milliseconds.
-const CLOSE_WAIT_MS: u32 = 3000;
 
 /// What a buffer was made with, kept with the buffer.
 struct Made(u32);
@@ -48,6 +46,10 @@ struct Mapped {
     len: u64,
     /// Kept while the table leads to its pages.
     _gem: Arc<Gem>,
+    /// Its pages, if another driver made it with pages the processor caches (a display
+    /// driver's buffer that the compositor draws into): the graphics processor sees memory
+    /// and not the caches, so the driver keeps the two the same.
+    cached: Option<Arc<[u64]>>,
 }
 
 /// What a file has.
@@ -75,16 +77,23 @@ pub(crate) struct Gpu {
     retired: Vec<PageTables>,
 }
 
+/// A submission's command buffers, and of each whether it only restores the context's state.
+type Commands = Vec<(Buffer, bool)>;
+
 /// A submission in the ring.
 pub(crate) struct Pending {
     seq: u32,
     file: u64,
     fence: Arc<SubmitFence>,
-    /// To write it again after a restart of the core.
+    /// To write it again after a restart of the core: its command buffers, and of each
+    /// whether it only restores the context's state, which is run when the command processor
+    /// comes from another context or from a restart.
     table: Table,
-    buffers: Vec<Buffer>,
+    buffers: Commands,
     /// The buffers it names, kept until it is done.
     _keep: Vec<Arc<Gem>>,
+    /// The pages of those the processor caches, which it must read anew afterwards.
+    cached: Vec<Arc<[u64]>>,
 }
 
 /// A submission's completion: the ring's fence reaching its number, or the driver giving it
@@ -161,6 +170,11 @@ impl Device {
             pending.drain(..n).collect()
         };
         if !done.is_empty() {
+            // Before anyone hears of it: what the graphics processor wrote is not in the
+            // processor's caches.
+            for pages in done.iter().flat_map(|p| p.cached.iter()) {
+                self.drop_cached(pages);
+            }
             // The buffers they kept go with no lock held.
             drop(done);
             self.wake_waiters();
@@ -183,6 +197,14 @@ impl Device {
             p.fence.fail();
         }
         self.wake_waiters();
+    }
+
+    /// Writes back and drops the processor's cache lines over `pages`.
+    fn drop_cached(&self, pages: &[u64]) {
+        let mem = self.tag.memory();
+        for &pa in pages {
+            mem.invalidate(mem.virt(pa).as_ptr(), 0x1000);
+        }
     }
 
     fn file_pending(&self, file: u64) -> bool {
@@ -223,11 +245,8 @@ impl Device {
     /// Does what closed files and handles left to do. Every request begins with it, so that a
     /// program sees its own closes in order; the worker does it for a file that asks no more.
     pub(crate) fn settle(&self, s: &Sleepable) {
-        loop {
-            let next = self.closed.lock().pop_front();
-            let Some(next) = next else {
-                return;
-            };
+        let all: Vec<Closed> = self.closed.lock().drain(..).collect();
+        for next in all {
             match next {
                 Closed::Handle(id, gem) => {
                     let mut gpu = self.gpu.lock(s);
@@ -238,20 +257,17 @@ impl Device {
                         self.reap(id, file);
                     }
                 }
+                // What it submitted runs to its end first, or is given up by the watch: a
+                // table must not go from under the command processor.
+                Closed::File(id) if self.file_pending(id) => {
+                    self.closed.lock().push_back(Closed::File(id));
+                }
                 Closed::File(id) => self.close_file(s, id),
             }
         }
     }
 
     fn close_file(&self, s: &Sleepable, id: u64) {
-        // What it submitted runs to its end first, within a limit: a table must not go from
-        // under the command processor.
-        let mut waited = 0;
-        while self.file_pending(id) && waited < CLOSE_WAIT_MS {
-            self.complete();
-            bus::manager().sleep_ms(s, 1);
-            waited += 1;
-        }
         let mut gpu = self.gpu.lock(s);
         let Some(file) = gpu.files.remove(&id) else {
             return;
@@ -303,7 +319,7 @@ impl Device {
     }
 
     /// Puts `gem` at `at` in `file`'s table.
-    fn map(&self, file: &mut File, gem: &Arc<Gem>, at: u64) -> Result<(), Errno> {
+    fn map(&self, file: &mut File, gem: &Arc<Gem>, at: u64) -> Result<Vec<u64>, Errno> {
         let read_only = gem
             .tag()
             .and_then(|t| t.downcast_ref::<Made>())
@@ -321,7 +337,7 @@ impl Device {
         let root = file.table.root;
         let mut done = 0u64;
         let mut r = Ok(());
-        for pa in pages {
+        for &pa in &pages {
             let va = at + done;
             if pa >= smmu::REACH
                 || pt::indirect::map(&mut mem, root, smmu::VA_BITS, va, pa, 0x1000, page).is_err()
@@ -334,7 +350,7 @@ impl Device {
         if r.is_err() && done != 0 {
             let _ = pt::indirect::unmap(&mut mem, root, smmu::VA_BITS, at, done);
         }
-        r
+        r.map(|()| pages)
     }
 
     /// The address of `gem` in the caller's table: the one it has, or else `want`, or else the
@@ -355,16 +371,26 @@ impl Device {
                 .map_err(|_| Errno::EBUSY)?,
             None => file.space.allocate(len).ok_or(Errno::ENOSPC)?,
         };
-        if let Err(e) = self.map(file, gem, at) {
-            file.space.release(at);
-            return Err(e);
-        }
+        let pages = match self.map(file, gem, at) {
+            Ok(pages) => pages,
+            Err(e) => {
+                file.space.release(at);
+                return Err(e);
+            }
+        };
+        // Its own buffers are never in a cache; another driver's may be, with lines the
+        // processor has yet to write: they go to memory now, not over a later drawing.
+        let cached = (gem.placement().cache == CacheMode::WriteBack).then(|| {
+            self.drop_cached(&pages);
+            Arc::<[u64]>::from(pages)
+        });
         file.mapped.insert(
             key(gem),
             Mapped {
                 at,
                 len,
                 _gem: Arc::clone(gem),
+                cached,
             },
         );
         Ok(at)
@@ -421,12 +447,11 @@ impl Device {
 
     /// Writes one submission into the ring and has the command processor take it. Called with
     /// the render lock held.
-    fn queue(&self, s: &Sleepable, table: Table, buffers: &[Buffer]) -> Result<u32, Errno> {
+    fn queue(&self, s: &Sleepable, table: Table, buffers: &[(Buffer, bool)]) -> Result<u32, Errno> {
         let engine = self.engine.lock().clone().ok_or(Errno::EIO)?;
         let mut ring = *self.ring.lock();
-        let switch = (ring.loaded != Some(table.context)).then_some(table);
         let seq = ring.next_sequence();
-        let packets = ring::submission(seq, engine::BOOKKEEPING_AT, switch, buffers);
+        let packets = packets(&ring, seq, table, buffers);
         let mut waited = 0;
         while ring.put(&*engine, &packets).is_err() {
             if waited >= RING_WAIT_MS {
@@ -469,15 +494,31 @@ impl Device {
         core3d::halt(&self.unit_regs());
         *self.core_state.lock() = gmu::Core::Hung;
         self.stop_unit();
+        // The bank is as after a first start, with no process's table: the next submission
+        // opens its lower half again, and nothing the unit cached of the old tables is left.
+        let unit = self.translating.lock().as_mut().and_then(|t| {
+            let was = t.lower;
+            t.lower = false;
+            was.then_some(t.unit)
+        });
+        if let Some(unit) = unit
+            && let Err(e) = smmu::set_process_table(&self.smmu, &unit, smmu::CORE_BANK, None)
+        {
+            self.log(format_args!("the process table was not taken away: {e:?}"));
+        }
         // The ring starts again behind what is left: a start moves the fence up to the last
         // number given out, which would finish submissions that have not run.
         let last = self.ring.lock().sequence;
         self.ring.lock().sequence = ring::Memory::fence(&*engine);
         let again = self.start_unit(s).and_then(|_| self.start_core(s));
         match again {
-            Ok(text) => self.log(format_args!("restarted: {text}")),
+            Ok(text) => {
+                self.log(format_args!("restarted: {text}"));
+                *self.core_status.lock() = text;
+            }
             Err(text) => {
                 self.log(format_args!("not restarted: {text}"));
+                *self.core_status.lock() = text;
                 self.ring.lock().sequence = last;
                 // Nothing will run what is left.
                 let left: Vec<Pending> = self.pending.lock().drain(..).collect();
@@ -490,7 +531,7 @@ impl Device {
             }
         }
         // The lower half is as it was; what was pending goes in again, with its numbers.
-        let left: Vec<(Table, Vec<Buffer>, u32)> = self
+        let left: Vec<(Table, Commands, u32)> = self
             .pending
             .lock()
             .iter()
@@ -498,8 +539,7 @@ impl Device {
             .collect();
         let mut ring = *self.ring.lock();
         for (table, buffers, seq) in left {
-            let switch = (ring.loaded != Some(table.context)).then_some(table);
-            let packets = ring::submission(seq, engine::BOOKKEEPING_AT, switch, &buffers);
+            let packets = packets(&ring, seq, table, &buffers);
             if ring.put(&*engine, &packets).is_err() {
                 // No room, which an empty ring has for all it held before: given up from here.
                 let mut rest = Vec::new();
@@ -518,12 +558,28 @@ impl Device {
             }
             ring.loaded = Some(table.context);
         }
-        ring.sequence = last;
+        // The numbers given out go on from the last one, or from the one the start's own
+        // submission took if nothing was left to run again: never one a fence has already.
+        if last.wrapping_sub(ring.sequence) <= u32::MAX / 2 {
+            ring.sequence = last;
+        }
         *self.ring.lock() = ring;
         core3d::kick(&self.unit_regs(), &ring, &*engine);
         self.wake_waiters();
         drop(gpu);
     }
+}
+
+/// The ring's words for one submission: with the change of table and the buffers that restore
+/// state when the command processor does not have this context loaded.
+fn packets(ring: &ring::Ring, seq: u32, table: Table, buffers: &[(Buffer, bool)]) -> Vec<u32> {
+    let switch = ring.loaded != Some(table.context);
+    let run: Vec<Buffer> = buffers
+        .iter()
+        .filter(|(_, restore)| switch || !restore)
+        .map(|(b, _)| *b)
+        .collect();
+    ring::submission(seq, engine::BOOKKEEPING_AT, switch.then_some(table), &run)
 }
 
 /// The card's driver side.
@@ -946,13 +1002,13 @@ impl Render {
                 if end > m.len {
                     return Err(Errno::EINVAL);
                 }
-                if c.restore && !restore {
-                    continue;
-                }
-                buffers.push(Buffer {
-                    at: m.at + u64::from(c.offset),
-                    words: c.words,
-                });
+                buffers.push((
+                    Buffer {
+                        at: m.at + u64::from(c.offset),
+                        words: c.words,
+                    },
+                    c.restore,
+                ));
             }
             let table = Table {
                 root: file.table.root,
@@ -974,6 +1030,10 @@ impl Render {
                 table,
                 buffers: buffers.clone(),
                 _keep: gems.iter().map(|(g, _)| Arc::clone(g)).collect(),
+                cached: gems
+                    .iter()
+                    .filter_map(|(g, _)| file.mapped.get(&key(g))?.cached.clone())
+                    .collect(),
             });
             if let Err(e) = d.queue(s, table, &buffers) {
                 // Not in the ring, and its number not given out.

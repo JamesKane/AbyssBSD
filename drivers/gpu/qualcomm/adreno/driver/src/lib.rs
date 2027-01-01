@@ -868,8 +868,7 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
         let mut wake = || {
             d.ask.load(Ordering::Acquire) != ASK_NOTHING
                 || d.exit.load(Ordering::Acquire)
-                || !d.closed.lock().is_empty()
-                || (!watching && !d.pending.lock().is_empty())
+                || (!watching && (!d.closed.lock().is_empty() || !d.pending.lock().is_empty()))
         };
         let limit = if watching { WATCH_NS } else { u64::MAX / 2 };
         let woken = bus::manager().wait_timeout(s, &d.queue, &mut wake, limit);
@@ -1268,6 +1267,7 @@ impl Driver for Msm {
                     _ => Err(Errno::EINVAL),
                 }),
             );
+            let render_status = Arc::clone(&smmu_dev);
             let (core_show, core_set, core_status) = (
                 Arc::clone(&smmu_dev),
                 Arc::clone(&smmu_dev),
@@ -1310,6 +1310,22 @@ impl Driver for Msm {
                 "How the 3D core's last start went",
                 sysctl::Value::Str(Box::new(move |out| {
                     out.push_str(&core_status.core_status.lock())
+                })),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "render",
+                "The render node's open files, submissions in the ring, closes not yet done, and the last sequence number",
+                sysctl::Value::Str(Box::new(move |out| {
+                    let d = &render_status;
+                    out.push_str(&format!(
+                        "{} files, {} pending, {} closes, sequence {}",
+                        d.open_files.load(Ordering::Acquire),
+                        d.pending.lock().len(),
+                        d.closed.lock().len(),
+                        d.ring.lock().sequence,
+                    ));
                 })),
             );
             let _ = t.add_value(
