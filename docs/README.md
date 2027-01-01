@@ -38,7 +38,7 @@ carry no history: git has it.
 |---|---|
 | Kernel | [architecture contracts](kernel/isa-seam.md), [processes](kernel/processes.md), [the process core as a crate](designs/process-core.md), [FreeBSD's formats at the kernel's edge](designs/kernel-edge.md), [memory](kernel/memory.md), [hardening](kernel/hardening.md), [dumps](kernel/dumps.md) |
 | Drivers | [model](drivers/model.md), [writing drivers](drivers/writing-drivers.md), [layout and modules](drivers/modules.md), [IOMMU](drivers/iommu.md) |
-| Storage | [VFS](storage/vfs.md), [ZFS](storage/zfs.md), [FUSE](storage/fusefs.md) |
+| Storage | [VFS](storage/vfs.md), [ZFS](storage/zfs.md), [ZFS-Lite](storage/zfs-lite.md) (designed), [FUSE](storage/fusefs.md) |
 | Network | [stack](net/networking.md), [interfaces on interfaces](net/interfaces.md), [pf](net/pf.md) |
 | Devices | [USB, input, terminals](devices/usb-input-vt.md), [audio](devices/audio.md) |
 | Graphics | [overview](graphics/overview.md), [Sky1 display](graphics/sky1-display.md), [panthor](graphics/panthor.md), [Radeon](graphics/radeon.md), [Southern Islands](graphics/southern-islands.md), [Intel UHD 630](graphics/intel-uhd630.md) |

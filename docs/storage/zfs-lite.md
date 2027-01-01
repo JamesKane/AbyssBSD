@@ -1,0 +1,450 @@
+# ZFS-Lite
+
+Status: designed, not built
+
+ZFS-Lite is a ZFS written in Rust for the machines AbyssBSD is for: a desktop or workstation with one to four disks.
+It reads and writes the OpenZFS on-disk format, and FreeBSD's `zpool`, `zfs` and `bectl` drive it unchanged, but it
+is built on the kernel's own page cache, locks, storage requests and module interface, with no porting layer and no
+C. It replaces the OpenZFS module ([zfs.md](zfs.md)), which stays the built one until §15's switch.
+
+The design is ModernBSD's ZFS-Lite (`~/Projects/OS/ModernBSD`: `docs/roadmap/ZFS-Lite.md`, `docs/lld/zfs-read.md`,
+`zfs-write.md`, `zfs-control.md`), respecified for Rust and for this kernel. The behaviour reference for everything a
+program or another system can observe is stock FreeBSD 15.2.
+
+## 1. Goals and boundaries
+
+### 1.1 Goals
+
+1. **The kernel's own mechanisms only.** No Solaris porting layer, no second cache for file data, no task-queue
+   pipeline, no name/value lists inside the engine, no C and no clang in the build.
+2. **Desktop scale.** One to four disks, magnetic or solid state, single, striped or mirrored; 8 to 64 GiB of memory
+   shared with a compositor, a browser and a compiler. Interactive latency, power cuts and unplugged disks matter
+   more than the throughput of a disk shelf.
+3. **The interfaces people know.** `zpool`, `zfs`, `bectl`, `mount -t zfs`, `.zfs/snapshot`, a ZFS root with boot
+   environments, and the sysctls `top` reads, all from FreeBSD's unchanged userland.
+4. **Pools move both ways.** A pool made here imports, scrubs clean and boots on FreeBSD 15.2, and FreeBSD's desktop
+   pools import here (§4).
+
+### 1.2 What is given up
+
+The OpenZFS module does these and ZFS-Lite does not. Each is refused by name, never half done.
+
+| Given up | What a user gets instead |
+|---|---|
+| RAID-Z, dRAID, spares, separate log, cache, special and dedup devices, device removal | Mirrors and stripes; such a pool is refused at import (§4.3) |
+| Deduplication, block cloning | `copy_file_range` copies; a pool with either active imports read-only |
+| Volumes | Files, `md` and GPT swap partitions |
+| Native encryption | GELI under the pool, as the installer lays it out ([installer.md](../system/installer.md) §2.4) |
+| Delegation (`zfs allow`), datasets attached to jails, channel programs | The superuser administers pools |
+| `gzip` compression for new data | `lz4`, and `zstd` from stage L5; `gzip` blocks are still read |
+| Resumable, redacted and raw send streams | Full and incremental streams, from stage L5 |
+
+Pools made by the OpenZFS module here hold test data only and are not migrated.
+
+## 2. Sources and licence
+
+Every file is BSD-2-Clause. No Common Development and Distribution License (CDDL) file is compiled into the module,
+and at the switch `contrib/openzfs` leaves the tree (§15).
+
+Sources, in the order they are used:
+
+1. **ModernBSD's ZFS-Lite**, BSD-2-Clause C by the same owner (`lib/src/zfs.c`, `zfs_write.c`, `zfs_zstd.c`,
+   `nvlist.c`, `services/fs/zfs*.c`, `contract/zfs/`). It may be ported; a ported file keeps its copyright line.
+2. **`lib/fs/zfs-boot`**, already in this tree, which becomes the read half of `lib/fs/zfs` (§3).
+3. **FreeBSD's `stand/libsa/zfs`** (BSD-2-Clause): layouts, the features a reader must know, name/value list framing.
+4. **Published format descriptions**: the ZFS On-Disk Specification, the feature descriptions in
+   `zpool-features(7)`, RFC 8878 (Zstandard), the LZ4 block format, FIPS 180-4, the BLAKE3 specification.
+5. **Stock FreeBSD 15.2 as a black box**: `zdb`, `zpool scrub`, `ktrace` and DTrace of the userland tools, pools
+   exchanged both ways ([freebsd-parity](../../.claude/skills/freebsd-parity)).
+
+OpenZFS's CDDL kernel sources are not opened for this work. Open, for the owner: whether that rule is as strict here
+as in ModernBSD, since this tree has held those sources; and whether the Rust in `modules/zfs/src/zpl` that was
+written to behave as named CDDL files (`acl.rs` and others) may be carried over. Until ruled, it is not.
+
+## 3. Crates
+
+The split is UFS's ([vfs.md](vfs.md) §10.3): the format and a synchronous engine in a library that runs on the host,
+the kernel's threads and interfaces in the module.
+
+| Crate | Kind | Holds |
+|---|---|---|
+| `lib/data/nvpair` | `no_std`, `forbid(unsafe_code)` | Sun name/value lists in both encodings: XDR (labels, the stored pool configuration) and native little-endian (`/dev/zfs`). Not `lib/data/nv`, which is FreeBSD's `libnv` format |
+| `lib/data/lz4`, `lib/data/zstd` | `no_std`, `forbid(unsafe_code)` | Block codecs. Zstandard is a decoder until stage L5 |
+| `lib/data/crypto` | exists | SHA-256 and SHA-512 are there; BLAKE3 is added |
+| `lib/fs/zfs` | `no_std` + `alloc`, `forbid(unsafe_code)` | The format (§5) and the engine (§6 to §9) over the traits `VdevIo` and `Clock`. Absorbs `lib/fs/zfs-boot`; the loader uses its read half |
+| `modules/zfs` | module, `zfs.ko` | Disks as `VdevIo`, the sync and scrub threads, the metadata cache's memory hook, the pager, the file system type, `/dev/zfs`, sysctls, root import |
+
+Rules of `lib/fs/zfs`:
+
+- Everything read from a disk or from `/dev/zfs` is untrusted. Parsers take byte slices and return
+  `Result<_, Error>`; no cast of a slice to a structure, no index without a checked length, no recursion whose depth
+  the input chooses (block trees and nested lists are walked with an explicit bounded stack).
+- `Error` is an enum: `Io`, `Checksum`, `Corrupt(&'static str)`, `Unsupported(&'static str)`, `NoSpace`, `ReadOnly`,
+  `Busy`, `Exists`, `NotFound`, `NoMemory`. The module maps it to `Errno` in one place.
+- Allocation is fallible ([engineering.md](../dev/engineering.md) §3.6); the write path allocates nothing it cannot
+  reserve before a transaction is assigned.
+- Each engine call takes the implementation's context, `Sleepable` in the kernel and `()` on the host, as UFS's do.
+
+## 4. Pools it reads and writes
+
+### 4.1 Layout
+
+Pool version 5000. Top-level devices are single disks or mirrors of two or three, up to eight of them striped. A leaf
+is a partition, a whole disk, an `md` device or (for tests) a file. New pools use 4 KiB sectors (`ashift` 12) unless a
+larger sector size is reported or another `ashift` from 9 to 13 is asked for. Records are up to 1 MiB.
+
+### 4.2 Checksums and compression
+
+| | Read | Written |
+|---|---|---|
+| Checksums | fletcher2, fletcher4, SHA-256, SHA-512/256, BLAKE3, the label and intent-log forms | fletcher4 (default), SHA-256, BLAKE3 |
+| Compression | `lz4`, `zstd`, `lzjb`, `zle`, `gzip`, embedded blocks | `lz4` (default), `off`, embedded blocks; `zstd` 1 to 9 from L5 |
+
+Skein, Edon-R and compression settings not written are refused when set (`ENOTSUP`); a block that uses one fails
+with a checksum error naming it.
+
+### 4.3 Features
+
+Three outcomes, decided at import from the pool's feature tables and device tree and printed with the feature's name:
+
+- **Read and write**: every active feature is in the maintained set.
+- **Read-only**: every active feature is known or read-only compatible, but one of them cannot be maintained.
+- **Refused** (`ENOTSUP`): a feature needed to read is unknown, or the device tree holds a kind §1.2 gives up.
+
+| Set | Features |
+|---|---|
+| Enabled at `zpool create` and maintained | `async_destroy`, `empty_bpobj`, `enabled_txg`, `extensible_dataset`, `embedded_data`, `hole_birth`, `lz4_compress`, `spacemap_histogram`, `spacemap_v2`, `vdev_zaps_v2`, `large_blocks`, `blake3`, `sha512`; `zstd_compress` from L5 |
+| Maintained when a FreeBSD-made pool has them active | `log_spacemap`, `large_dnode`, `userobj_accounting`, `project_quota` (accounting kept, project limits not enforced), `filesystem_limits`, `livelist`, `head_errlog`, `zilsaxattr`, `dynamic_gang_header`, `bookmarks`, `bookmark_v2`, `bookmark_written` |
+| Read-only when active | `block_cloning`, `block_cloning_endian`, `fast_dedup` and classic deduplication, `zpool_checkpoint`, `obsolete_counts`, `resilver_defer`, `device_rebuild`, `large_microzap`, `physical_rewrite`, multihost protection |
+| Refused when active | `encryption`, `device_removal`, `draid`, `raidz_expansion`, `redaction_bookmarks`, `redacted_datasets`, `redaction_list_spill`, `longname`, `edonr`, `skein`, anything unknown that is not read-only compatible |
+
+- `zpool create` enables the first row whatever `feature@` properties the tool sends, and a compatibility file
+  `/usr/share/zfs/compatibility.d/abyssbsd` names the same set for pools made elsewhere.
+- `livelist` matters: a boot environment is a clone, and a clone on a FreeBSD-made pool keeps a live list that every
+  write and free in it must update. `userobj_accounting` is active in every dataset FreeBSD makes.
+- The table is checked against FreeBSD 15.2's feature list in stage L0; a feature missing from it is treated as
+  unknown.
+
+## 5. Format types
+
+Newtypes, so units cannot be mixed: `Txg(u64)`, `Guid(u64)`, `ObjectId(u64)`, `BlockId(u64)`, `Ashift(u8)`,
+`VdevId(u32)`, `Dva { vdev, offset, asize }`, `Lsize`, `Psize`. A block pointer is decoded once into an enum:
+
+```rust
+pub enum BlockPtr {
+    Hole { birth: Txg },
+    Embedded { kind: EmbeddedKind, lsize: Lsize, compress: Compress, payload: [u8; 112], psize: u8 },
+    Block { dvas: Dvas, lsize: Lsize, psize: Psize, compress: Compress, checksum: Checksum,
+            cksum: [u64; 4], kind: ObjectType, level: u8, birth: Txg, phys_birth: Txg, fill: u64, gang: bool },
+}
+```
+
+Decoders and encoders exist for: labels and the uberblock ring, block pointers (gang headers of both sizes), object
+sets and dnodes (large dnodes, bonus, spill), micro and fat name tables with the upgrade between them, system
+attributes (registry, layouts, packing) and the old znode layout (read), directories, datasets, dead lists and block
+pointer objects, space maps (one-word and two-word entries, the pool-wide log), the intent log's chain and records.
+Every encoder has a round-trip test with its decoder and a byte comparison with a FreeBSD-made block.
+
+## 6. States and locks
+
+### 6.1 States
+
+```rust
+pub enum PoolState { Importing, Online, Degraded, Suspended, Exporting, Faulted }
+pub enum LeafState { Closed, Opening, Healthy, Degraded, Faulted, Removed, Offline }
+pub enum CacheState { Loading, Clean, Dirty(Txg), Syncing(Txg) }
+pub enum LogState { Idle, Logging, Committing, Replaying, Disabled }
+```
+
+A transaction group and a transaction are typestates; a wrong order does not compile:
+
+```rust
+Tx<Open>      -- holds and a space reservation; dropping it releases them
+  .assign(ctx)? -> Tx<Assigned>   // joins the open group; may wait for the dirty limit
+Tx<Assigned>  -- the only type the mutators of dnodes, name tables and datasets accept
+  .commit() -> Txg                // dropping without commit is a bug the debug build panics on
+
+Group<Open> -> Group<Quiescing> -> Group<Syncing> -> Group<Committed>   // one owner: the sync thread
+```
+
+A pool `Suspended` (every copy of a device gone) fails new transactions with `EIO` until `zpool clear`, as FreeBSD's
+`failmode=continue` does.
+
+### 6.2 Lock order
+
+Every lock is an ordinary kernel lock with a class the witness checks ([engineering.md](../dev/engineering.md) §5);
+none is outside the witness, as the OpenZFS module's are. Sleeping locks, outermost first:
+
+1. `pool.config`: device tree, import and export, leaf state changes.
+2. `pool.dsl`: the dataset tree, snapshots, clones, properties.
+3. `pool.txg`: transaction group transitions.
+4. `node.meta`: one file's or object's block tree and attributes.
+5. `pool.alloc`: space maps and free ranges.
+
+Below them, never held across a disk request or a sleep: the open group's counters and the metadata cache's table.
+VFS order is the kernel's: a vnode's lock, then its range lock, then anything above. The pager is called with pages
+busy and takes `node.meta` only; it never assigns a transaction while a page is busy (§8.2).
+
+## 7. The write engine
+
+### 7.1 A transaction group's commit
+
+One sync thread per pool commits group N every 5 seconds (`vfs.zfs.txg.timeout`), sooner when dirty data passes its
+limit or something waits:
+
+1. **Quiesce.** New transactions join N+1; wait for N's to commit.
+2. **Data and file metadata.** Write what is dirty to fresh space, never over a block that group N-1 or a snapshot
+   refers to: file records not yet written (§8.2), dnodes, indirect blocks, name tables, attributes, each dataset's
+   object set. Compress, checksum, write every healthy copy. A block replaced goes to the snapshot's dead list if it
+   was born at or before the newest snapshot, else to the deferred frees.
+3. **Pool metadata.** Allocate first, then serialize: the space of the space-map blocks, the meta object set's dirty
+   blocks and its root is allocated before the space maps are written, so that writing the maps changes no map.
+4. **Flush** every leaf written. A leaf that fails is marked and the group continues if each top-level device keeps
+   one healthy copy; otherwise the pool suspends.
+5. **Uberblock.** Write it (group N, the new root) to slot `N mod slots` of all four labels of every healthy leaf.
+6. **Flush** again. Only now is N durable: its deferred frees become allocatable from group N+2 and are queued for
+   trim.
+
+Power lost before step 6 ends leaves the newest valid uberblock pointing at N-1, whose tree was not touched. A disk
+that reports no volatile cache is not flushed ([vfs.md](vfs.md) §9.3). Changes of the pool's configuration rewrite
+two labels, flush, then the other two.
+
+### 7.2 Space
+
+Each top-level device is cut into metaslabs (at most 128 at creation). A loaded metaslab is a `RangeTree` of free
+extents with the histogram FreeBSD's tools read; allocation is first fit within a cursor region on spinning disks
+and best fit by size class on solid state, aligned to the sector. Unloaded metaslabs cost only their summary; a
+desktop pool keeps a few loaded. `copies=2` places the second copy on another top-level device when there is one.
+Space is reserved at `Tx::assign` from worst-case sizes, so `ENOSPC` comes from `write`, not from the sync thread,
+and the pool keeps FreeBSD's slop (1/32, at least 128 MiB) for deletes.
+
+### 7.3 Dirty data and pacing
+
+Dirty file data is bounded by `vfs.zfs.dirty_data_max` (the smaller of a tenth of memory and 512 MiB). Past 60% a
+writer is delayed in proportion; at the limit it waits for the sync thread. This is in addition to the page cache's
+own limit ([vfs.md](vfs.md) §9.4).
+
+### 7.4 Disk requests
+
+The engine issues plain `sys/storage` requests (`Read`, `Write`, `Flush`, `Delete`) and waits for them; a commit
+issues a batch and waits for the batch. There is no pipeline of stages. Per leaf:
+
+- **Solid state:** requests go straight down, at most a fixed number outstanding, with scrub and trim taking a
+  share that shrinks while foreground requests wait.
+- **Spinning:** writes of a commit are sorted by offset and adjacent ones joined, so a commit is a few sweeps.
+
+A mirror read takes the healthy copy with the shortest queue. A leaf's removal ([drivers/model.md](../drivers/model.md))
+fails its requests with `ENXIO`, marks it `Removed` under `pool.config`, and degrades or suspends the pool; the claim
+on the disk is released when the last request returns, never inside the removal notice.
+
+### 7.5 Self-healing, scrub, trim
+
+A copy that fails its checksum is read from another; on a writable pool the good bytes are written back over the bad
+copy and the leaf's error counts rise. Scrub walks every block pointer of the pool from the meta object set, reads
+every copy, repairs the same way, paces itself behind foreground work, and records progress so `zpool status` shows
+it and an export resumes it. `zpool attach` resilvers with the same walk. Trim is `Delete` of freed extents: by hand
+(`zpool trim`) and, with `autotrim=on`, a bounded amount after each commit.
+
+### 7.6 The intent log
+
+`fsync`, `O_SYNC` and `sync=always` must not wait a whole commit on a spinning disk. Each dataset has a chain of log
+blocks in the pool, in the stock format, so FreeBSD replays a log written here and the reverse.
+
+- Records: create, mkdir, symlink, remove, rmdir, link, rename, write, truncate, setattr, ACL and extended-attribute
+  sets. A write of up to 32 KiB is copied into the record; a larger one is written as its record's block and the log
+  points at it, and that block is not freed before its group commits.
+- `fsync` writes the file's pending records and one flush. A commit makes them obsolete and frees the chain.
+- At a writable import, a chain whose records are newer than the dataset's replay mark is replayed through the same
+  mutators the file system uses, then committed. A record kind not known fails the import of that dataset
+  read-write, naming it, rather than dropping the rest.
+- Until the log exists (stage L2a), `fsync` waits for a commit.
+
+## 8. Caches
+
+### 8.1 Metadata
+
+Object sets, dnode blocks, indirect blocks, name tables, space maps: decompressed blocks keyed by (device, offset,
+birth group), in one table with a clock hand. It is the kernel's memory to take: a hook on the page daemon
+([memory.md](../kernel/memory.md) §3.2) frees `Clean` blocks nobody holds and never waits; `Dirty` and `Syncing` blocks
+are pinned until their commit. The ceiling is an eighth of memory (`vfs.zfs.lite.meta_max`), the floor 16 MiB. It is
+not the buffer cache: blocks are variable in size, compressed on disk, never rewritten in place, and may have three
+addresses.
+
+### 8.2 File data
+
+A regular file's data lives only in its VM object's pages ([vfs.md](vfs.md) §8.1). `read`, `write`, `mmap` and
+`sendfile` share them; there is no second copy to keep coherent and nothing like `mappedread` or `update_pages`.
+
+- **Fill.** The pager reads the record holding the page into a scratch buffer, verifies, decompresses, fills the page
+  asked for and the record's other missing pages, and reads ahead by records on a sequential file. Scratch buffers
+  come from a small reserved set, so a fill under memory pressure allocates nothing.
+- **Write.** `write` opens a transaction (space, dirty limit), copies into pages with no-fault copies
+  ([vfs.md](vfs.md) §16.6) and marks them dirty. Bytes are not copied into the engine.
+- **Write-back.** The pager's write of a record may come at any time (laundry, `msync`, the syncer, `fsync`) and at
+  the latest in step 2 of the commit, which asks each dirty file for its pages. It gathers the record (reading the
+  missing part of a partly resident record), allocates, compresses, checksums and writes it at once: a new block is
+  referred to by nothing on disk until the commit. Only the block pointer waits, dirty in the file's dnode. A record
+  rewritten in the same group frees the earlier block at once, unless the intent log points at it.
+- The pager never assigns a transaction with a page busy: the space was reserved by the `write` or by the fault that
+  made the page writable, which can therefore fail with `ENOSPC` (`SIGBUS` for a mapping), as on FreeBSD.
+- A file's pager goes through `vfs::pager::Detachable`, as every module's does ([vfs.md](vfs.md) §16.5).
+
+### 8.3 What `top` is told
+
+`kstat.zfs.misc.arcstats.size` is the metadata cache plus the resident pages of ZFS files, so `top`'s "ARC" line
+still means "memory ZFS would give back". The ten other counters `top` reads are filled from the same two sources;
+`l2_hdr_size` is 0 and `vfs.zfs.compressed_arc_enabled` is 0.
+
+## 9. The file system
+
+`zfs` registers as a module type ([vfs.md](vfs.md) §16.1) with FreeBSD's flags and identity (`f_fsid` from the
+dataset's GUID). Unlike the OpenZFS module it leaves access decisions to the VFS and the kernel's NFSv4 engine
+(`vfs::acl_nfs4`, [vfs.md](vfs.md) §16.4) wherever FreeBSD's results are the same, and sets `decides` only for the
+rules that are ZFS's own.
+
+- **Operations:** lookup, create, mkdir, mknod, symlink, link, remove, rmdir, rename, setattr, read, write, truncate,
+  `fsync`, readdir with name-table cursors as cookies, holes (`SEEK_HOLE`), file flags, `pathconf`. `posix_fallocate`
+  answers `EOPNOTSUPP`; `copy_file_range` uses the generic copy.
+- **One node per object**, found through the vnode cache; an unlinked open file is on the dataset's delete queue
+  and freed at reclaim or at the next mount.
+- **ACLs** are NFSv4 lists kept in the system attributes in the stock form. `aclmode` and `aclinherit` are honoured
+  at FreeBSD's defaults; another value is refused when set.
+- **Extended attributes** are read in both stored forms and written in the system-attribute form; a value too large
+  for it is refused (`E2BIG`).
+- **Properties** kept: `mountpoint`, `canmount`, `readonly`, `atime`, `relatime`, `exec`, `setuid`, `compression`,
+  `checksum`, `recordsize`, `copies`, `quota`, `refquota`, `reservation`, `refreservation`, `sync`, `snapdir`,
+  `xattr`, `dnodesize`, `casesensitivity` (read; only `sensitive` at creation), and user properties. A property not
+  kept is stored if FreeBSD's tools set it on an existing pool and reported, but setting it answers `ENOTSUP`.
+- **Snapshots:** `.zfs/snapshot/NAME` mounts the snapshot read-only on lookup ([vfs.md](vfs.md) §16.10), as FreeBSD
+  does. Snapshot, clone, promote, rollback, rename and destroy are dataset operations under `pool.dsl` committed in
+  one group; destroy of a large dataset is asynchronous (`async_destroy`).
+- **Names** are case-sensitive and not normalized; a dataset that is otherwise mounts read-only.
+
+## 10. Control
+
+### 10.1 `/dev/zfs`
+
+The device speaks FreeBSD 15.2's protocol (`zfs_iocparm_t`, version 15, `zfs_cmd_t`, native name/value lists), with
+`zfs_cmd_t` copied out even on failure. The layouts go in `lib/base/abi`, checked by `abi-check`.
+
+`modules/zfs/src/control/` is the only code that sees them. It copies the command in, bounds and parses the lists
+into typed requests, checks privilege (changes need the superuser; queries do not), calls the engine's typed API,
+and encodes the answer:
+
+```rust
+pub enum Request<'a> {
+    PoolCreate { name: PoolName<'a>, tree: VdevSpec, props: PoolProps, root_props: DatasetProps },
+    PoolImport { .. }, PoolExport { .. }, PoolDestroy { .. }, PoolConfigs, PoolStats { .. },
+    PoolTryImport { .. }, PoolScan { .. }, PoolTrim { .. }, PoolWait { .. }, PoolHistory { .. },
+    PoolSetProps { .. }, PoolGetProps { .. }, LogHistory { .. },
+    VdevSetState { .. }, VdevAttach { .. }, VdevDetach { .. },
+    ObjsetStats { .. }, ObjsetZplProps { .. }, DatasetListNext { .. }, SnapshotListNext { .. },
+    SetProp { .. }, Create { .. }, Destroy { .. }, DestroySnaps { .. }, Rollback { .. }, Rename { .. },
+    Promote { .. }, Snapshot { .. }, Clone { .. }, GetBookmarks { .. }, GetBootEnv { .. }, SetBootEnv { .. },
+    Send { .. }, Receive { .. },            // stage L5
+}
+```
+
+A request number outside the enum answers `ENOTSUP`; there are no stubs that succeed. The set is the one stage L0
+counts from the programs that must work: `zpool`, `zfs`, `bectl`, `top`, the installer's steps, `rc.d/zpool`, `zfs`
+and `zfsbe`, `pkg` and `freebsd-update` (boot environments), and the `periodic` ZFS scripts. `zdb` reads disks
+itself and needs nothing. The kernel writes `/etc/zfs/zpool.cache` and never reads it.
+
+### 10.2 Sysctls
+
+`vfs.zfs.version.spa`, `.zpl`, `.ioctl` and `.module` (`libzfs` refuses to run without the last two),
+`vfs.zfs.txg.timeout`, `vfs.zfs.dirty_data_max`, `vfs.zfs.trim.enabled`, the `arcstats` of §8.3, per-pool counters
+under `kstat.zfs.<pool>`, and `vfs.zfs.lite.*` for this implementation's own (`mode` is 1, so a script can tell).
+OpenZFS's several hundred tunables are absent; the list is in [deviations](../overview/deviations.md) at the switch.
+
+### 10.3 Module
+
+`zfs.ko` loads and unloads as a module that is not a driver ([modules.md](../drivers/modules.md) §5.4): `EBUSY`
+while a dataset is mounted; an imported pool alone does not refuse and is exported; then the device is revoked, the
+hooks and threads drained, and the ledger checked. With no C there is no raw-lock, `setjmp` or variadic export for
+it, no 12 KiB stack rule of its own (the engine's walks are iterative), and no compiler in its build identity.
+
+## 11. ZFS root
+
+The loader's side does not change ([zfs.md](zfs.md) §12.2, [installer.md](../system/installer.md) §2.3): it reads the
+boot environment through `lib/fs/zfs`'s read half, which adds striped pools and `zstd` to what `zfs-boot` reads. The
+kernel loads the preloaded `zfs.ko` before the root mount; for `zfs:POOL/DATASET` the module tastes every disk,
+takes the newest label of the pool, imports and mounts. Boot-once stays the ESP's `NEXTBOOT` file. The installer's
+`zfs` and `encrypted-zfs` layouts are unchanged, since they use one disk, `lz4` and GELI.
+
+## 12. Kernel interfaces used
+
+All exist; ZFS-Lite adds none and lets several go (§15).
+
+| Interface | Where |
+|---|---|
+| File system types at run time, `Detachable` pagers, no-fault copies, mount on lookup | [vfs.md](vfs.md) §16 |
+| Page cache objects, write-back, the page daemon's hook, waiting allocation | `sys/vm`, [memory.md](../kernel/memory.md) |
+| Disk registry, exclusive claims, growth and removal notices, `Read`/`Write`/`Flush`/`Delete` | `sys/storage` |
+| A module's device node with per-open state, sysctls, threads, loader environment, host ID, privilege | `sys/*` |
+| NFSv4 ACL evaluation | `sys/vfs` |
+
+To confirm in L1 and L2, and to fix in the kernel if not so: a pager may take a sleeping lock and issue disk requests
+from the laundry thread; a fault that makes a page writable can ask the file system to reserve space and fail.
+
+## 13. Testing
+
+There are no external crates, so no fuzzing framework: the harnesses are ours, in `std` host tests.
+
+| Test | What it shows |
+|---|---|
+| `cargo test -p zfs`, `-p nvpair`, `-p lz4`, `-p zstd` | Vectors; encoder and decoder round trips; FreeBSD-made blocks byte for byte |
+| Mutation runs (a seeded generator corrupting corpus pools, lists and compressed streams; a panic, overflow or unbounded loop is a failure) | No input breaks a parser |
+| Engine on a host image with a `VdevIo` that stops after the n-th write, for every n of a workload | Every cut leaves a pool that imports with the last flushed group, here and (sampled) under FreeBSD's `zdb` |
+| Host tests that pause at named points: commit against a free, cache eviction against a dirty block, leaf removal during a commit | The three races ModernBSD models, each with its planted defect caught |
+| Boot cases `ARCH-zfs`, `-zfs-lowmem`, `-zfs-reboot`, `-zfsroot` | Load and unload with an empty ledger; FreeBSD's tools end to end; memory pressure; kill of QEMU mid-write then replay; a mirror leaf removed under load |
+| `tests/zfs/exchange.sh` | Pools made here pass FreeBSD 15.2's `zpool scrub` with no errors and `zdb -c -b` with no leaks and matching checksums; FreeBSD's pools of §4.3's first two rows are written here and pass the same |
+| `cargo xtask pjdfstest`, `tests/diff/scenarios/zfs*.sh` | FreeBSD's results, line for line, less the rows of §1.2 |
+| `cargo xtask --remote perf --suite zfs` | The bound of §14 |
+
+Every pool a test writes is checked by stock FreeBSD's `zdb` and scrub: they are the judge of the format, not our
+own reader. The build server's rules for pools stand ([zfs.md](zfs.md) §14).
+
+## 14. Performance and memory
+
+The bound is unchanged: the `fs.zfs` component's geometric mean at most 1.02 against stock FreeBSD 15.2 with OpenZFS
+on the same machine ([performance.md](../dev/performance.md)), on a fresh pool of 1 GiB or more. Expected from the
+design, to be measured and not assumed: warm reads and mapped files gain from the single copy; `fsync` depends on the
+intent log (§7.6); creates depend on the name-table and dnode paths holding no lock across a disk request. A spinning
+disk has no reference machine yet; the sorted commit (§7.4) is measured on one before stage L3 ends.
+
+Memory: file pages are the page cache's and are reclaimed as any file's; metadata is capped (§8.1). A 512 MiB guest
+runs the `-zfs-lowmem` case.
+
+## 15. Stages and the switch
+
+| Stage | Built | Exit |
+|---|---|---|
+| L0 | The contract counted on stock 15.2: requests, sysctls, features, per program (§10.1); §4.3's table checked | Committed as `tests/corpus/zfs/contract.tsv` |
+| L1 | `nvpair`, codecs, `lib/fs/zfs` read half (from `zfs-boot`), read-only mounts of single, striped and mirrored pools, `.zfs`, mirror fallback | Checksums of every file of FreeBSD-made pools match; mutation runs clean; the loader uses the crate |
+| L2a | Space maps, commits, the pager's write-back, every file operation, snapshots and clones, self-healing, scrub, trim, leaf removal; `fsync` by commit | Exchange both ways; write-cut test; QEMU kill test |
+| L2b | The intent log and replay | FreeBSD replays our log and we replay FreeBSD's |
+| L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root, the installer's layouts | §13's boot cases, pjdfstest, differential scenarios, the 2% bound, both architectures and riscv64 in QEMU |
+| L4 | The switch, below | One `zfs.ko`, no C |
+| L5 | Send and receive (full, incremental), `zstd` compression, extended attributes in the directory form if wanted | Streams exchanged with FreeBSD both ways |
+
+Until L4 the new module builds as `zfslite.ko` beside the OpenZFS `zfs.ko`; both register the type `zfs` and
+`/dev/zfs`, so only one loads. At L4, after the hardware runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)):
+
+- It becomes `zfs.ko`. Removed: `contrib/openzfs`, `contrib/openzfs-abyss`, the files of `contrib/freebsd` only ZFS
+  used, `modules/zfs/c` and `spl`, `ktest_spl.ko`, `tools/openzfs`, the C compilation of modules in `xtask`, the
+  policy exception for C, and the kernel exports only the porting layer used (raw locks outside the witness,
+  `setjmp`, the thread-exit hook if nothing else needs it).
+- [zfs.md](zfs.md) is replaced by this document under its name; §1.2's rows go to
+  [deviations](../overview/deviations.md); the roadmap's ZFS speed items close or are restated.
+
+## 16. Risks
+
+| Risk | Answer |
+|---|---|
+| A block FreeBSD's `zdb` or scrub rejects (name-table hashing, attribute spill, space accounting, hole birth rules) | §13: stock tools judge every written pool, from the first writing stage |
+| A feature active on FreeBSD-made pools that is costlier to maintain than it looks (`livelist`, `log_spacemap`, `userobj_accounting`) | Such a pool imports read-only until its feature is in the maintained row; pools made here do not enable them |
+| The request set grows past what L0 counted | Counted per program before L3; anything else is `ENOTSUP` and listed |
+| The pager cannot do what §8.2 needs from the laundry thread | §12: confirmed first, in L1 and L2a, before the file operations are written |
+| Small synchronous writes on spinning disks | L2b before L3; measured on a spinning disk |
+| The rest of a partly resident record must be read under memory pressure to write one page | Reserved scratch buffers (§8.2); the `-zfs-lowmem` case |
