@@ -10,6 +10,7 @@
 //! answered both votes, nothing after a start that was never asked for, and the SMMU is
 //! written only when a stage that needs the codec's memory is asked for.
 
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use core::fmt::Write;
@@ -27,6 +28,8 @@ use regs::Bytes;
 use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
+
+mod decode;
 
 use crate::engine;
 
@@ -51,14 +54,17 @@ struct Answers {
 }
 /// The boundary the queues start on: the size the firmware is told they have.
 const QUEUE_ALIGN: u64 = 0x40_0000;
-/// The bandwidth voted for the codec's traffic to memory while its firmware only idles, in
-/// kB/s (Iris specification 01 §2).
-const BANDWIDTH_KBPS: u64 = 1000;
+/// The bandwidth voted for the codec's traffic to memory from before its firmware is loaded:
+/// the most there is to ask for, as Linux votes at power-on (Iris specification 02 §5.9).
+/// A session of a small stream needs 416,000 before its first buffer.
+const BANDWIDTH_KBPS: u64 = 15_000_000;
 
 /// The memory shared with the firmware, as the codec reaches it through the main SMMU.
 struct Shared {
     queues: DmaCoherent<u32>,
     failure: DmaCoherent<u8>,
+    /// Where a session's buffers come from: memory the codec reaches.
+    tag: DmaTag,
 }
 
 impl hfi::Shared for Shared {
@@ -122,6 +128,10 @@ pub(crate) struct Video {
     packets: AtomicU32,
     /// What the firmware answered since the last first message, and who waits for it.
     answers: SpinLock<Answers>,
+    /// What the firmware sent to a session, until the session's thread takes it; and how
+    /// much was dropped for want of room.
+    events: SpinLock<VecDeque<decode::Event>>,
+    dropped: AtomicU32,
     answered: WaitQueue,
 }
 
@@ -167,6 +177,8 @@ impl Video {
             messages: AtomicU32::new(0),
             packets: AtomicU32::new(0),
             answers: SpinLock::new(Answers::default()),
+            events: SpinLock::new(VecDeque::with_capacity(decode::EVENTS)),
+            dropped: AtomicU32::new(0),
             answered: WaitQueue::new(),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
@@ -257,7 +269,11 @@ impl Video {
                 failure.bus_addr()
             ));
         }
-        let m = Arc::new(Shared { queues, failure });
+        let m = Arc::new(Shared {
+            queues,
+            failure,
+            tag,
+        });
         *self.shared.lock() = Some(Arc::clone(&m));
         Ok(m)
     }
@@ -446,6 +462,10 @@ impl Video {
             let Ok(message) = hfi::Message::parse(&words[..got.words]) else {
                 continue;
             };
+            if message.session != 0 {
+                self.keep(&message);
+                continue;
+            }
             for p in message.packets() {
                 if p.kind == hfi::SYSTEM_ERROR {
                     a.failed = Some(format!("it answered with an error, flags {:#x}", p.flags));

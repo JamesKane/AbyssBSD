@@ -7,20 +7,44 @@ H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; 
 brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, with `qcom_rpmh` for the rails, which
 ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
-(`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
-for programs. A decoder session's messages and buffer sizes are written (`qcom_iris::session`, `sizes`) and tested on the
-host against figures worked out by hand; no session has been opened on the board. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
+(`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message; and a decoder session
+driven from inside the kernel (`video=5`, below). There is no interface for programs. On the board the power stage
+works, and so does the memory stage: the hypervisor takes both stream matches
 (matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
 sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
 with its version, `video-firmware.2.4.2`, which the driver reads in the codec's interrupt (the device's sixth, GSIV 206). The queues must start on
 a 4 MiB boundary and be told as 4 MiB long, or the firmware refuses them (status `0x4`). Of the bus bandwidth votes
-(`qcom_rpmh::bandwidth`) one is sent, before the firmware is loaded: 1000 kB/s at `MM1`, the manager the codec alone uses.
+(`qcom_rpmh::bandwidth`) one is sent, before the firmware is loaded: 15,000,000 kB/s at `MM1`, the manager the codec alone
+uses and the figure Linux votes at power-on.
 The others carry the CPUs' and the display's traffic too, a write replaces the system's whole vote, and UEFI's cannot be
 read; the codec's registers answer with them as UEFI leaves them. A non-zero status of the protected-addresses call's own
 fails the start. Once the secure world has loaded the firmware the codec's power stays as it is until the machine restarts:
 `video=0` is refused, and a driver stop leaves the codec and the memory it shares alone. Taking its power without the secure
 world's shutdown call resets the board; neither that call nor the handshake that Linux makes for a power-off with the image kept
 is made. `video=4` again sends the first message again.
+
+**A decoder session** (`video=5`, with the firmware running; `driver/src/video/decode.rs`, messages and buffer sizes from
+`qcom_iris::session` and `sizes`): the driver opens a session, gives the firmware its work buffers and the whole of
+`/boot/firmware/test/one.h264` (one H.264 picture with its parameter sets, our own test data) in one buffer, takes the
+stream's settings from the firmware, sets up the pictures' port in them, and asks for a drain; the picture that comes
+back is summed over its visible samples (FNV-1a, 64 bits, the first plane's rows and then the second's), both ports are
+stopped and the session closed. On the Q8B (2027-01-01) a 320x240 High-profile picture comes back as NV12 in a stride of
+384 by 256 lines with the same sum as a software decode of the stream, `0x1500dec216b67416`. The firmware reports 6
+reference pictures for it. It answers the count of co-located motion vector buffers with "unsupported", which is
+harmless.
+
+**A pause before the close.** The driver waits for the drain's last buffer and the answers to both stops, then 100 ms,
+before it closes a session. With the close sent at once after the stops, one session in 20 to 70 decoded its picture and
+then had its close go unanswered: the firmware read no further command, its processor not waiting for an interrupt, no
+watchdog, and a doorbell did not wake it; only a restart of the machine brought it back. With the pause 200 sessions
+ran in one boot. Why is not known; Linux sends the close at once.
+
+**The bridge to the core must be reset by the host.** After the core's domain is handed to the firmware, the driver
+writes 3, 2, 0 to the bridge reset register (`0xa0160`: bit 0 resets the bridge, bit 1 keeps the hardware from resetting
+it), as mainline Linux does and the kernel the board ships with does not. Without it the firmware fails when it first
+switches the core on, 30 to 40 ms after a session's first buffer, with `Err_Fatal - venusCoreController.c:496`, whatever
+the buffer holds. The bus vote, the domains' wait counts (the driver sets 2, 8, 2 as Linux does) and the number of
+stages make no difference to that.
 
 ## 1. Hardware
 

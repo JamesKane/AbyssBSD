@@ -98,6 +98,9 @@ const DOMAIN_COLLAPSE: u32 = 1 << 0;
 const DOMAIN_BY_HARDWARE: u32 = 1 << 1;
 const DOMAIN_RETAIN: u32 = 1 << 11;
 const DOMAIN_ON: u32 = 1 << 31;
+/// A domain's three wait counts, and the values 2, 8 and 2 in them.
+const DOMAIN_WAITS: u32 = 0x00FF_F000;
+const DOMAIN_WAITS_SET: u32 = 0x0028_2000;
 
 /// The source of the codec's clocks: the PLL, undivided, or the crystal, which always runs;
 /// and the asking that it be taken.
@@ -149,6 +152,8 @@ fn clear(io: &dyn Io, r: Reg, bits: u32) {
 
 fn domain_on(io: &dyn Io, at: u32, what: &'static str) -> Result<(), Stuck> {
     let r = Reg::Clock(at);
+    // The waits of the switch, in the counts Linux sets at its controller start.
+    io.write(r, io.read(r) & !DOMAIN_WAITS | DOMAIN_WAITS_SET);
     clear(io, r, DOMAIN_COLLAPSE | DOMAIN_BY_HARDWARE);
     wait(io, r, DOMAIN_ON, DOMAIN_ON, DOMAIN_US, what)?;
     set(io, r, DOMAIN_RETAIN);

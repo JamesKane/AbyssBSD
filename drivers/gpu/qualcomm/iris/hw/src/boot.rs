@@ -33,6 +33,9 @@ const HOST_INTERRUPT_ENABLE: Reg = Reg::Video(0xA_0148);
 const DOORBELL: Reg = Reg::Video(0xA_0150);
 const POWER_MANAGER_HANDSHAKE: Reg = Reg::Video(0xA_0168);
 // The wrapper.
+/// The bridge to the core: bit 0 resets it, bit 1 keeps the hardware from resetting it.
+const BRIDGE: Reg = Reg::Video(0xA_0160);
+const BRIDGE_RESET: [u32; 3] = [3, 2, 0];
 const INTERRUPT_STATUS: Reg = Reg::Video(0xB_000C);
 const INTERRUPT_MASK: Reg = Reg::Video(0xB_0010);
 const CORE_CLOCK_RUN: Reg = Reg::Video(0xB_0088);
@@ -112,10 +115,15 @@ pub fn start(io: &dyn Io, m: &Memory) -> Result<(), Failed> {
     Err(Failed::Silent(status))
 }
 
-/// Leaves the core's domain to the firmware, which switches it as it has work: after
-/// [`start`].
+/// Leaves the core's domain to the firmware, which switches it as it has work, and resets the
+/// bridge to the core with the hardware's own reset of it off: after [`start`]. Without the
+/// reset the firmware of the Radxa Dragon Q8B fails when it first switches the core on
+/// (`Err_Fatal - venusCoreController.c`), which is at a session's first buffer.
 pub fn hand_over(io: &dyn Io) {
     power::core_by_hardware(io, true);
+    for v in BRIDGE_RESET {
+        io.write(BRIDGE, v);
+    }
 }
 
 /// The firmware's status word and the interrupts that are waiting: for a report.

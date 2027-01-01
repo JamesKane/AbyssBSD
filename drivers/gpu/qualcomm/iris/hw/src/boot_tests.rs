@@ -185,3 +185,21 @@ fn the_reason_for_a_failure_is_text_after_a_length() {
     assert_eq!(boot::reason(buffer.len(), &|at| buffer[at], &mut out), 3);
     assert_eq!(boot::reason(6, &|at| buffer[at], &mut [0u8; 64]), 2);
 }
+
+#[test]
+fn the_bridge_to_the_core_is_reset_once_the_core_is_the_firmwares() {
+    let io = Fake::new(Firmware::Runs);
+    boot::hand_over(&io);
+    let writes = io.writes.borrow();
+    let bridge = Reg::Video(0xA_0160);
+    let by_hardware = writes
+        .iter()
+        .position(|&(r, v)| r == CORE_DOMAIN && v & 2 != 0)
+        .expect("the core's domain is handed over");
+    let reset: Vec<u32> = writes[by_hardware..]
+        .iter()
+        .filter(|w| w.0 == bridge)
+        .map(|w| w.1)
+        .collect();
+    assert_eq!(reset, [3, 2, 0]);
+}

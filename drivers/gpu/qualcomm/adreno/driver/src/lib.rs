@@ -120,6 +120,10 @@ const ASK_VIDEO_RAILS: u32 = 5;
 const ASK_VIDEO_MEMORY: u32 = 6;
 /// The video codec's firmware, with all that comes before it.
 const ASK_VIDEO_FIRMWARE: u32 = 7;
+/// One picture decoded from a test stream, by a firmware that runs.
+const ASK_VIDEO_DECODE: u32 = 8;
+/// The test stream, under the firmware directory: one H.264 picture with its parameter sets.
+const TEST_STREAM: &str = "test/one.h264";
 
 /// How long the test submission may take, in milliseconds.
 const SUBMISSION_MS: u32 = 1000;
@@ -945,6 +949,13 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             d.log(format_args!("video codec: {text}"));
             continue;
         }
+        if let (ASK_VIDEO_DECODE, Some(video)) = (ask, &d.video) {
+            let file =
+                drm::read_firmware(s, TEST_STREAM).map_err(|e| format!("no {TEST_STREAM}: {e:?}"));
+            let text = video.decode(s, file);
+            d.log(format_args!("video codec: {text}"));
+            continue;
+        }
         if let (ASK_VIDEO_ON | ASK_VIDEO_OFF, Some(video)) = (ask, &d.video) {
             let text = video.set(s, ask == ASK_VIDEO_ON);
             d.log(format_args!("video codec: {text}"));
@@ -1620,6 +1631,7 @@ impl Driver for Msm {
                         2 => ASK_VIDEO_RAILS,
                         3 => ASK_VIDEO_MEMORY,
                         4 => ASK_VIDEO_FIRMWARE,
+                        5 => ASK_VIDEO_DECODE,
                         _ => return Err(Errno::EINVAL),
                     };
                     // One thing is asked of the worker at a time.
