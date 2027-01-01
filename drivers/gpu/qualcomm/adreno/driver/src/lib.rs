@@ -122,8 +122,10 @@ const ASK_VIDEO_MEMORY: u32 = 6;
 const ASK_VIDEO_FIRMWARE: u32 = 7;
 /// One picture decoded from a test stream, by a firmware that runs.
 const ASK_VIDEO_DECODE: u32 = 8;
-/// The test stream, under the firmware directory: one H.264 picture with its parameter sets.
-const TEST_STREAM: &str = "test/one.h264";
+const ASK_VIDEO_DECODE_LAST: u32 = 10;
+/// The test streams, under the firmware directory, that `video=5`, `6` and `7` decode: one
+/// H.264 picture with its parameter sets, sixty small ones, thirty large ones.
+const TEST_STREAMS: [&str; 3] = ["test/one.h264", "test/many.h264", "test/hd.h264"];
 
 /// How long the test submission may take, in milliseconds.
 const SUBMISSION_MS: u32 = 1000;
@@ -949,9 +951,9 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             d.log(format_args!("video codec: {text}"));
             continue;
         }
-        if let (ASK_VIDEO_DECODE, Some(video)) = (ask, &d.video) {
-            let file =
-                drm::read_firmware(s, TEST_STREAM).map_err(|e| format!("no {TEST_STREAM}: {e:?}"));
+        if let (ASK_VIDEO_DECODE..=ASK_VIDEO_DECODE_LAST, Some(video)) = (ask, &d.video) {
+            let name = TEST_STREAMS[(ask - ASK_VIDEO_DECODE) as usize];
+            let file = drm::read_firmware(s, name).map_err(|e| format!("no {name}: {e:?}"));
             let text = video.decode(s, file);
             d.log(format_args!("video codec: {text}"));
             continue;
@@ -1632,6 +1634,8 @@ impl Driver for Msm {
                         3 => ASK_VIDEO_MEMORY,
                         4 => ASK_VIDEO_FIRMWARE,
                         5 => ASK_VIDEO_DECODE,
+                        6 => ASK_VIDEO_DECODE + 1,
+                        7 => ASK_VIDEO_DECODE_LAST,
                         _ => return Err(Errno::EINVAL),
                     };
                     // One thing is asked of the worker at a time.

@@ -10,7 +10,6 @@
 //! answered both votes, nothing after a start that was never asked for, and the SMMU is
 //! written only when a stage that needs the codec's memory is asked for.
 
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use core::fmt::Write;
@@ -30,6 +29,7 @@ use sync::SpinLock;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
 mod decode;
+mod session;
 
 use crate::engine;
 
@@ -128,10 +128,11 @@ pub(crate) struct Video {
     packets: AtomicU32,
     /// What the firmware answered since the last first message, and who waits for it.
     answers: SpinLock<Answers>,
-    /// What the firmware sent to a session, until the session's thread takes it; and how
-    /// much was dropped for want of room.
-    events: SpinLock<VecDeque<decode::Event>>,
-    dropped: AtomicU32,
+    /// The sessions that are open.
+    sessions: SpinLock<alloc::vec::Vec<Arc<session::Session>>>,
+    /// Sessions opened so far: the next one's name. And the turn to send a message.
+    opened: AtomicU32,
+    sending: SpinLock<()>,
     answered: WaitQueue,
 }
 
@@ -177,8 +178,9 @@ impl Video {
             messages: AtomicU32::new(0),
             packets: AtomicU32::new(0),
             answers: SpinLock::new(Answers::default()),
-            events: SpinLock::new(VecDeque::with_capacity(decode::EVENTS)),
-            dropped: AtomicU32::new(0),
+            sessions: SpinLock::new(alloc::vec::Vec::with_capacity(session::SESSIONS)),
+            opened: AtomicU32::new(1),
+            sending: SpinLock::new(()),
             answered: WaitQueue::new(),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
@@ -529,6 +531,7 @@ impl Video {
         }
         // Three messages one after the other, the doorbell after each whether asked for or
         // not, and numbered on from the last.
+        let _turn = self.sending.lock();
         let first = self.messages.fetch_add(3, Ordering::AcqRel);
         let packet = self
             .packets

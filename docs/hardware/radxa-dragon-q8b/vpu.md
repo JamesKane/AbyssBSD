@@ -23,15 +23,24 @@ fails the start. Once the secure world has loaded the firmware the codec's power
 world's shutdown call resets the board; neither that call nor the handshake that Linux makes for a power-off with the image kept
 is made. `video=4` again sends the first message again.
 
-**A decoder session** (`video=5`, with the firmware running; `driver/src/video/decode.rs`, messages and buffer sizes from
-`qcom_iris::session` and `sizes`): the driver opens a session, gives the firmware its work buffers and the whole of
-`/boot/firmware/test/one.h264` (one H.264 picture with its parameter sets, our own test data) in one buffer, takes the
-stream's settings from the firmware, sets up the pictures' port in them, and asks for a drain; the picture that comes
-back is summed over its visible samples (FNV-1a, 64 bits, the first plane's rows and then the second's), both ports are
-stopped and the session closed. On the Q8B (2027-01-01) a 320x240 High-profile picture comes back as NV12 in a stride of
-384 by 256 lines with the same sum as a software decode of the stream, `0x1500dec216b67416`. The firmware reports 6
-reference pictures for it. It answers the count of co-located motion vector buffers with "unsupported", which is
-harmless.
+**Decoder sessions** (`driver/src/video/session.rs`; messages and buffer sizes from `qcom_iris::session` and `sizes`): a
+session's user opens it for a codec, starts the stream's port, and gives stream buffers by their address as the codec
+sees it; the firmware answers the first with the stream's settings, on which the user starts the pictures' port and
+gives picture buffers; stream buffers that were read and pictures that are done are taken back, each picture with its
+time stamp, its type and whether it is to be shown. The buffers the firmware works in and the pictures it keeps for
+reference are the session's own, made again when the settings change. Up to 16 sessions are open at once; the codec's
+interrupt thread sorts what the firmware sends to each. A drain marks the last picture; both ports are stopped and the
+session closed before its memory goes.
+
+**The test from inside the kernel** (`video=5`, `6`, `7`, with the firmware running; `driver/src/video/decode.rs`) puts
+an H.264 stream from `/boot/firmware/test/` (`one.h264`, `many.h264`, `hd.h264`: our own test data, one access unit
+after each delimiter) through a session, four stream buffers in flight, and sums the visible samples of the pictures in
+the order they come (FNV-1a, 64 bits: the sum of the pictures written one after the other as raw NV12). On the Q8B
+(2027-01-01) all three give the sum of a software decode: one 320x240 picture (`0x1500dec216b67416`), sixty with B
+pictures in display order (`0x944b9115d21235d8`), and thirty of 1280x720 in two stages (`0xf8734a40df0750b7`); 120
+sessions ran in one boot. NV12 comes in lines of the width rounded up to 128, in rows of the height rounded up to 32.
+The firmware reports 6 reference pictures for these streams. It answers the count of co-located motion vector buffers
+with "unsupported", which is harmless. A stream buffer with no picture in it is answered with "data corrupt".
 
 **A pause before the close.** The driver waits for the drain's last buffer and the answers to both stops, then 100 ms,
 before it closes a session. With the close sent at once after the stops, one session in 20 to 70 decoded its picture and
