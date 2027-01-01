@@ -419,7 +419,8 @@ the hypervisor resets the machine for a write it does not allow
   handler.
 - **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. The video codec,
   streams `0x2a00` and `0x2a07`, each under the mask `0x400`, coherent, with memory only from
-  `0x25800000` up to `0xe0000000`. `smmuv2N` cannot be detached once it translates a stream. Every other
+  `0x25800000` up to `0xe0000000`; on the board the hypervisor takes both matches, which go to bank 8.
+  `smmuv2N` cannot be detached once it translates a stream. Every other
   stream is as UEFI left it.
 - **Tests** run the driver against the captured registers and a hypervisor that refuses every write not
   known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board

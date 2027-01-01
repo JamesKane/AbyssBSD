@@ -8,7 +8,8 @@ brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, 
 ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
-for programs. On the board the power stage works; the two after it have not run there. Bus bandwidth votes are worked
+for programs. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
+(matches 10 and 11, bank 8), and the queues are at `0x25801000`. The firmware stage has not run there. Bus bandwidth votes are worked
 out (`qcom_rpmh::bandwidth`) and not sent: the codec's registers answer with the votes as UEFI leaves them, and most
 bus managers on its paths carry the CPUs' and the display's traffic too, whose votes a lone one would replace.
 
