@@ -93,6 +93,7 @@ dependencies = [
  "pt",
  "qcom-cmddb",
  "qcom-dpu",
+ "qcom-iris",
  "qcom-rpmh",
  "qcom-scm",
  "regs",
@@ -1713,6 +1714,10 @@ dependencies = [
  "sched",
  "sync",
 ]
+
+[[package]]
+name = "qcom-iris"
+version = "0.0.0"
 
 [[package]]
 name = "qcom-lpass"

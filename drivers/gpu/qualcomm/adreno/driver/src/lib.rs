@@ -14,10 +14,10 @@
 //! attach: a wrong access to this hardware resets the machine, and a driver that did that at
 //! attach would keep an installed kernel from starting.
 //!
-//! The ACPI device stands for the display and the video codec as well; this driver takes of
-//! its resources only the graphics processor's. The global clock controller's registers and the
-//! SMMU's are in none of them, and are mapped by address; the SMMU's fault interrupts are added
-//! to the device by the platform description.
+//! The ACPI device stands for the display and the video codec as well. Of the codec there is
+//! its power, switched by hand ([`video`], `dev.msm.N.video`). The global clock controller's
+//! registers and the SMMU's are in none of the device's resources, and are mapped by address;
+//! the SMMU's fault interrupts are added to the device by the platform description.
 //!
 //! Behavior reference: the clean-room specification in
 //! `~/Projects/OS/chinese-wall/specs/adreno-a690` (chapters 01 to 03); Arm IHI 0062 for where an SMMU's
@@ -32,6 +32,7 @@ mod display;
 mod engine;
 mod render;
 mod unit;
+mod video;
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -107,6 +108,11 @@ const ASK_NOTHING: u32 = 0;
 const ASK_START: u32 = 1;
 /// The unit, then the core.
 const ASK_CORE: u32 = 2;
+/// The video codec's power, on and off.
+const ASK_VIDEO_ON: u32 = 3;
+const ASK_VIDEO_OFF: u32 = 4;
+/// The video codec's rails, and nothing of the codec.
+const ASK_VIDEO_RAILS: u32 = 5;
 
 /// How long the test submission may take, in milliseconds.
 const SUBMISSION_MS: u32 = 1000;
@@ -295,6 +301,8 @@ struct Device {
     domains: MmioGrant<Bytes>,
     core: MmioGrant<Bytes>,
     command_db: Option<Vec<u8>>,
+    /// The video codec, where firmware describes its registers.
+    video: Option<video::Video>,
     /// The display subsystem's registers, where firmware describes them.
     display: Option<MmioGrant<Bytes>>,
     /// The display pipeline taken over from firmware, while the card shows on it.
@@ -909,6 +917,20 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             grants = 0;
         }
         let ask = d.ask.swap(ASK_NOTHING, Ordering::AcqRel);
+        if let (ASK_VIDEO_RAILS, Some(video)) = (ask, &d.video) {
+            let text = match video::Video::rails(s) {
+                Ok(()) => "rails raised; the codec is as it was".into(),
+                Err(why) => format!("rails not raised: {why}"),
+            };
+            d.log(format_args!("video codec: {text}"));
+            *video.status.lock() = text;
+            continue;
+        }
+        if let (ASK_VIDEO_ON | ASK_VIDEO_OFF, Some(video)) = (ask, &d.video) {
+            let text = video.set(s, ask == ASK_VIDEO_ON);
+            d.log(format_args!("video codec: {text}"));
+            continue;
+        }
         if ask != ASK_START && ask != ASK_CORE {
             continue;
         }
@@ -1241,6 +1263,13 @@ impl Driver for Msm {
                 .ok()?;
             Some((0..db.len()).map(|i| db.read8(i)).collect())
         });
+        let video = match video::Video::new(cx) {
+            Ok(v) => Some(v),
+            Err(why) => {
+                bus::manager().log(format_args!("msm{}: no video codec: {why}", cx.unit()));
+                None
+            }
+        };
         // Firmware's display runs there; mapped, and read only when asked.
         let display = cx.mmio_bytes_shared(DISPLAY_WINDOW).ok();
         // The SMMU's tables and the management unit's memory: below what the SMMU puts out,
@@ -1273,6 +1302,7 @@ impl Driver for Msm {
                 domains,
                 core,
                 command_db,
+                video,
                 display,
                 pipeline: SpinLock::new(None),
                 edid: SpinLock::new(None),
@@ -1508,6 +1538,69 @@ impl Driver for Msm {
                     out.push_str(&display::identify(&identifies));
                 })),
             );
+            let (video_show, video_set, video_status) = (
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+            );
+            let video_registers = Arc::clone(&smmu_dev);
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "video_registers",
+                "The clocks and power domains of the video codec, once it was switched on",
+                sysctl::Value::Str(Box::new(move |out| {
+                    if let Some(v) = &video_registers.video {
+                        v.registers(out);
+                    }
+                })),
+            );
+            let _ = t.add_writable(
+                node,
+                sysctl::Number::Auto,
+                "video",
+                "Whether the video codec has power (write 1 to raise its rails and switch it on, \
+                 2 to raise the rails only, 0 to switch it off; the rails stay up); video_status \
+                 says how that went",
+                0,
+                sysctl::Value::Int(Box::new(move || {
+                    i32::from(
+                        video_show
+                            .video
+                            .as_ref()
+                            .is_some_and(|v| *v.state.lock() == video::State::On),
+                    )
+                })),
+                sysctl::int_writer(move |v| {
+                    let Some(video) = &video_set.video else {
+                        return Err(Errno::ENXIO);
+                    };
+                    let ask = match v {
+                        0 => ASK_VIDEO_OFF,
+                        1 => ASK_VIDEO_ON,
+                        2 => ASK_VIDEO_RAILS,
+                        _ => return Err(Errno::EINVAL),
+                    };
+                    // One thing is asked of the worker at a time.
+                    video_set
+                        .ask
+                        .compare_exchange(ASK_NOTHING, ask, Ordering::AcqRel, Ordering::Acquire)
+                        .map_err(|_| Errno::EBUSY)?;
+                    *video.status.lock() = "changing".into();
+                    video_set.queue.wake_all();
+                    Ok(())
+                }),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "video_status",
+                "How the video codec's last change of power went",
+                sysctl::Value::Str(Box::new(move |out| match &video_status.video {
+                    Some(v) => out.push_str(&v.status.lock()),
+                    None => out.push_str("no video codec: see the attach messages"),
+                })),
+            );
             let _ = t.add_value(
                 node,
                 sysctl::Number::Auto,
@@ -1560,6 +1653,9 @@ impl Driver for Msm {
         let thread = self.thread.lock().take();
         if let Some(t) = thread {
             t.join(cx.sleepable());
+        }
+        if let Some(video) = &self.dev.video {
+            video.stop();
         }
         // Nothing more runs: what is in the ring fails, and the files' tables go with the
         // device's state.

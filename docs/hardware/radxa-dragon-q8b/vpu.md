@@ -4,7 +4,8 @@ Status: reference
 
 SC8280XP's "Venus"/"Iris" VPU 2.0. In the sibling FreeBSD project it decodes H.264, HEVC and VP9 bit-exactly and encodes
 H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; GPL, not in this repository). AbyssBSD
-votes its rails up (`qcom_rpmh`, `platform/qualcomm/rpmh`) and has no driver for the codec.
+switches the codec's power on and off by hand (`dev.msm.N.video` of `msm`, with `qcom_rpmh` for the rails) and reads its
+version; it does not start the firmware.
 
 ## 1. Hardware
 
@@ -18,8 +19,14 @@ so they come from Linux (`sc8280xp.dtsi`):
 - Power: GDSCs `MVS0C` (`0xbf8`), `MVS0` (`0xd18`); RPMh rails MX and MMCX at the level the clock needs. **videocc is in
   MMCX: reading its registers with MMCX off resets the SoC** ([lessons.md](lessons.md)). The Command DB gives `mmcx.lvl`
   (`0x30080`) the levels 0, 64, 128, 192, 256, 384, 416, and `mx.lvl` (`0x30010`) 0, 16, 128, 192, 224, 256, 320, 384,
-  416, 480. **The rails are not enough:** under AbyssBSD, with MX at 256 and MMCX at 384 voted through the apps RSC and
-  answered, the first read of videocc (`0xe58`) still reset the SoC. What else its registers need is not known here.
+  416, 480. **The rails are not enough:** the video block's register bus has two clocks in the global clock
+  controller, `0x128004` and `0x128028`, which UEFI leaves off (they read `0x80000008` and `0x80000000`). Without
+  bit 0 of both set, the first read of videocc resets the SoC; with them the wrapper version reads `0x60100608`.
+- GDSC registers as read: on `0xf8226800` (the register after it `0x70000`), off `0x00226801` (`0x88000`). Off is bit
+  31 clear; bit 16 of the second register does not say it. **A domain comes on only while the clocks' source runs:** with
+  the source still at `video_pll0` and the PLL stopped, `MVS0C` stays half on (`0x68226800`). Put the source back on
+  the crystal (`0xb98` = 0, update) before the PLL stops.
+- `GCC_VIDEO_AXI0_CLK` reads `0x221` running and `0x80000220` off; it is not waited for.
 - ACPI's 2 MB window holds both: the codec's registers in the first megabyte and videocc in the last 64 KiB
   (`0x0ABF0000`), so a driver maps the one window.
 - Interconnect: `cpu-cfg` and `video-mem` (to DDR) bandwidth votes.

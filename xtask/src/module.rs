@@ -96,6 +96,7 @@ pub(crate) const MODULES: &[Module] = &[
             "adreno",
             "qcom_cmddb",
             "qcom_dpu",
+            "qcom_iris",
             "displayport",
         ],
         arches: &[Arch::Aarch64],

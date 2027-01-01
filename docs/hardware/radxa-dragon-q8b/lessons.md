@@ -21,7 +21,8 @@ crash dump**.
   is safe. The same holds for drivers: vote the domain on before touching a clock controller.
 - **The video clock controller read with only the rails voted.** With `mx.lvl` at 256 and `mmcx.lvl` at 384, both
   answered by the power manager, the first read of the controller (`0x0ABF0E58`) reset the SoC (`PM: Reset by PSHOLD`).
-  The rail is not all its registers need ([vpu.md](vpu.md)).
+  Its register bus has two clocks in the global clock controller, which firmware leaves off: set bit 0 of
+  `0x128004` and `0x128028` first ([vpu.md](vpu.md)). Other multimedia blocks have such a pair too.
 
 - **A CPU access to a physical address with nothing behind it**, such as a PCI address used without its bridge's
   translation. The firmware then reports `PM: Reset by PSHOLD`.
