@@ -279,7 +279,7 @@ Code and commit messages cite these names. A dotted number (`P11.3`) is a step o
 | M-G.5 | Orange Pi GPU (`panthor`) | partly |
 | M-G.6 | AMD RDNA2 | partly |
 | M-Z, Z0 to Z5 | OpenZFS: core, file system layer, root and speed | built |
-| M-ZL, L0 to L5 | [ZFS-Lite](../storage/zfs-lite.md): a ZFS in Rust for desktop pools, replacing OpenZFS | designed |
+| M-ZL, L0 to L5 | [ZFS-Lite](../storage/zfs-lite.md): a ZFS in Rust for desktop pools, chosen instead of OpenZFS by a loader setting | designed |
 | M-D | Scoria desktop | deferred |
 | A0 to A6 | Sound stages | built; a few outputs left |
 | F0 to F6 | `pf` stages | done |

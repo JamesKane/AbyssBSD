@@ -4,8 +4,9 @@ Status: partly built
 
 `zfs.ko` is upstream OpenZFS's portable C with an operating-system layer written in Rust. Stock FreeBSD `zpool` and
 `zfs` drive it on x86_64 and aarch64, and the system can boot from a pool. The behaviour reference is FreeBSD
-15.2's `sys/contrib/openzfs/module/os/freebsd`. Open items are in §15 and designs not built in §16. Its replacement, a
-ZFS in Rust for desktop pools, is designed in [zfs-lite.md](zfs-lite.md).
+15.2's `sys/contrib/openzfs/module/os/freebsd`. Open items are in §15 and designs not built in §16. A second
+implementation that a user may choose instead, a ZFS in Rust for desktop pools, is designed in
+[zfs-lite.md](zfs-lite.md).
 
 ## 1. What works
 

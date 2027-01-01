@@ -5,7 +5,8 @@ Status: designed, not built
 ZFS-Lite is a ZFS written in Rust for the machines AbyssBSD is for: a desktop or workstation with one to four disks.
 It reads and writes the OpenZFS on-disk format, and FreeBSD's `zpool`, `zfs` and `bectl` drive it unchanged, but it
 is built on the kernel's own page cache, locks, storage requests and module interface, with no porting layer and no
-C. It replaces the OpenZFS module ([zfs.md](zfs.md)), which stays the built one until §15's switch.
+C. It stands beside the OpenZFS module ([zfs.md](zfs.md)), which is complete: a system runs one or the other, by
+the user's choice (§15).
 
 The design is ModernBSD's ZFS-Lite (`~/Projects/OS/ModernBSD`: `docs/roadmap/ZFS-Lite.md`, `docs/lld/zfs-read.md`,
 `zfs-write.md`, `zfs-control.md`), respecified for Rust and for this kernel. The behaviour reference for everything a
@@ -25,11 +26,11 @@ program or another system can observe is stock FreeBSD 15.2.
 4. **Pools move both ways.** A pool made here imports, scrubs clean and boots on FreeBSD 15.2, and FreeBSD's desktop
    pools import here (§4).
 
-### 1.2 What is given up
+### 1.2 What only OpenZFS does
 
-The OpenZFS module does these and ZFS-Lite does not. Each is refused by name, never half done.
+ZFS-Lite refuses each of these by name, never half does it. Someone who needs one chooses OpenZFS (§15).
 
-| Given up | What a user gets instead |
+| Not in ZFS-Lite | What ZFS-Lite offers instead |
 |---|---|
 | RAID-Z, dRAID, spares, separate log, cache, special and dedup devices, device removal | Mirrors and stripes; such a pool is refused at import (§4.3) |
 | Deduplication, block cloning | `copy_file_range` copies; a pool with either active imports read-only |
@@ -39,12 +40,14 @@ The OpenZFS module does these and ZFS-Lite does not. Each is refused by name, ne
 | `gzip` compression for new data | `lz4`, and `zstd` from stage L5; `gzip` blocks are still read |
 | Resumable, redacted and raw send streams | Full and incremental streams, from stage L5 |
 
-Pools made by the OpenZFS module here hold test data only and are not migrated.
+What ZFS-Lite offers in return: one copy of file data, shared with `mmap`; memory use bounded and given back under
+pressure; a module with no CDDL code in it; an engine small enough to test on the host.
 
 ## 2. Sources and licence
 
-Every file is BSD-2-Clause. No Common Development and Distribution License (CDDL) file is compiled into the module,
-and at the switch `contrib/openzfs` leaves the tree (§15).
+Every file of ZFS-Lite is BSD-2-Clause, and no Common Development and Distribution License (CDDL) file is compiled
+into `zfslite.ko`. `contrib/openzfs` stays in the tree for `zfs.ko`; a system installed without `zfs.ko` carries no
+CDDL kernel code.
 
 Sources, in the order they are used:
 
@@ -57,9 +60,10 @@ Sources, in the order they are used:
 5. **Stock FreeBSD 15.2 as a black box**: `zdb`, `zpool scrub`, `ktrace` and DTrace of the userland tools, pools
    exchanged both ways ([freebsd-parity](../../.claude/skills/freebsd-parity)).
 
-OpenZFS's CDDL kernel sources are not opened for this work. Open, for the owner: whether that rule is as strict here
-as in ModernBSD, since this tree has held those sources; and whether the Rust in `modules/zfs/src/zpl` that was
-written to behave as named CDDL files (`acl.rs` and others) may be carried over. Until ruled, it is not.
+OpenZFS's CDDL kernel sources are not opened for this work, although they are in the tree: `zfslite.ko`'s licence
+rests on it. Nothing is shared between the two modules' sources except `lib/base/abi`'s layouts. Open, for the
+owner: whether the Rust in `modules/zfs/src/zpl` that was written to behave as named CDDL files (`acl.rs` and
+others) may be copied. Until ruled, it is not.
 
 ## 3. Crates
 
@@ -72,7 +76,7 @@ the kernel's threads and interfaces in the module.
 | `lib/data/lz4`, `lib/data/zstd` | `no_std`, `forbid(unsafe_code)` | Block codecs. Zstandard is a decoder until stage L5 |
 | `lib/data/crypto` | exists | SHA-256 and SHA-512 are there; BLAKE3 is added |
 | `lib/fs/zfs` | `no_std` + `alloc`, `forbid(unsafe_code)` | The format (§5) and the engine (§6 to §9) over the traits `VdevIo` and `Clock`. Absorbs `lib/fs/zfs-boot`; the loader uses its read half |
-| `modules/zfs` | module, `zfs.ko` | Disks as `VdevIo`, the sync and scrub threads, the metadata cache's memory hook, the pager, the file system type, `/dev/zfs`, sysctls, root import |
+| `modules/zfslite` | module, `zfslite.ko` | Disks as `VdevIo`, the sync and scrub threads, the metadata cache's memory hook, the pager, the file system type, `/dev/zfs`, sysctls, root import |
 
 Rules of `lib/fs/zfs`:
 
@@ -297,8 +301,8 @@ still means "memory ZFS would give back". The ten other counters `top` reads are
 
 ## 9. The file system
 
-`zfs` registers as a module type ([vfs.md](vfs.md) §16.1) with FreeBSD's flags and identity (`f_fsid` from the
-dataset's GUID). Unlike the OpenZFS module it leaves access decisions to the VFS and the kernel's NFSv4 engine
+`zfslite.ko` registers the type `zfs` ([vfs.md](vfs.md) §16.1) with FreeBSD's flags and identity (`f_fsid` from the
+dataset's GUID), so `mount -t zfs` and `fstab` do not change with the choice. Unlike the OpenZFS module it leaves access decisions to the VFS and the kernel's NFSv4 engine
 (`vfs::acl_nfs4`, [vfs.md](vfs.md) §16.4) wherever FreeBSD's results are the same, and sets `decides` only for the
 rules that are ZFS's own.
 
@@ -327,7 +331,7 @@ rules that are ZFS's own.
 The device speaks FreeBSD 15.2's protocol (`zfs_iocparm_t`, version 15, `zfs_cmd_t`, native name/value lists), with
 `zfs_cmd_t` copied out even on failure. The layouts go in `lib/base/abi`, checked by `abi-check`.
 
-`modules/zfs/src/control/` is the only code that sees them. It copies the command in, bounds and parses the lists
+`modules/zfslite/src/control/` is the only code that sees them. It copies the command in, bounds and parses the lists
 into typed requests, checks privilege (changes need the superuser; queries do not), calls the engine's typed API,
 and encodes the answer:
 
@@ -354,12 +358,12 @@ itself and needs nothing. The kernel writes `/etc/zfs/zpool.cache` and never rea
 
 `vfs.zfs.version.spa`, `.zpl`, `.ioctl` and `.module` (`libzfs` refuses to run without the last two),
 `vfs.zfs.txg.timeout`, `vfs.zfs.dirty_data_max`, `vfs.zfs.trim.enabled`, the `arcstats` of §8.3, per-pool counters
-under `kstat.zfs.<pool>`, and `vfs.zfs.lite.*` for this implementation's own (`mode` is 1, so a script can tell).
-OpenZFS's several hundred tunables are absent; the list is in [deviations](../overview/deviations.md) at the switch.
+under `kstat.zfs.<pool>`, and `vfs.zfs.lite.*` for this implementation's own (`vfs.zfs.lite.mode` is 1 here and
+absent under OpenZFS, so a script can tell). OpenZFS's several hundred tunables are absent.
 
 ### 10.3 Module
 
-`zfs.ko` loads and unloads as a module that is not a driver ([modules.md](../drivers/modules.md) §5.4): `EBUSY`
+`zfslite.ko` loads and unloads as a module that is not a driver ([modules.md](../drivers/modules.md) §5.4): `EBUSY`
 while a dataset is mounted; an imported pool alone does not refuse and is exported; then the device is revoked, the
 hooks and threads drained, and the ledger checked. With no C there is no raw-lock, `setjmp` or variadic export for
 it, no 12 KiB stack rule of its own (the engine's walks are iterative), and no compiler in its build identity.
@@ -368,13 +372,13 @@ it, no 12 KiB stack rule of its own (the engine's walks are iterative), and no c
 
 The loader's side does not change ([zfs.md](zfs.md) §12.2, [installer.md](../system/installer.md) §2.3): it reads the
 boot environment through `lib/fs/zfs`'s read half, which adds striped pools and `zstd` to what `zfs-boot` reads. The
-kernel loads the preloaded `zfs.ko` before the root mount; for `zfs:POOL/DATASET` the module tastes every disk,
-takes the newest label of the pool, imports and mounts. Boot-once stays the ESP's `NEXTBOOT` file. The installer's
+loader preloads the chosen module (§15.1) and the kernel loads it before the root mount; for `zfs:POOL/DATASET` the
+module tastes every disk, takes the newest label of the pool, imports and mounts. Boot-once stays the ESP's `NEXTBOOT` file. The installer's
 `zfs` and `encrypted-zfs` layouts are unchanged, since they use one disk, `lz4` and GELI.
 
 ## 12. Kernel interfaces used
 
-All exist; ZFS-Lite adds none and lets several go (§15).
+All exist, and OpenZFS uses most of them; ZFS-Lite adds none.
 
 | Interface | Where |
 |---|---|
@@ -397,26 +401,68 @@ There are no external crates, so no fuzzing framework: the harnesses are ours, i
 | Mutation runs (a seeded generator corrupting corpus pools, lists and compressed streams; a panic, overflow or unbounded loop is a failure) | No input breaks a parser |
 | Engine on a host image with a `VdevIo` that stops after the n-th write, for every n of a workload | Every cut leaves a pool that imports with the last flushed group, here and (sampled) under FreeBSD's `zdb` |
 | Host tests that pause at named points: commit against a free, cache eviction against a dirty block, leaf removal during a commit | The three races ModernBSD models, each with its planted defect caught |
-| Boot cases `ARCH-zfs`, `-zfs-lowmem`, `-zfs-reboot`, `-zfsroot` | Load and unload with an empty ledger; FreeBSD's tools end to end; memory pressure; kill of QEMU mid-write then replay; a mirror leaf removed under load |
+| Boot cases `ARCH-zfslite`, `-zfslite-lowmem`, `-zfslite-reboot`, `-zfslite-root`, `-zfs-choice` (§15.3) | Load and unload with an empty ledger; FreeBSD's tools end to end; memory pressure; kill of QEMU mid-write then replay; a mirror leaf removed under load |
 | `tests/zfs/exchange.sh` | Pools made here pass FreeBSD 15.2's `zpool scrub` with no errors and `zdb -c -b` with no leaks and matching checksums; FreeBSD's pools of §4.3's first two rows are written here and pass the same |
 | `cargo xtask pjdfstest`, `tests/diff/scenarios/zfs*.sh` | FreeBSD's results, line for line, less the rows of §1.2 |
-| `cargo xtask --remote perf --suite zfs` | The bound of §14 |
+| `cargo xtask --remote perf --suite zfslite` | The bound of §14 |
 
 Every pool a test writes is checked by stock FreeBSD's `zdb` and scrub: they are the judge of the format, not our
 own reader. The build server's rules for pools stand ([zfs.md](zfs.md) §14).
 
 ## 14. Performance and memory
 
-The bound is unchanged: the `fs.zfs` component's geometric mean at most 1.02 against stock FreeBSD 15.2 with OpenZFS
-on the same machine ([performance.md](../dev/performance.md)), on a fresh pool of 1 GiB or more. Expected from the
+ZFS-Lite is a component of its own, `fs.zfslite`, with the same bound as `fs.zfs`: a geometric mean at most 1.02
+against stock FreeBSD 15.2 with OpenZFS on the same machine ([performance.md](../dev/performance.md)), on a fresh pool of 1 GiB or more. Expected from the
 design, to be measured and not assumed: warm reads and mapped files gain from the single copy; `fsync` depends on the
 intent log (§7.6); creates depend on the name-table and dnode paths holding no lock across a disk request. A spinning
 disk has no reference machine yet; the sorted commit (§7.4) is measured on one before stage L3 ends.
 
 Memory: file pages are the page cache's and are reclaimed as any file's; metadata is capped (§8.1). A 512 MiB guest
-runs the `-zfs-lowmem` case.
+runs the `-zfslite-lowmem` case.
 
-## 15. Stages and the switch
+## 15. Choosing, and stages
+
+### 15.1 One module at a time
+
+| | OpenZFS | ZFS-Lite |
+|---|---|---|
+| File | `/boot/kernel/zfs.ko` | `/boot/kernel/zfslite.ko` |
+| Module name in the kernel | `zfs` | `zfs` |
+| Registers | the type `zfs`, `/dev/zfs`, `vfs.zfs.*`, `kstat.zfs.*` | the same |
+| Chosen by | default; `zfs_load="YES"` | `zfslite_load="YES"` |
+
+- Both declare the module name `zfs`, so the second to load is refused (`EEXIST`) and everything that asks for "zfs"
+  by name is satisfied by whichever is loaded: `libzfs`'s own `kldload zfs`, `rc.d/zfs`'s `required_modules`,
+  the automatic load of `mount -t zfs`. `kldstat` shows the file that is loaded.
+- **The choice is `zfslite_load="YES"` in `/boot/loader.conf`** (or `kld_list="zfslite"` in `rc.conf` on a system
+  whose root is not ZFS; it runs before `rc.d/zfs`). With it the loader preloads `zfslite.ko` and not `zfs.ko` for
+  a ZFS root ([installer.md](../system/installer.md) §2.3); without it nothing changes from today. If both are set,
+  ZFS-Lite wins and the loader says so. A load by name with neither loaded takes `zfs.ko`, as on FreeBSD.
+- A boot environment carries its own `loader.conf`, so the choice travels with the environment, and `NEXTBOOT` can
+  try the other module once.
+- `/etc/zfs/zpool.cache`, `fstab`, dataset properties and the tools are common; nothing else is configured.
+
+### 15.2 Moving between them
+
+The format is common, so switching is the setting and a restart.
+
+- **To OpenZFS:** always possible. A pool ZFS-Lite made or wrote has only features OpenZFS knows.
+- **To ZFS-Lite:** possible when §4.3 says read and write. Before the setting is changed, `zfslite-check POOL` (a
+  userland program that reads the pool's configuration and features through `/dev/zfs`, under either module) reports the outcome and names what stands in the
+  way: a device kind, an active feature, an encrypted dataset, a volume. A root pool that would import read-only or
+  be refused still boots the old environment, since the setting is in the new one.
+- A pool is never imported by both, as with any two systems; the host ID and the label's state guard it as usual.
+
+### 15.3 The installer and packages
+
+The installer's ZFS layouts ([installer.md](../system/installer.md)) gain a choice of implementation where the
+medium has both modules, defaulting to OpenZFS; the default is the owner's to change once stage L4's exit is met. `zpool create`
+under ZFS-Lite enables only its maintained features (§4.3); under OpenZFS the installer passes
+`-o compatibility=abyssbsd` when the person asks for a pool both can write. Each module is a package of its own, so
+a system can be installed without either. The boot case `ARCH-zfs-choice` installs with one, switches to the other
+and back, and checks a scrub after each.
+
+### 15.4 Stages
 
 | Stage | Built | Exit |
 |---|---|---|
@@ -424,27 +470,20 @@ runs the `-zfs-lowmem` case.
 | L1 | `nvpair`, codecs, `lib/fs/zfs` read half (from `zfs-boot`), read-only mounts of single, striped and mirrored pools, `.zfs`, mirror fallback | Checksums of every file of FreeBSD-made pools match; mutation runs clean; the loader uses the crate |
 | L2a | Space maps, commits, the pager's write-back, every file operation, snapshots and clones, self-healing, scrub, trim, leaf removal; `fsync` by commit | Exchange both ways; write-cut test; QEMU kill test |
 | L2b | The intent log and replay | FreeBSD replays our log and we replay FreeBSD's |
-| L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root, the installer's layouts | §13's boot cases, pjdfstest, differential scenarios, the 2% bound, both architectures and riscv64 in QEMU |
-| L4 | The switch, below | One `zfs.ko`, no C |
-| L5 | Send and receive (full, incremental), `zstd` compression, extended attributes in the directory form if wanted | Streams exchanged with FreeBSD both ways |
+| L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root | §13's boot cases, pjdfstest, differential scenarios, both architectures and riscv64 in QEMU |
+| L4 | The choice: the loader's setting, `zfslite-check`, the installer's option, the packages | `-zfs-choice`; the 2% bound; runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)) |
+| L5 | Send and receive (full, incremental), `zstd` compression, extended attributes in the directory form if wanted | Streams exchanged with FreeBSD and with `zfs.ko` both ways |
 
-Until L4 the new module builds as `zfslite.ko` beside the OpenZFS `zfs.ko`; both register the type `zfs` and
-`/dev/zfs`, so only one loads. At L4, after the hardware runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)):
-
-- It becomes `zfs.ko`. Removed: `contrib/openzfs`, `contrib/openzfs-abyss`, the files of `contrib/freebsd` only ZFS
-  used, `modules/zfs/c` and `spl`, `ktest_spl.ko`, `tools/openzfs`, the C compilation of modules in `xtask`, the
-  policy exception for C, and the kernel exports only the porting layer used (raw locks outside the witness,
-  `setjmp`, the thread-exit hook if nothing else needs it).
-- [zfs.md](zfs.md) is replaced by this document under its name; §1.2's rows go to
-  [deviations](../overview/deviations.md); the roadmap's ZFS speed items close or are restated.
+OpenZFS's own open work (its speed items, [zfs.md](zfs.md) §13 and §15) is independent of these stages.
 
 ## 16. Risks
 
 | Risk | Answer |
 |---|---|
 | A block FreeBSD's `zdb` or scrub rejects (name-table hashing, attribute spill, space accounting, hole birth rules) | §13: stock tools judge every written pool, from the first writing stage |
-| A feature active on FreeBSD-made pools that is costlier to maintain than it looks (`livelist`, `log_spacemap`, `userobj_accounting`) | Such a pool imports read-only until its feature is in the maintained row; pools made here do not enable them |
+| A feature active on FreeBSD-made pools that is costlier to maintain than it looks (`livelist`, `log_spacemap`, `userobj_accounting`) | Such a pool imports read-only until its feature is in the maintained row, and OpenZFS remains the way to write it; pools made here do not enable them |
+| Two implementations to keep passing | Both run the same pjdfstest, differential and exchange scripts; only the engine-specific tests are separate |
 | The request set grows past what L0 counted | Counted per program before L3; anything else is `ENOTSUP` and listed |
 | The pager cannot do what §8.2 needs from the laundry thread | §12: confirmed first, in L1 and L2a, before the file operations are written |
 | Small synchronous writes on spinning disks | L2b before L3; measured on a spinning disk |
-| The rest of a partly resident record must be read under memory pressure to write one page | Reserved scratch buffers (§8.2); the `-zfs-lowmem` case |
+| The rest of a partly resident record must be read under memory pressure to write one page | Reserved scratch buffers (§8.2); the `-zfslite-lowmem` case |
