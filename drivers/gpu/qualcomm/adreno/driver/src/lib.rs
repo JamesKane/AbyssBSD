@@ -113,6 +113,11 @@ const ASK_VIDEO_ON: u32 = 3;
 const ASK_VIDEO_OFF: u32 = 4;
 /// The video codec's rails, and nothing of the codec.
 const ASK_VIDEO_RAILS: u32 = 5;
+/// The memory the video codec shares with its firmware, through the main SMMU, and nothing
+/// of the codec.
+const ASK_VIDEO_MEMORY: u32 = 6;
+/// The video codec's firmware, with all that comes before it.
+const ASK_VIDEO_FIRMWARE: u32 = 7;
 
 /// How long the test submission may take, in milliseconds.
 const SUBMISSION_MS: u32 = 1000;
@@ -926,6 +931,18 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             *video.status.lock() = text;
             continue;
         }
+        if let (ASK_VIDEO_MEMORY, Some(video)) = (ask, &d.video) {
+            let text = video.memory(s);
+            d.log(format_args!("video codec: {text}"));
+            continue;
+        }
+        if let (ASK_VIDEO_FIRMWARE, Some(video)) = (ask, &d.video) {
+            let name = qcom_iris::boot::FIRMWARE;
+            let file = drm::read_firmware(s, name).map_err(|e| format!("no {name}: {e:?}"));
+            let text = video.run(s, file);
+            d.log(format_args!("video codec: {text}"));
+            continue;
+        }
         if let (ASK_VIDEO_ON | ASK_VIDEO_OFF, Some(video)) = (ask, &d.video) {
             let text = video.set(s, ask == ASK_VIDEO_ON);
             d.log(format_args!("video codec: {text}"));
@@ -1274,7 +1291,9 @@ impl Driver for Msm {
         let display = cx.mmio_bytes_shared(DISPLAY_WINDOW).ok();
         // The SMMU's tables and the management unit's memory: below what the SMMU puts out,
         // and not cached by the CPU, as nothing that reads them looks in its caches.
-        let tag = cx.dma_tag(DmaConstraints {
+        // By physical address: the graphics SMMU is this driver's own, and the display's
+        // stream firmware lets pass. The main SMMU translates the video codec's alone.
+        let tag = cx.dma_tag_pass_through(DmaConstraints {
             addr_bits: 36,
             align: 0x1000,
             coherency: Coherency::NonCoherent,
@@ -1560,15 +1579,18 @@ impl Driver for Msm {
                 sysctl::Number::Auto,
                 "video",
                 "Whether the video codec has power (write 1 to raise its rails and switch it on, \
-                 2 to raise the rails only, 0 to switch it off; the rails stay up); video_status \
-                 says how that went",
+                 2 to raise the rails only, 3 to share memory with it through the main SMMU and \
+                 touch nothing else, 4 to start its firmware with all of that, 0 to switch it \
+                 off; the rails and the memory stay); video_status says how that went",
                 0,
                 sysctl::Value::Int(Box::new(move || {
                     i32::from(
                         video_show
                             .video
                             .as_ref()
-                            .is_some_and(|v| *v.state.lock() == video::State::On),
+                            .is_some_and(|v| {
+                                matches!(*v.state.lock(), video::State::On | video::State::Running)
+                            }),
                     )
                 })),
                 sysctl::int_writer(move |v| {
@@ -1579,6 +1601,8 @@ impl Driver for Msm {
                         0 => ASK_VIDEO_OFF,
                         1 => ASK_VIDEO_ON,
                         2 => ASK_VIDEO_RAILS,
+                        3 => ASK_VIDEO_MEMORY,
+                        4 => ASK_VIDEO_FIRMWARE,
                         _ => return Err(Errno::EINVAL),
                     };
                     // One thing is asked of the worker at a time.

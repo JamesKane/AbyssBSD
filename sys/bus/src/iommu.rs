@@ -254,6 +254,9 @@ pub enum Translation {
         /// Reserved memory (RMR ranges the OS may remap) its streams
         /// reach, as (base, length): identity-mapped in its domain.
         identity: Vec<(u64, u64)>,
+        /// Bus addresses its domain never hands out, as (base, length):
+        /// those the device cannot use.
+        reserved: Vec<(u64, u64)>,
     },
 }
 
@@ -280,7 +283,7 @@ impl Translation {
     pub fn windows(&self) -> &[(u64, u64)] {
         match self {
             Self::Pci { windows, .. } => windows,
-            Self::Named { .. } => &[],
+            Self::Named { reserved, .. } => reserved,
         }
     }
 
@@ -345,7 +348,9 @@ mod tests {
             unit,
             streams: alloc::vec![0..=0, 3..=5],
             identity: alloc::vec![(0x8480_0000, 0x80_0000)],
+            reserved: alloc::vec![(0, 0x1000)],
         };
+        assert_eq!(named.windows(), [(0, 0x1000)]);
         assert_eq!(named.identity(), [(0x8480_0000, 0x80_0000)]);
         assert_eq!(named.stream(0), None);
     }

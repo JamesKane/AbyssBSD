@@ -67,9 +67,10 @@ impl Registers for Window {
     }
 }
 
-/// A stream that is translated.
+/// A device's streams, translated: each as a match register has it, the mask of the bits not
+/// compared in the high half.
 struct Stream {
-    id: u32,
+    ids: Vec<u32>,
     bank: Bank,
     domain: Arc<Domain>,
 }
@@ -111,18 +112,18 @@ impl<R: Registers + Send + Sync + 'static> Shared<R> {
         self.tables.is_some() && f.stage1 && f.small_pages && f.matches > 0
     }
 
-    /// Gives stream `id` a bank and a domain. The stream faults until this is done, and still
-    /// does if it fails.
+    /// Gives the streams `ids` one bank and one domain. They fault until this is done; if it
+    /// fails, those before the one that failed go to the bank, and the tables stay.
     fn translate(
         &self,
-        id: u32,
+        ids: &[u32],
         coherent: bool,
         taken: &[u16],
     ) -> Result<Stream, Result<Refused, DomainError>> {
         let (r, f) = (&self.regs, &self.features);
         let mem = self.tables.filter(|_| self.translates() && hw::enabled(r));
         let mem = mem.ok_or(Ok(Refused::Unit))?;
-        let slot = context::free_slot(r, f, id).map_err(Ok)?;
+        let slots = context::free_slots(r, f, ids).map_err(Ok)?;
         let bank = context::free_bank(r, f, taken).map_err(Ok)?;
         let me: Weak<dyn Invalidate> = self.me.clone();
         let input_bits = f.input_bits.min(pt::smmu::INPUT_BITS);
@@ -143,15 +144,21 @@ impl<R: Registers + Send + Sync + 'static> Shared<R> {
             input_bits,
             mair: pt::smmu::MAIR,
         };
-        let done = bank
-            .set_up(r, f, &t)
-            .and_then(|()| context::connect(r, slot, &bank));
+        let done = bank.set_up(r, f, &t).and_then(|()| {
+            slots
+                .iter()
+                .try_for_each(|slot| context::connect(r, slot, &bank))
+        });
         if let Err(e) = done {
             // The bank may walk the tables, or the stream may go to it: they stay.
             core::mem::forget(domain);
             return Err(Ok(e));
         }
-        Ok(Stream { id, bank, domain })
+        Ok(Stream {
+            ids: ids.to_vec(),
+            bank,
+            domain,
+        })
     }
 }
 
@@ -181,25 +188,34 @@ impl<R: Registers + Send + Sync + 'static> Iommu for Provider<R> {
         self.group_context(&[stream], req, &[])
     }
 
-    /// Of one stream, translated. No stream passes untranslated: a match for it would have to
-    /// say so, and those the hypervisor polices.
+    /// Of a device's streams, translated by one bank: each stream as a match register has it,
+    /// with the mask of the bits that are not compared in its high half.
+    ///
+    /// No stream is made to pass untranslated: a match for it would have to say so, and those
+    /// the hypervisor polices. A request for physical addresses gets them with nothing
+    /// written, so the streams fault as before: that is for the part of a device whose memory
+    /// does not go through this unit (the graphics processor, which has a unit of its own,
+    /// beside the video codec in one firmware device).
     fn group_context(
         &self,
         streams: &[u32],
         req: &ContextRequest<'_>,
         identity: &[(u64, u64)],
     ) -> Result<Context, IommuError> {
-        let (&[id], Want::Translate, []) = (streams, req.want, identity) else {
+        let (ids @ [_, ..], []) = (streams, identity) else {
             return Err(IommuError::NoStream);
         };
+        if req.want == Want::PassThrough {
+            return Ok(Context::PassThrough);
+        }
         let sh = &self.0;
         let made = {
             let mut all = sh.streams.lock();
-            if let Some(s) = all.iter().find(|s| s.id == id) {
+            if let Some(s) = all.iter().find(|s| s.ids == ids) {
                 return Ok(Context::Translated(Arc::clone(&s.domain) as _));
             }
             let taken: Vec<u16> = all.iter().map(|s| s.bank.index()).collect();
-            sh.translate(id, req.coherent, &taken).map(|s| {
+            sh.translate(ids, req.coherent, &taken).map(|s| {
                 let given = (s.bank.index(), Arc::clone(&s.domain));
                 all.push(s);
                 given
@@ -213,7 +229,7 @@ impl<R: Registers + Send + Sync + 'static> Iommu for Provider<R> {
         };
         match made {
             Ok((bank, domain)) => {
-                say(format_args!("stream {id:#x} translated by bank {bank}"));
+                say(format_args!("streams {ids:x?} translated by bank {bank}"));
                 for &(start, len) in req.reserved {
                     domain
                         .reserve(start, start.saturating_add(len))
@@ -222,7 +238,7 @@ impl<R: Registers + Send + Sync + 'static> Iommu for Provider<R> {
                 Ok(Context::Translated(domain))
             }
             Err(e) => {
-                say(format_args!("stream {id:#x} is not translated: {e:?}"));
+                say(format_args!("streams {ids:x?} are not translated: {e:?}"));
                 Err(match e {
                     Ok(Refused::NotKept(_) | Refused::Stuck) => IommuError::Hardware,
                     Ok(_) => IommuError::NoStream,

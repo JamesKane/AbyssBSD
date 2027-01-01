@@ -16,6 +16,7 @@ pub trait Shared {
 
 /// The buffer's length in bytes, and that of the buffer the firmware says in why it failed.
 pub const BYTES: usize = 0x30_1000;
+pub const BYTES_32: u32 = 0x30_1000;
 pub const FAILURE_BYTES: usize = 0x1000;
 
 const RING_WORDS: u32 = 0x4_0000;

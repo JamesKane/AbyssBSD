@@ -500,6 +500,7 @@ pub(crate) fn walk(
             device: alloc::format!("{}", interp.path(d.device)),
             unit: d.unit,
             streams: d.streams,
+            reserved: d.reserved,
             coherent: d.coherent,
             why: d.why,
         })
@@ -1105,6 +1106,7 @@ impl Driver for AcpiBus {
                         unit,
                         streams,
                         identity,
+                        reserved: Vec::new(),
                     }
                 }
             };
@@ -1136,6 +1138,7 @@ impl Driver for AcpiBus {
                     unit,
                     streams: d.streams.iter().map(|&s| s..=s).collect(),
                     identity: Vec::new(),
+                    reserved: d.reserved.to_vec(),
                 },
             );
         }

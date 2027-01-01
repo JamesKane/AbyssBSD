@@ -35,7 +35,7 @@ use sched::Sleepable;
 use sync::Once;
 
 pub use call::{Call, Error, Monitor, Registers};
-pub use start::{Peripheral, StartError};
+pub use start::{Peripheral, StartError, VideoProtection};
 
 /// What the kernel lets drivers ask of the secure world.
 pub trait Secure: Sync {
@@ -65,6 +65,11 @@ pub trait Secure: Sync {
     /// another's. Only that register of that bank is opened, and nothing of the kernel's
     /// memory is named.
     fn allow_table_switches(&self, s: &Sleepable, bank: u8) -> Result<(), Error>;
+
+    /// Tells the secure world which of the video codec's bus addresses are for protected
+    /// content, after its processor was started. Only addresses of the codec's own address
+    /// space are named, none of the kernel's memory. Returns the call's own answer.
+    fn protect_video(&self, s: &Sleepable, p: VideoProtection) -> Result<u64, Error>;
 }
 
 static SECURE: Once<&'static dyn Secure> = Once::new();

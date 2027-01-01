@@ -21,6 +21,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod bandwidth;
 pub mod hw;
 pub mod rails;
 #[cfg(test)]

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Qualcomm's Iris video codec (VPU 2.0) of the SC8280XP, without hardware: the order its
-//! clocks and power domains are switched on and off in ([`power`]), and the queues its
-//! firmware is spoken to through, with the first message ([`hfi`]).
+//! clocks and power domains are switched on and off in ([`power`]), how its own processor's
+//! firmware is started and quieted ([`boot`]), and the queues that firmware is spoken to
+//! through, with the first message ([`hfi`]).
 //!
 //! The codec and its clock controller are in the multimedia rail. **An access to either
 //! while that rail is off resets the machine**, so [`power::up`] is for a caller that has
@@ -16,6 +17,9 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod boot;
+#[cfg(test)]
+mod boot_tests;
 pub mod hfi;
 #[cfg(test)]
 mod hfi_tests;

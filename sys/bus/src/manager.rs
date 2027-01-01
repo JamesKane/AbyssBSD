@@ -1460,6 +1460,7 @@ impl Manager {
             unit,
             streams,
             identity,
+            reserved,
         } = &tr
         {
             let unit = self
@@ -1480,7 +1481,7 @@ impl Manager {
                 rid: 0,
                 segment: 0,
                 coherent: self.dma_limits(s, id).coherency == vm::dma::Coherency::Coherent,
-                reserved: &[],
+                reserved,
             };
             return unit.group_context(&ids, &req, identity).map(Some);
         }

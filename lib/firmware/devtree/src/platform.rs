@@ -215,8 +215,11 @@ pub struct DmaStreams<N> {
     pub device: N,
     /// The IOMMU, by the base of its registers.
     pub unit: u64,
-    /// The streams.
+    /// The streams. For an SMMUv2 each is as a stream match register has it: the stream in the
+    /// low half and, in the high half, the mask of the bits that are not compared.
     pub streams: &'static [u32],
+    /// Bus addresses the device cannot use, as (base, length): its memory is never mapped there.
+    pub reserved: &'static [(u64, u64)],
     /// Whether the device's accesses snoop the CPUs' caches.
     pub coherent: bool,
     /// Why they are stated here.

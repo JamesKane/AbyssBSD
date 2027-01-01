@@ -177,13 +177,30 @@ fn the_sound_hardware() {
         .map(|x| (x.device, x.gsi))
         .collect();
     assert_eq!(got, [(gpu, 712), (gpu, 713)]);
-    // And the memory of its zap shader.
+    // And the memory of its zap shader, then that of the video codec's firmware.
     let got: Vec<_> = d
         .extra_memory
         .iter()
         .map(|x| (x.device, x.base, x.len))
         .collect();
-    assert_eq!(got, [(gpu, 0x8bf0_0000, 0x2000)]);
+    assert_eq!(
+        got,
+        [(gpu, 0x8bf0_0000, 0x2000), (gpu, 0x8c60_0000, 0x70_0000)]
+    );
+    // The video codec's two streams are the devicetree's pairs of stream and mask, and its
+    // memory is mapped only where it can reach and the secure world lets it.
+    let [s] = d.dma_streams.as_slice() else {
+        panic!("one device: {:?}", d.dma_streams);
+    };
+    assert_eq!(
+        (s.device, s.unit, s.streams, s.coherent),
+        (gpu, 0x1500_0000, &[0x0400_2a00, 0x0400_2a07][..], true)
+    );
+    assert_eq!(s.reserved[0], (0, 0x2580_0000));
+    assert_eq!(s.reserved[1].0, 0xe000_0000);
+    assert!(s.reserved[1].0 + s.reserved[1].1 >= 1 << 36);
+    let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
+    assert!(dts.contains("iommus = <0x2d 0x2a00 0x400 0x2d 0x2a07 0x400>;"));
 }
 
 /// The audio DSP's one stream is the devicetree's, on the IORT's main unit, which also lists it for

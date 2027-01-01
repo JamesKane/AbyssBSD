@@ -299,17 +299,35 @@ pub fn up(io: &dyn Io) -> Result<u32, Stuck> {
 /// order, and goes on past what does not come: each step stands for itself. Returns the first
 /// thing that did not come.
 ///
-/// The clocks' source goes back to the crystal first, while everything still runs: a domain
-/// comes on only with a source that runs, and one left at the stopped PLL stays half on at
-/// the next [`up`] (seen on the Radxa Dragon Q8B: `0x68226800`).
+/// The clocks' source goes back to the crystal before the PLL stops: a domain comes on only
+/// with a source that runs, and one left at the stopped PLL stays half on at the next [`up`]
+/// (seen on the Radxa Dragon Q8B: `0x68226800`).
 pub fn down(io: &dyn Io) -> Result<(), Stuck> {
+    let core = core_off(io);
+    let controller = controller_off(io);
+    core.and(controller)
+}
+
+/// The first half of [`down`]: the core's clock and domain.
+///
+/// # Errors
+/// The domain did not go off.
+pub fn core_off(io: &dyn Io) -> Result<(), Stuck> {
+    clear(io, CORE_CLOCK, CLOCK_ENABLE);
+    domain_off(io, CORE_DOMAIN, "the core's domain going off")
+}
+
+/// The second half of [`down`]: the source back to the crystal, the resets, the controller's
+/// clocks, the PLL and the controller's domain.
+///
+/// # Errors
+/// The first thing that did not come.
+pub fn controller_off(io: &dyn Io) -> Result<(), Stuck> {
     let parked = source(
         io,
         SOURCE_CRYSTAL,
         "the clocks' source going back to the crystal",
     );
-    clear(io, CORE_CLOCK, CLOCK_ENABLE);
-    let core = domain_off(io, CORE_DOMAIN, "the core's domain going off");
     // The bus and the controller are reset before their clocks stop.
     pulse(io, BUS_CLOCK);
     pulse(io, CONTROLLER_CLOCK);
@@ -318,5 +336,25 @@ pub fn down(io: &dyn Io) -> Result<(), Stuck> {
     clear(io, PLL_MODE, PLL_OUTPUT);
     io.write(PLL_RUN, 0);
     let controller = domain_off(io, CONTROLLER_DOMAIN, "the controller's domain going off");
-    parked.and(core).and(controller)
+    parked.and(controller)
+}
+
+/// Gives the core's domain to the firmware, which then switches it as it has work, or takes
+/// it back.
+pub fn core_by_hardware(io: &dyn Io, yes: bool) {
+    let r = Reg::Clock(CORE_DOMAIN);
+    if yes {
+        set(io, r, DOMAIN_BY_HARDWARE);
+    } else {
+        clear(io, r, DOMAIN_BY_HARDWARE);
+    }
+}
+
+/// Waits for the core's domain to be on, after it was taken back from the firmware.
+///
+/// # Errors
+/// It did not come on.
+pub fn core_domain_on(io: &dyn Io) -> Result<(), Stuck> {
+    let r = Reg::Clock(CORE_DOMAIN);
+    wait(io, r, DOMAIN_ON, DOMAIN_ON, DOMAIN_US, "the core's domain")
 }

@@ -5,10 +5,12 @@
 //! The hypervisor below the OS on Qualcomm's chips resets the machine for writes it does not
 //! allow (docs/hardware/radxa-dragon-q8b/lessons.md §1). So a [`Write`] can only be made here, and
 //! only for a [`Bank`] no stream uses and a [`Slot`] not in use, which only [`free_bank`] and
-//! [`free_slot`] give out. The unit's own configuration, and what firmware set up for its
+//! [`free_slots`] give out. The unit's own configuration, and what firmware set up for its
 //! devices, cannot be written, nor a bank's `ACTLR`, of which nobody knows whether it may be.
 //!
 //! A stream's match comes last: until then its transactions fault as before.
+
+use alloc::vec::Vec;
 
 use crate::hw::{
     CBA2R, CBAR, Fate, Features, IDR0, Registers, S2CR, SCTLR, SMR, TCR, TCR2, TTBR0, matches,
@@ -89,11 +91,12 @@ pub struct Bank {
     attributes: usize,
 }
 
-/// A stream match register that is not valid.
+/// A stream match register that is not valid, and the match it is for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Slot {
     index: usize,
     stream: u16,
+    mask: u16,
 }
 
 /// What a bank walks.
@@ -128,21 +131,40 @@ pub fn free_bank(r: &impl Registers, f: &Features, taken: &[u16]) -> Result<Bank
         .ok_or(Refused::NoBank)
 }
 
-/// A match for `stream` alone: one not in use, whose streams would fault.
-pub fn free_slot(r: &impl Registers, f: &Features, stream: u32) -> Result<Slot, Refused> {
-    let known = 1 << (r.read(IDR0) >> 9 & 0xf);
-    let stream = u16::try_from(stream).ok().filter(|&s| u32::from(s) < known);
-    let stream = stream.ok_or(Refused::NoMatch)?;
+/// A match for each of `streams`, which are as a match register has them: the stream in the
+/// low half, and in the high half the mask of the bits that are not compared. Each is one not
+/// in use, whose streams would fault.
+pub fn free_slots(r: &impl Registers, f: &Features, streams: &[u32]) -> Result<Vec<Slot>, Refused> {
+    let known = 1u32 << (r.read(IDR0) >> 9 & 0xf);
     let used = matches(r, f);
-    // Two matches for a stream are unpredictable (IHI 0062 §2.3).
-    if used.iter().any(|m| (m.id ^ stream) & !m.mask == 0) {
-        return Err(Refused::Taken);
+    let mut slots: Vec<Slot> = Vec::new();
+    for &s in streams {
+        let (id, mask) = (s & 0xffff, s >> 16);
+        let part = |v: u32| u16::try_from(v).ok().filter(|&v| u32::from(v) < known);
+        let (Some(id), Some(mask)) = (part(id), part(mask)) else {
+            return Err(Refused::NoMatch);
+        };
+        // Two matches for a stream are unpredictable (IHI 0062 §2.3).
+        let meets = |other: u16, its: u16| (other ^ id) & !(its | mask) == 0;
+        if used.iter().any(|m| meets(m.id, m.mask)) || slots.iter().any(|o| meets(o.stream, o.mask))
+        {
+            return Err(Refused::Taken);
+        }
+        let index = (0..f.matches).find(|&i| {
+            used.iter().all(|m| m.index != i)
+                && slots.iter().all(|o| o.index != i)
+                && Fate::decode(r.read(S2CR + 4 * i)) == Fate::Fault
+        });
+        slots.push(Slot {
+            index: index.ok_or(Refused::NoMatch)?,
+            stream: id,
+            mask,
+        });
     }
-    let index = (0..f.matches).find(|&i| {
-        used.iter().all(|m| m.index != i) && Fate::decode(r.read(S2CR + 4 * i)) == Fate::Fault
-    });
-    let index = index.ok_or(Refused::NoMatch)?;
-    Ok(Slot { index, stream })
+    if slots.is_empty() {
+        return Err(Refused::NoMatch);
+    }
+    Ok(slots)
 }
 
 impl Bank {
@@ -239,13 +261,13 @@ impl Bank {
 }
 
 /// Sends the slot's stream to `bank`, which [`Bank::set_up`] made ready.
-pub fn connect(r: &impl Registers, slot: Slot, bank: &Bank) -> Result<(), Refused> {
+pub fn connect(r: &impl Registers, slot: &Slot, bank: &Bank) -> Result<(), Refused> {
     let (smr, s2cr) = (SMR + 4 * slot.index, S2CR + 4 * slot.index);
     word(r, s2cr, u32::from(bank.index));
     if Fate::decode(r.read(s2cr)) != Fate::Bank(usize::from(bank.index)) {
         return Err(Refused::NotKept(s2cr));
     }
-    let v = 1 << 31 | u32::from(slot.stream);
+    let v = 1 << 31 | u32::from(slot.mask) << 16 | u32::from(slot.stream);
     word(r, smr, v);
     if r.read(smr) != v {
         return Err(Refused::NotKept(smr));

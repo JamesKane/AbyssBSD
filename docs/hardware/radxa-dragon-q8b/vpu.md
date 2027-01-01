@@ -4,8 +4,13 @@ Status: reference
 
 SC8280XP's "Venus"/"Iris" VPU 2.0. In the sibling FreeBSD project it decodes H.264, HEVC and VP9 bit-exactly and encodes
 H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; GPL, not in this repository). AbyssBSD
-switches the codec's power on and off by hand (`dev.msm.N.video` of `msm`, with `qcom_rpmh` for the rails) and reads its
-version; it does not start the firmware.
+brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, with `qcom_rpmh` for the rails, which
+ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
+and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
+(`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
+for programs. On the board the power stage works; the two after it have not run there. Bus bandwidth votes are worked
+out (`qcom_rpmh::bandwidth`) and not sent: the codec's registers answer with the votes as UEFI leaves them, and most
+bus managers on its paths carry the CPUs' and the display's traffic too, whose votes a lone one would replace.
 
 ## 1. Hardware
 

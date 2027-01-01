@@ -34,6 +34,7 @@ pub(crate) fn keep() {
     export::keep!(
         bus::driver::AttachCx::clock,
         bus::driver::AttachCx::dma_tag,
+        bus::driver::AttachCx::dma_tag_pass_through,
         bus::driver::AttachCx::irq,
         bus::driver::AttachCx::mmio_bytes,
         bus::driver::AttachCx::mmio_bytes_at,
@@ -45,6 +46,7 @@ pub(crate) fn keep() {
         bus::driver::StopCx::still_running,
         bus::gpio::GpioPins::release,
         bus::manager::Manager::delay_us,
+        bus::manager::Manager::iommu_context,
         bus::manager::Manager::log,
         bus::manager::Manager::sleep_ms,
         bus::manager::Manager::sysctl,
@@ -326,6 +328,7 @@ pub(crate) fn keep() {
         vgapci::Aperture::write32,
         vgapci::Aperture::write64,
         vm::dma::DmaTag::memory,
+        vm::dma::DmaTag::through,
         arc_limit,
         arc_from_slice,
     );

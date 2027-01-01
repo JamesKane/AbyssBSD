@@ -390,9 +390,11 @@ at the ITS device ID.
 
 `acpi0` adds an `smmuv2` child per SMMUv1 or v2 the IORT lists, except those the platform leaves alone
 (`kept_smmus`): the graphics processor's has no power, so an access would reset the machine.
-`drivers/iommu/smmuv2` takes an MMU-500 as firmware configured it and adds to that: a stream the
-platform description gives a device (`DmaStreams`) gets a free context bank with a `sys/iommu` domain
-when the device's driver first asks for DMA. The IORT's own lists for an SMMUv2 are not taken, because
+`drivers/iommu/smmuv2` takes an MMU-500 as firmware configured it and adds to that: the streams the
+platform description gives a device (`DmaStreams`) get one free context bank with a `sys/iommu` domain
+when the device's driver first asks for DMA. A stream is stated as a match register has it, with the
+mask of the bits that are not compared in its high half, and the description may name bus addresses
+the device cannot use, which its domain never hands out. The IORT's own lists for an SMMUv2 are not taken, because
 the hypervisor resets the machine for a write it does not allow
 ([lessons](../hardware/radxa-dragon-q8b/lessons.md) §1).
 
@@ -401,8 +403,13 @@ the hypervisor resets the machine for a write it does not allow
   matches firmware uses, are never written, nor is a bank's `ACTLR`: whether the hypervisor allows that is not
   known. `CBAR` takes one value, `0x0001f300`. All writes are 32 bits wide.
 - **Order.** The bank is set up, read back, and its old translations forgotten; then it is turned on;
-  then `S2CR`; the match last. A register that did not keep its value ends it, and the stream goes on
-  faulting as before.
+  then, a stream at a time, `S2CR` and the match last. A register that did not keep its value ends it,
+  and the stream goes on faulting as before. Matches are taken only if none in use, and none of the
+  same device, meets them under either mask.
+- **Physical addresses.** A driver that asks for them gets them with nothing written, and the device's
+  streams go on faulting: for the part of a device whose memory does not go through this unit. `msm`
+  asks so for the graphics processor and the display, and for translation when the video codec's memory
+  is first wanted.
 - **Address space.** The unit's 36 bits: the walk starts at level 1, and the domain gives that table's
   address (`Params::input_bits`, `Domain::walk_start`). The bank's number is its ASID.
 - **Unmapping** forgets the bank's whole address space (`TLBIASID`, then a sync of at most 10 ms). Its
@@ -410,8 +417,10 @@ the hypervisor resets the machine for a write it does not allow
 - **Faults** end as reads of zero and lost writes (`SCTLR.CFRE` clear), so that a wrong address does not
   bring the device's processor down. `dev.smmuv2.N.state` shows a bank's fault; there is no interrupt
   handler.
-- **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. `smmuv2N` cannot be
-  detached once it translates a stream. Every other stream is as UEFI left it.
+- **Users.** The audio DSP, stream `0xc01`, not coherent: its buffers are uncached. The video codec,
+  streams `0x2a00` and `0x2a07`, each under the mask `0x400`, coherent, with memory only from
+  `0x25800000` up to `0xe0000000`. `smmuv2N` cannot be detached once it translates a stream. Every other
+  stream is as UEFI left it.
 - **Tests** run the driver against the captured registers and a hypervisor that refuses every write not
   known to be harmless, with a walk of the real tables (`tests_dma.rs`). On the board
   the DSP reads and writes memory through bank 7, with no fault
@@ -440,8 +449,8 @@ As UEFI leaves the main unit at `0x15000000`
 
 - x86 DMAR and AMD-Vi, interrupt remapping (FreeBSD leaves them off by default on amd64). The
   framework is ISA-neutral so they plug in as units.
-- For an SMMUv2: interrupts for faults, devices with several streams, pass-through, and taking over the
-  streams firmware set up.
+- For an SMMUv2: interrupts for faults, streams that pass untranslated, and taking over the streams
+  firmware set up.
 - Named-component contexts and RMR identity maps (§4.9).
 - Stage 2, nesting, passthrough, IOMMU groups, ATS, PRI, PASIDs, substreams, HTTU, the SMMU's own
   MSIs, hotplug, PMCG.

@@ -1,26 +1,70 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! The video codec the same ACPI device stands for (Iris, VPU 2.0): its power, switched by
-//! hand (`dev.msm.N.video`), which ends with the codec saying its version.
+//! The video codec the same ACPI device stands for (Iris, VPU 2.0), brought up by hand
+//! (`dev.msm.N.video`) in stages: its power, which ends with the codec saying its version; the
+//! memory it shares with its firmware, through the main SMMU; and its firmware, which the
+//! secure world loads and which answers the first message with its own version.
 //!
 //! The codec and its clock controller reset the machine when touched without the multimedia
-//! rail (docs/hardware/radxa-dragon-q8b/lessons.md §1). So nothing here is read or written
-//! before the power manager answered both votes, and nothing after a start that was never
-//! asked for.
+//! rail (docs/hardware/radxa-dragon-q8b/lessons.md §1), and the hypervisor does for a write to
+//! the SMMU it does not allow. So nothing here is read or written before the power manager
+//! answered both votes, nothing after a start that was never asked for, and the SMMU is
+//! written only when a stage that needs the codec's memory is asked for.
 
 use alloc::format;
 use alloc::string::String;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use bus::{AttachCx, MmioGrant};
+use alloc::sync::Arc;
+use bus::iommu::{Context, Want};
+use bus::{AttachCx, DeviceId, MmioGrant};
+use qcom_iris::boot::{self, Failed};
+use qcom_iris::hfi::{self, Queue};
 use qcom_iris::power::{self, Reg};
 use qcom_rpmh::{Error, Rail};
+use qcom_scm::{Peripheral, StartError, VideoProtection, image};
 use regs::Bytes;
 use sched::Sleepable;
 use sync::SpinLock;
+use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
-/// Of the device's memory resources, the codec's registers.
+use crate::engine;
+
+/// Of the device's memory resources, the codec's registers, and the memory set aside for its
+/// firmware, which the platform description adds after the zap shader's.
 const WINDOW: usize = 9;
+const FIRMWARE_WINDOW: usize = 11;
+
+/// How long the firmware may take to answer the first message, and how often its queues are
+/// looked at meanwhile, in microseconds.
+const ANSWER_US: u64 = 1_000_000;
+const ANSWER_STEP_US: u64 = 1000;
+
+/// The memory shared with the firmware, as the codec reaches it through the main SMMU.
+struct Shared {
+    queues: DmaCoherent<u32>,
+    failure: DmaCoherent<u8>,
+}
+
+impl hfi::Shared for Shared {
+    fn read(&self, word: usize) -> u32 {
+        if word < self.queues.len() {
+            self.queues.read(word)
+        } else {
+            0
+        }
+    }
+
+    fn write(&self, word: usize, value: u32) {
+        if word < self.queues.len() {
+            self.queues.write(word, value);
+        }
+    }
+
+    fn barrier(&self) {
+        hal::dma::doorbell_barrier();
+    }
+}
 
 /// The codec's power, as far as the driver made it so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +72,8 @@ pub(crate) enum State {
     /// As boot firmware left it, or switched off again.
     Off,
     On,
+    /// On, and its firmware was started.
+    Running,
     /// A step did not come, on the way up or down.
     Between,
 }
@@ -42,6 +88,15 @@ pub(crate) struct Video {
     /// Whether a start got as far as the clock controller: its registers may be read from
     /// then on, as the rails and the register bus clocks stay.
     reached: AtomicBool,
+    /// The device, for its streams' context.
+    node: DeviceId,
+    /// Memory for the device by physical address: what the codec's is derived from.
+    tag: DmaTag,
+    /// The memory shared with the firmware, from the first stage that needs it on. It stays:
+    /// a firmware that was started may write it at any time.
+    shared: SpinLock<Option<Arc<Shared>>>,
+    /// Where the secure world loads the firmware, until it has.
+    firmware: SpinLock<Option<engine::Window>>,
 }
 
 impl Video {
@@ -60,7 +115,20 @@ impl Video {
         let global = cx
             .mmio_bytes_at(base, len)
             .map_err(|_| "its clocks in the global clock controller cannot be mapped")?;
+        // Physical addresses, and nothing of the SMMU written: the codec's streams are made
+        // to go through it when a stage asks for its memory.
+        let tag = cx
+            .dma_tag_pass_through(DmaConstraints {
+                addr_bits: 32,
+                align: 0x1000,
+                ..DmaConstraints::UNLIMITED
+            })
+            .map_err(|_| "no memory can be had for it")?;
         Ok(Self {
+            node: cx.node(),
+            tag,
+            shared: SpinLock::new(None),
+            firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
             global,
             state: SpinLock::new(State::Off),
@@ -83,17 +151,252 @@ impl Video {
     pub(crate) fn set(&self, s: &Sleepable, on: bool) -> String {
         let now = *self.state.lock();
         let (state, text) = match (now, on) {
-            (State::On, true) => return "on already".into(),
+            (State::On | State::Running, true) => return "on already".into(),
             (State::Off, false) => return "off already".into(),
             (_, true) => self.up(s),
-            (_, false) => match power::down(self) {
+            (_, false) => match self.down(now) {
                 Ok(()) => (State::Off, "off".into()),
                 Err(e) => (State::Between, format!("not off: {} did not come", e.0)),
             },
         };
+        self.settle(state, text)
+    }
+
+    fn settle(&self, state: State, text: String) -> String {
         *self.state.lock() = state;
         *self.status.lock() = text.clone();
         text
+    }
+
+    /// A codec whose firmware was started is quieted first.
+    fn down(&self, now: State) -> Result<(), power::Stuck> {
+        if now == State::Running {
+            boot::stop(self)
+        } else {
+            power::down(self)
+        }
+    }
+
+    /// The memory shared with the firmware, made the first time: the codec's two streams are
+    /// sent through a context bank of the main SMMU, and the queues and the failure buffer
+    /// mapped where the codec may use them.
+    fn shared(&self, s: &Sleepable) -> Result<Arc<Shared>, String> {
+        if let Some(m) = self.shared.lock().clone() {
+            return Ok(m);
+        }
+        let context = bus::manager()
+            .iommu_context(s, self.node, Want::Translate)
+            .map_err(|e| format!("the main SMMU does not translate its streams: {e:?}"))?;
+        let Some(Context::Translated(domain)) = context else {
+            return Err("no SMMU is described for its streams".into());
+        };
+        let tag = self.tag.through(domain);
+        if tag.backend() != Backend::Iommu {
+            return Err("its memory would not go through the SMMU".into());
+        }
+        let queues = tag.coherent::<u32>(hfi::BYTES / 4);
+        let failure = tag.coherent::<u8>(hfi::FAILURE_BYTES);
+        let (Ok(queues), Ok(failure)) = (queues, failure) else {
+            return Err("no memory for its queues".into());
+        };
+        let usable = |at: u64, bytes: usize| {
+            at >= u64::from(boot::PROTECTED.1) && at + bytes as u64 <= boot::REACH
+        };
+        if !usable(queues.bus_addr(), hfi::BYTES) || !usable(failure.bus_addr(), hfi::FAILURE_BYTES)
+        {
+            return Err(format!(
+                "its memory is at {:#x} and {:#x}, where it cannot use it",
+                queues.bus_addr(),
+                failure.bus_addr()
+            ));
+        }
+        let m = Arc::new(Shared { queues, failure });
+        *self.shared.lock() = Some(Arc::clone(&m));
+        Ok(m)
+    }
+
+    /// The stage before the firmware: the codec's memory through the SMMU, and nothing of
+    /// the codec. Says where the memory is.
+    pub(crate) fn memory(&self, s: &Sleepable) -> String {
+        let text = match self.shared(s) {
+            Ok(m) => format!(
+                "memory shared: queues at {:#x}, failure buffer at {:#x}; the codec is as it was",
+                m.queues.bus_addr(),
+                m.failure.bus_addr()
+            ),
+            Err(why) => format!("memory not shared: {why}"),
+        };
+        *self.status.lock() = text.clone();
+        text
+    }
+
+    /// Starts the firmware and sends it the first message. Says how far that got.
+    pub(crate) fn run(&self, s: &Sleepable, file: Result<alloc::vec::Vec<u8>, String>) -> String {
+        let now = *self.state.lock();
+        if now == State::Running {
+            return "its firmware was started already".into();
+        }
+        // Nothing is touched for a firmware that is not there.
+        let file = match file {
+            Ok(f) => f,
+            Err(why) => return self.settle(now, format!("firmware not started: {why}")),
+        };
+        if now != State::On {
+            let (state, text) = self.up(s);
+            if state != State::On {
+                return self.settle(state, text);
+            }
+            *self.state.lock() = State::On;
+        }
+        let m = match self.shared(s) {
+            Ok(m) => m,
+            Err(why) => return self.settle(State::On, format!("on; firmware not started: {why}")),
+        };
+        let (Ok(queues), Ok(failure)) = (
+            u32::try_from(m.queues.bus_addr()),
+            u32::try_from(m.failure.bus_addr()),
+        ) else {
+            return self.settle(State::On, "on; its memory is above 4 GiB".into());
+        };
+        for word in 0..m.queues.len() {
+            m.queues.write(word, 0);
+        }
+        for byte in 0..m.failure.len() {
+            m.failure.write(byte, 0);
+        }
+        hfi::init(&*m, queues);
+        if let Err(why) = self.load(s, &file) {
+            return self.settle(State::On, format!("on; firmware not started: {why}"));
+        }
+        // From here on the codec has a processor that runs, or may: it is quieted before
+        // its power goes.
+        *self.state.lock() = State::Running;
+        let memory = boot::Memory {
+            queues,
+            queues_bytes: hfi::BYTES_32,
+            failure,
+        };
+        if let Err(e) = boot::start(self, &memory) {
+            let why = match e {
+                Failed::Status(v) => format!("it failed with status {v:#x}: {}", self.reason(&m)),
+                Failed::Silent(v) => format!("it said nothing in time (status {v:#x})"),
+            };
+            return self.settle(
+                State::Running,
+                format!("firmware loaded, not running: {why}"),
+            );
+        }
+        boot::hand_over(self);
+        let text = match self.greet(&m) {
+            Ok(version) => format!("firmware running: {version}"),
+            Err(why) => format!("firmware running; first message: {why}"),
+        };
+        self.settle(State::Running, text)
+    }
+
+    /// Has the secure world load and start the firmware, and tells it which of the codec's
+    /// addresses are for protected content.
+    fn load(&self, s: &Sleepable, file: &[u8]) -> Result<(), String> {
+        let secure = qcom_scm::secure().ok_or("no Secure Channel Manager")?;
+        // Taken in its own statement: the lock is not held while the image is loaded.
+        let window = self.firmware.lock().take();
+        let window = window.ok_or("the memory for it is not the device's, or was used")?;
+        let image = match image::parse(file, window.0.len() as u64) {
+            Ok(i) => i,
+            Err(e) => {
+                *self.firmware.lock() = Some(window);
+                return Err(format!("not an image: {}", e.0));
+            }
+        };
+        let memory = (window.0.phys(), window.0.len() as u64);
+        let mut window = Some(window);
+        let started = secure.start(
+            s,
+            Peripheral::Video,
+            &image.metadata,
+            memory,
+            // Unmapped before the secure world owns it.
+            &mut || {
+                if let Some(w) = window.take() {
+                    image::load(&image, &w);
+                }
+            },
+        );
+        match started {
+            // One that a driver before this one started runs on.
+            Ok(()) | Err(StartError::Running) => {}
+            Err(e) => {
+                // Not asked to let it run: the memory is still the device's.
+                if let Some(w) = window.take() {
+                    *self.firmware.lock() = Some(w);
+                }
+                return Err(format!("the secure world: {e:?}"));
+            }
+        }
+        let protection = VideoProtection {
+            all: boot::PROTECTED,
+            not_pictures: boot::PROTECTED_NOT_PICTURES,
+        };
+        match secure.protect_video(s, protection) {
+            Ok(0) => Ok(()),
+            Ok(own) => {
+                bus::manager().log(format_args!(
+                    "msm: video codec: the secure world answered {own:#x} to the protected addresses"
+                ));
+                Ok(())
+            }
+            Err(e) => Err(format!("its protected addresses were refused: {e:?}")),
+        }
+    }
+
+    /// What the firmware wrote of its failure.
+    fn reason(&self, m: &Shared) -> String {
+        let mut text = [0u8; 160];
+        let n = boot::reason(m.failure.len(), &|at| m.failure.read(at), &mut text);
+        String::from_utf8_lossy(&text[..n]).into_owned()
+    }
+
+    /// Sends the first message and waits for the firmware's version in answer. Its queues
+    /// are looked at by the clock, not by its interrupt.
+    fn greet(&self, m: &Shared) -> Result<String, String> {
+        let message = hfi::system_init(1, 1);
+        let ring = hfi::send(m, &message).map_err(|e| format!("not sent: {e:?}"))?;
+        // Rung whether asked for or not: the first message finds a firmware that waits.
+        let _ = ring;
+        boot::ring(self);
+        let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
+        let mut seen = 0u32;
+        for _ in 0..ANSWER_US / ANSWER_STEP_US {
+            if boot::interrupt(self).failed {
+                return Err(format!("the firmware failed: {}", self.reason(m)));
+            }
+            loop {
+                let got = hfi::receive(m, Queue::Message, &mut words);
+                let got = got.map_err(|e| format!("its message queue: {e:?}"))?;
+                let Some(got) = got else {
+                    break;
+                };
+                if got.doorbell {
+                    boot::ring(self);
+                }
+                seen += 1;
+                let Ok(message) = hfi::Message::parse(&words[..got.words]) else {
+                    continue;
+                };
+                for p in message.packets() {
+                    if p.kind == hfi::SYSTEM_ERROR {
+                        return Err(format!("it answered with an error, flags {:#x}", p.flags));
+                    }
+                    if p.kind == hfi::IMAGE_VERSION && p.payload_is == hfi::PAYLOAD_STRING {
+                        let mut text = [0u8; 160];
+                        let n = p.text(&mut text);
+                        return Ok(String::from_utf8_lossy(&text[..n]).into_owned());
+                    }
+                }
+            }
+            bus::manager().delay_us(ANSWER_STEP_US);
+        }
+        Err(format!("no version in {seen} messages within a second"))
     }
 
     /// Raises the two rails the codec needs, and touches nothing of the codec. Says what did
@@ -157,8 +460,9 @@ impl Video {
 
     /// Takes the power the driver gave, before it goes.
     pub(crate) fn stop(&self) {
-        if *self.state.lock() != State::Off {
-            let _ = power::down(self);
+        let now = *self.state.lock();
+        if now != State::Off {
+            let _ = self.down(now);
             *self.state.lock() = State::Off;
         }
     }

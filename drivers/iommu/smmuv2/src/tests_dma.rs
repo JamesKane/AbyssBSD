@@ -241,7 +241,10 @@ impl Registers for Board {
             // Matches: an unused one, for a pair the hypervisor knows, whose bank is ready.
             0x800..0xa00 => {
                 assert_eq!(old(at) >> 31, 0, "a match in use");
-                assert_eq!(v, 0x8000_0c01, "not a pair of the devicetree's");
+                assert!(
+                    [0x8000_0c01, 0x8400_2a00, 0x8400_2a07].contains(&v),
+                    "{v:#x} is not a pair of the devicetree's"
+                );
                 let bank = usize::try_from(old(at + 0x400)).unwrap();
                 assert!(bank >= 7 && old(BANKS + 0x1000 * bank) & 1 == 1);
             }
@@ -394,10 +397,16 @@ fn the_registers_say_what_the_specification_does() {
 fn what_cannot_be_translated_is_refused_without_a_write() {
     let p = provider(Board::new(Arena::new()));
     let ask = |streams: &[u32], want| p.group_context(streams, &request(want), &[]);
+    // Physical addresses are had by leaving the unit alone.
+    let r = ask(&[AUDIO], Want::PassThrough);
+    assert!(matches!(r, Ok(Context::PassThrough)), "{r:?}");
     for (streams, want) in [
-        (&[AUDIO][..], Want::PassThrough),
-        (&[AUDIO, 0xc26], Want::Translate),
-        (&[], Want::Translate),
+        (&[][..], Want::Translate),
+        (&[], Want::PassThrough),
+        // Two of one device that meet under the first one's mask.
+        (&[0x0400_2a00, 0x2e00], Want::Translate),
+        // A mask wider than the unit's streams.
+        (&[0x8000_0c01], Want::Translate),
         // Firmware's: the SD card's, and one of the display's by its mask.
         (&[0x4e0], Want::Translate),
         (&[0x1402], Want::Translate),
@@ -452,6 +461,51 @@ fn an_invalidation_that_does_not_end_keeps_the_memory() {
     assert_eq!(next.phys_addr(), pages[1]);
     let after = tag.coherent::<u8>(4096).unwrap();
     assert_ne!(after.phys_addr(), pages[0]);
+}
+
+/// The video codec's: two streams, each matched under a mask, and one address space.
+#[test]
+fn a_devices_streams_share_a_bank() {
+    const VIDEO: [u32; 2] = [0x0400_2a00, 0x0400_2a07];
+    let p = provider(Board::new(Arena::new()));
+    let b = &p.0.regs;
+    let mut req = request(Want::Translate);
+    req.reserved = &[(0, 0x2580_0000), (0xe000_0000, 0xf_2000_0000)];
+    let c = p.group_context(&VIDEO, &req, &[]);
+    let Ok(Context::Translated(d)) = c else {
+        panic!("{c:?}");
+    };
+    let tag = DmaTag::translated(p.0.tables.unwrap(), DmaConstraints::UNLIMITED, d);
+    let buffer = tag.coherent::<u8>(2 * 4096).unwrap();
+    let at = buffer.bus_addr();
+    // Where the codec can use it.
+    assert!(
+        (0x2580_0000..0xe000_0000 - 2 * PAGE).contains(&at),
+        "{at:#x}"
+    );
+    for stream in [0x2a00, 0x2e00, 0x2a07, 0x2e07] {
+        let (pa, _) = b.access(stream, at + PAGE + 9).unwrap();
+        assert_eq!(pa, buffer.phys_addr() + PAGE + 9, "{stream:#x}");
+    }
+    assert_eq!(b.access(0x2a01, at), None);
+    assert_eq!(b.access(AUDIO, at), None);
+    // Both matches after the bank, each with its bank before itself.
+    let s = b.state.lock().unwrap();
+    let globals: Vec<usize> = s.writes.iter().copied().filter(|&w| w < 0x1000).collect();
+    assert_eq!(globals, [0xc24, 0x824, 0xc28, 0x828]);
+    let last_of_bank = s.writes.iter().rposition(|&w| w == BANKS + 0x7000).unwrap();
+    assert!(last_of_bank < s.writes.iter().position(|&w| w == 0xc24).unwrap());
+    assert_eq!(s.regs[&0x824], 0x8400_2a00);
+    assert_eq!(s.regs[&0x828], 0x8400_2a07);
+    assert_eq!((s.regs[&0xc24], s.regs[&0xc28]), (7, 7));
+    drop(s);
+    // The same streams get the same domain, with nothing written; the sound's get the next
+    // bank.
+    let n = b.state.lock().unwrap().writes.len();
+    assert!(p.group_context(&VIDEO, &req, &[]).is_ok());
+    assert_eq!(b.state.lock().unwrap().writes.len(), n);
+    drop(self::tag(&p));
+    assert_eq!(b.state.lock().unwrap().regs[&0xc2c], 8);
 }
 
 #[test]

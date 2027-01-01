@@ -136,11 +136,12 @@ enum Progress {
     Runs,
 }
 
-/// How far each got: the audio DSP, and the graphics processor's zap shader.
+/// How far each got: the audio DSP, the graphics processor's zap shader, and the video codec.
 #[cfg(target_arch = "aarch64")]
 struct Started {
     adsp: Progress,
     gpu: Progress,
+    video: Progress,
 }
 /// One call at a time, and what was started.
 #[cfg(target_arch = "aarch64")]
@@ -149,6 +150,7 @@ static STARTED: Mutex<Started> = Mutex::new(
     Started {
         adsp: Progress::Held,
         gpu: Progress::Held,
+        video: Progress::Held,
     },
 );
 #[cfg(target_arch = "aarch64")]
@@ -179,6 +181,7 @@ impl qcom_scm::Secure for Qualcomm {
         let progress = match p {
             Peripheral::Adsp => &mut started.adsp,
             Peripheral::Gpu => &mut started.gpu,
+            Peripheral::Video => &mut started.video,
         };
         match *progress {
             Progress::Held => {}
@@ -203,6 +206,15 @@ impl qcom_scm::Secure for Qualcomm {
     fn allow_table_switches(&self, s: &Sleepable, bank: u8) -> Result<(), qcom_scm::Error> {
         let _turn = STARTED.lock(s);
         qcom_scm::start::allow_table_switches(&Monitor(s), bank)
+    }
+
+    fn protect_video(
+        &self,
+        s: &Sleepable,
+        p: qcom_scm::VideoProtection,
+    ) -> Result<u64, qcom_scm::Error> {
+        let _turn = STARTED.lock(s);
+        qcom_scm::start::protect_video(&Monitor(s), p)
     }
 }
 

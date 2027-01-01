@@ -140,6 +140,21 @@ pub const MAIN_SMMU: u64 = 0x1500_0000;
 /// and mask than those (docs/hardware/radxa-dragon-q8b/lessons.md §1).
 pub const ADSP_STREAMS: &[u32] = &[0xc01];
 
+/// The streams of the video codec, each with the mask of the bits not compared in its high half:
+/// the devicetree's `iommus` of the same firmware, `0x2a00` and `0x2a07`, both under the mask
+/// `0x400`. The codec's own processor and its engines use the first, its firmware the second,
+/// and both see one address space.
+pub const VIDEO_STREAMS: &[u32] = &[0x0400_2a00, 0x0400_2a07];
+
+/// Bus addresses the video codec cannot use: the secure world keeps those below `0x2580_0000`
+/// for protected content, and the codec reaches none from `0xe000_0000` on (Iris specification
+/// 01 §4.2).
+pub const VIDEO_UNUSABLE: &[(u64, u64)] = &[(0, 0x2580_0000), (0xe000_0000, 0xf_2000_0000)];
+
+/// The memory set aside for the video codec's firmware (`pil_video_mem` of the SoC's reserved
+/// memory). The driver finds it after the zap shader's.
+pub const VIDEO_MEMORY: (u64, u64) = (0x8c60_0000, 0x70_0000);
+
 /// The inter-processor communication controller's `_HID`.
 pub const IPCC_HID: &str = "QCOM06C2";
 
@@ -247,6 +262,23 @@ impl PlatformSource for Sc8280xp {
                 len: GPU_ZAP_MEMORY.1,
                 why: "the memory of the graphics processor's zap shader, which its _CRS leaves out",
             });
+            x.description.extra_memory.push(ExtraMemory {
+                device,
+                base: VIDEO_MEMORY.0,
+                len: VIDEO_MEMORY.1,
+                why: "the memory of the video codec's firmware, which its _CRS leaves out",
+            });
+            // The graphics processor's own memory goes through its own SMMU, and the display's
+            // stream firmware lets pass: the device's driver asks for physical addresses for
+            // those, and for translation for the codec alone.
+            x.description.dma_streams.push(DmaStreams {
+                device,
+                unit: MAIN_SMMU,
+                streams: VIDEO_STREAMS,
+                reserved: VIDEO_UNUSABLE,
+                coherent: true,
+                why: "the video codec's streams, which the IORT does not give the device",
+            });
         }
         if let Some(device) = adsp {
             x.description.extra_memory.push(ExtraMemory {
@@ -280,6 +312,7 @@ impl PlatformSource for Sc8280xp {
                 device,
                 unit: MAIN_SMMU,
                 streams: ADSP_STREAMS,
+                reserved: &[],
                 // As the IORT says of its child, ADCM.
                 coherent: false,
                 why: "the IORT also lists a stream the hypervisor may refuse",

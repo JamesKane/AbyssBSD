@@ -28,17 +28,20 @@ pub enum Call {
     IsSupported,
     /// Opens a context bank's table base of the graphics SMMU to the graphics processor.
     AllowTableSwitches,
+    /// Says which of the video codec's bus addresses are for protected content.
+    ProtectVideo,
 }
 
 impl Call {
     /// Every call.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::IsCallAvailable,
         Self::InitImage,
         Self::MemorySetup,
         Self::AuthenticateAndReset,
         Self::IsSupported,
         Self::AllowTableSwitches,
+        Self::ProtectVideo,
     ];
 
     /// The service and the command.
@@ -50,6 +53,7 @@ impl Call {
             Self::AuthenticateAndReset => (0x02, 0x05),
             Self::IsSupported => (0x02, 0x07),
             Self::AllowTableSwitches => (0x0C, 0x1B),
+            Self::ProtectVideo => (0x0C, 0x08),
         };
         service << 8 | command
     }

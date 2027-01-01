@@ -6,7 +6,10 @@ use std::vec;
 use std::vec::Vec;
 
 use crate::call::{Arg, BUSY_RETRIES, Call, Error, Monitor, PATIENCE, Registers, call};
-use crate::start::{Peripheral, StartError, allow_table_switches, available, start, supported};
+use crate::start::{
+    Peripheral, StartError, VideoProtection, allow_table_switches, available, protect_video, start,
+    supported,
+};
 
 /// Answers from a list, and keeps what it was asked.
 #[derive(Default)]
@@ -56,6 +59,7 @@ fn function_numbers() {
     assert_eq!(Call::IsCallAvailable.function(), 0x4200_0601);
     assert_eq!(Call::IsCallAvailable.asked(), 0x0200_0601);
     assert_eq!(Call::AllowTableSwitches.function(), 0x4200_0C1B);
+    assert_eq!(Call::ProtectVideo.function(), 0x4200_0C08);
 }
 
 /// The call that stops a processor hangs the machine: it is not among those made.
@@ -231,4 +235,22 @@ fn table_switches_are_allowed_for_one_bank() {
     let f = Fake::new(&[status(-4)]);
     assert_eq!(allow_table_switches(&f, 0), Err(Error::Unsupported));
     assert_eq!(Peripheral::Gpu.id(), 13);
+}
+
+/// The video codec's protected addresses: four values, as the Iris specification has them
+/// (01 §4.2).
+#[test]
+fn the_video_codecs_protected_addresses() {
+    let f = Fake::new(&[result(0)]);
+    let p = VideoProtection {
+        all: (0, 0x2580_0000),
+        not_pictures: (0x0100_0000, 0x2480_0000),
+    };
+    assert_eq!(protect_video(&f, p), Ok(0));
+    let asked = f.asked.borrow();
+    assert_eq!(
+        asked[0][..6],
+        [0x4200_0C08, 4, 0, 0x2580_0000, 0x0100_0000, 0x2480_0000]
+    );
+    assert_eq!(Peripheral::Video.id(), 9);
 }

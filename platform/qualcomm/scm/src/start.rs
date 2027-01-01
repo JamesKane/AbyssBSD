@@ -16,6 +16,8 @@ pub enum Peripheral {
     /// The graphics processor's zap shader: what it runs to leave its secure mode. No
     /// processor of its own starts.
     Gpu,
+    /// The video codec's own processor.
+    Video,
 }
 
 impl Peripheral {
@@ -25,6 +27,7 @@ impl Peripheral {
         match self {
             Self::Adsp => 1,
             Self::Gpu => 13,
+            Self::Video => 9,
         }
     }
 }
@@ -105,4 +108,29 @@ pub fn allow_table_switches(m: &dyn Monitor, bank: u8) -> Result<(), Error> {
     ];
     // Its status is all it answers with.
     call(m, Call::AllowTableSwitches, &args).map(|_| ())
+}
+
+/// The bus addresses of the video codec that the secure world keeps for protected content: all
+/// of them (base, length), and the part of them not for pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoProtection {
+    pub all: (u32, u32),
+    pub not_pictures: (u32, u32),
+}
+
+/// Tells the secure world which of the video codec's bus addresses are for protected content,
+/// once its processor was started: four values. Returns the call's own answer, of which the
+/// specification says nothing.
+///
+/// # Errors
+/// The firmware's status.
+pub fn protect_video(m: &dyn Monitor, p: VideoProtection) -> Result<u64, Error> {
+    let v = |x: u32| Arg::Value(u64::from(x));
+    let args = [
+        v(p.all.0),
+        v(p.all.1),
+        v(p.not_pictures.0),
+        v(p.not_pictures.1),
+    ];
+    call(m, Call::ProtectVideo, &args).map(|[own, ..]| own)
 }

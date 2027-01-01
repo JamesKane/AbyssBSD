@@ -1000,6 +1000,7 @@ fn a_platform_states_a_devices_streams_and_pins() {
                     device,
                     unit: 0x1500_0000,
                     streams: &[0xc01],
+                    reserved: &[],
                     coherent: false,
                     why: "a test",
                 });
