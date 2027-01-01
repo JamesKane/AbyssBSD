@@ -77,6 +77,13 @@ frequency request for level 8, and a prepare-slumber stop, three times over. The
 by a driver, and gives the rail levels and bus addresses of the specification. The board's ACPI code has two 32-byte
 regions inside the GPU's registers (`0x3D23000`, `0x3D24000`), so that window is mapped as shared with firmware.
 
+The 3D core as `msm` starts it (2026-12-31, `qcom/a660_sqe.fw` and the ThinkPad X13s's zap shader from linux-firmware):
+the firmware map reserves the zap shader's memory (`0x8BF00000`, `0x2000`), the secure world has the call that opens the
+SMMU's table base (`0x42000C1B`) and answers it with success, and authenticates the image as peripheral 13. Later starts
+on the same boot need only the packet that leaves secure mode. The two writes to core words `0x930A` and `0x930B` that the
+specification questions are not made, and the core runs without them. An empty submission takes about 1,740 cycles of
+the command processor and 2.5 µs. The core's interrupt (GSIV 332) is the device's interrupt 3.
+
 ### 3.2 Secure world, command DB, SMMU
 
 - SCM: ACPI `QCOM04DD`, SMC64, interrupted/resume protocol, EBUSY retry, extended-arguments page below 4 GB.
