@@ -8,7 +8,7 @@ brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, 
 ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message; and a decoder session
-driven from inside the kernel (`video=5`, below). Programs decode H.264 through `/dev/video0` (below). On the board the power stage
+driven from inside the kernel (`video=5`, below). Programs decode H.264, HEVC and VP9 through `/dev/video0` (below). On the board the power stage
 works, and so does the memory stage: the hypervisor takes both stream matches
 (matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
 sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
@@ -33,7 +33,7 @@ interrupt thread sorts what the firmware sends to each. A drain marks the last p
 session closed before its memory goes.
 
 **For programs** (`driver/src/video/program.rs` on `sys/v4l2`, [video codecs](../../devices/video-codecs.md)) the
-decoder is `/dev/video0`, a Video for Linux 2 memory-to-memory device (`Iris Decoder`, driver `iris_driver`): H.264 on
+decoder is `/dev/video0`, a Video for Linux 2 memory-to-memory device (`Iris Decoder`, driver `iris_driver`): H.264, HEVC or VP9 on
 the output queue, NV12 on the capture queue, both with mapped buffers. The first open starts the firmware, which then
 stays. An open file is one session, opened when the stream's queue first starts. A picture's format is the stream's
 size with its width rounded up to 128 and its height to 32, the visible part by the selection; a stream of no stated
@@ -43,11 +43,14 @@ the file from the codec's interrupt thread; the pictures' port is started by the
 driver's thread when the program set its queue up before the stream's settings came and its buffers fit them. The
 drain is sent without waiting for its answer: the firmware gives that only once it holds a buffer for the last
 picture. A file closed with its session open has the session closed by the driver's thread, and leases dropped while
-the firmware might use their pages stay until then. On the Q8B (2027-01-01) `tests/user/v4l2dec.c` decodes the three
+the firmware might use their pages stay until then; a new stream waits up to 5 s for such closes while the firmware
+has its sixteen sessions. On the Q8B (2027-01-01) `tests/user/v4l2dec.c` decodes the three
 test streams in eleven orders of set-up (pictures' queue before or after the settings, a guessed size right, too
 large and too small), 275 sessions with every picture equal to a software decode's; stock FFmpeg 
 (`ffmpeg -c:v h264_v4l2m2m`) decodes them and a 640x360 MP4 with B pictures to the same pictures and time stamps as
-its software decoder, and two at once. Not built or not tried: HEVC and VP9 for programs, 10 bits, a change of
+its software decoder, and two at once. HEVC and VP9 streams of 320x240 and 1280x720 (8 bits) decode the same way, from
+the test program (raw HEVC, VP9 in IVF; 108 runs in nine orders) and from FFmpeg's `hevc_v4l2m2m` and `vp9_v4l2m2m`
+(MP4 and WebM; 60 runs), every picture and time stamp a software decode's. Not built or not tried: 10 bits, a change of
 settings within a stream, a seek (stop and start of the stream's queue), buffers by descriptor, the encoder.
 
 **The test from inside the kernel** (`video=5`, `6`, `7`, with the firmware running; `driver/src/video/decode.rs`) puts

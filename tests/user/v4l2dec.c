@@ -8,8 +8,9 @@
  *
  *	v4l2dec [-e] [-g WIDTHxHEIGHT] stream.h264 [pictures.nv12]
  *
- * decodes an H.264 stream in Annex B form whose pictures each begin with an access unit
- * delimiter, and writes the visible part of every picture as NV12. It sets the stream's queue
+ * decodes a stream of the codec its name says: H.264 (any name) or HEVC (.h265, .hevc) in
+ * Annex B form, whose pictures each begin with an access unit delimiter, or VP9 in an IVF file
+ * (.ivf). It writes the visible part of every picture as NV12. It sets the stream's queue
  * up, feeds it, waits to be told the stream's settings, sets the pictures' queue up for them,
  * and ends the stream with the decoder's stop command, which must bring a last buffer, an end
  * of stream event and then EPIPE. With -e it sets the pictures' queue up before the first
@@ -170,6 +171,8 @@ struct v4l2_decoder_cmd {
 #define	CAP_STREAMING		0x04000000
 #define	FOURCC(a, b, c, d)	((a) | (b) << 8 | (c) << 16 | (uint32_t)(d) << 24)
 #define	PIX_H264		FOURCC('H', '2', '6', '4')
+#define	PIX_HEVC		FOURCC('H', 'E', 'V', 'C')
+#define	PIX_VP90		FOURCC('V', 'P', '9', '0')
 #define	PIX_NV12		FOURCC('N', 'V', '1', '2')
 #define	FLAG_ERROR		0x40
 #define	FLAG_LAST		0x00100000
@@ -315,12 +318,31 @@ write_picture(FILE *out, const uint8_t *p, size_t used)
 		    out);
 }
 
-/* Where the picture that begins at `from` ends: at the next access unit delimiter. */
+static uint32_t codec = PIX_H264;
+
+/*
+ * Where the picture that begins at `from` ends: at the next access unit delimiter, or for an
+ * IVF file at the end of the frame whose header is at `from`; `*skip` is then that header's
+ * length.
+ */
 static size_t
-next_unit(const uint8_t *s, size_t from, size_t len)
+next_unit(const uint8_t *s, size_t from, size_t len, size_t *skip)
 {
+	*skip = 0;
+	if (codec == PIX_VP90) {
+		size_t size;
+
+		if (from + 12 > len)
+			return (len);
+		size = s[from] | s[from + 1] << 8 | s[from + 2] << 16 | (size_t)s[from + 3] << 24;
+		*skip = 12;
+		return (from + 12 + size > len ? len : from + 12 + size);
+	}
 	for (size_t i = from + 4; i + 4 <= len; i++) {
-		if (s[i] == 0 && s[i + 1] == 0 && s[i + 2] == 1 && (s[i + 3] & 0x1f) == 9)
+		int delimiter = codec == PIX_HEVC ? ((s[i + 3] >> 1) & 0x3f) == 35 :
+		    (s[i + 3] & 0x1f) == 9;
+
+		if (s[i] == 0 && s[i + 1] == 0 && s[i + 2] == 1 && delimiter)
 			return (i > 0 && s[i - 1] == 0 ? i - 1 : i);
 	}
 	return (len);
@@ -367,6 +389,13 @@ main(int argc, char **argv)
 	fclose(in);
 	if (argc > 1 && (out = fopen(argv[1], "wb")) == NULL)
 		err(1, "%s", argv[1]);
+	if (strstr(argv[0], ".h265") != NULL || strstr(argv[0], ".hevc") != NULL)
+		codec = PIX_HEVC;
+	else if (strstr(argv[0], ".ivf") != NULL) {
+		codec = PIX_VP90;
+		/* The file's own header. */
+		at = len < 32 ? len : 32;
+	}
 
 	if ((fd = open("/dev/video0", O_RDWR | O_NONBLOCK)) < 0)
 		err(1, "/dev/video0");
@@ -374,14 +403,19 @@ main(int argc, char **argv)
 	if ((cap.device_caps & (CAP_M2M_MPLANE | CAP_STREAMING)) != (CAP_M2M_MPLANE | CAP_STREAMING))
 		errx(1, "capabilities %#x", cap.device_caps);
 	fprintf(stderr, "%s, %s, %s\n", cap.card, cap.driver, cap.bus_info);
-	ask(VIDIOC_ENUM_FMT, &desc, "VIDIOC_ENUM_FMT");
-	if (desc.pixelformat != PIX_H264)
-		errx(1, "the first stream format is %#x", desc.pixelformat);
-	f.fmt.pix_mp.pixelformat = PIX_H264;
+	for (desc.index = 0; ; desc.index++) {
+		if (ioctl(fd, VIDIOC_ENUM_FMT, &desc) != 0) {
+			printf("v4l2dec: the decoder has no format %#x, skipped\n", codec);
+			return (0);
+		}
+		if (desc.pixelformat == codec)
+			break;
+	}
+	f.fmt.pix_mp.pixelformat = codec;
 	f.fmt.pix_mp.width = width;
 	f.fmt.pix_mp.height = height;
 	ask(VIDIOC_S_FMT, &f, "VIDIOC_S_FMT of the stream");
-	if (f.fmt.pix_mp.pixelformat != PIX_H264 || f.fmt.pix_mp.plane_fmt[0].sizeimage == 0)
+	if (f.fmt.pix_mp.pixelformat != codec || f.fmt.pix_mp.plane_fmt[0].sizeimage == 0)
 		errx(1, "the stream's format came back as %#x of %u bytes", f.fmt.pix_mp.pixelformat,
 		    f.fmt.pix_mp.plane_fmt[0].sizeimage);
 	sub.type = EVENT_SOURCE_CHANGE;
@@ -401,9 +435,15 @@ main(int argc, char **argv)
 		int n;
 
 		while (at < len && nfree > 0) {
-			size_t end = next_unit(stream, at, len);
+			size_t skip, end = next_unit(stream, at, len, &skip);
 			unsigned index = free_streams[--nfree];
 
+			at += skip;
+			if (at >= end) {
+				nfree++;
+				at = end;
+				continue;
+			}
 			if (end - at > streams.length[index])
 				errx(1, "a picture of %zu bytes, a buffer of %zu", end - at,
 				    streams.length[index]);

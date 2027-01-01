@@ -3,9 +3,9 @@
 Status: partly built
 
 Hardware video decoders, as programs use them: a Video for Linux 2 memory-to-memory device, `/dev/videoN`. Built: the
-core (`sys/v4l2`), and one driver on it, the Qualcomm Iris decoder of the Radxa Dragon Q8B for H.264
-([its notes](../hardware/radxa-dragon-q8b/vpu.md)). Not built: buffers passed as descriptors (`DMABUF`), encoders, the
-codecs other than H.264, cameras.
+core (`sys/v4l2`), and one driver on it, the Qualcomm Iris decoder of the Radxa Dragon Q8B for H.264, HEVC and VP9
+([its notes](../hardware/radxa-dragon-q8b/vpu.md)). Not built: buffers passed as descriptors (`DMABUF`), encoders,
+cameras.
 
 References: the Linux media interface documentation (the memory-to-memory stateful decoder interface) and
 `<linux/videodev2.h>`, which is BSD-3-Clause for this use; the clean-room specification
@@ -87,7 +87,7 @@ As the interface's stateful decoder has it:
 
 - `sys/v4l2`'s unit tests drive the core with a device that answers by hand: formats, the buffers' pages and leases, the
   order of buffers, the end of a queue, events, and a device that goes.
-- `tests/user/v4l2dec.c` decodes a stream through `/dev/video0` in both orders of §3 and writes the pictures. It skips on
+- `tests/user/v4l2dec.c` decodes an H.264, HEVC or VP9 stream through `/dev/video0` in both orders of §3 and writes the pictures. It skips on
   a machine with no such device, which is every one but the Dragon.
 
 ## 5. Not built

@@ -48,11 +48,35 @@ const MOST: u32 = 8192;
 const FIRST: (u32, u32) = (320, 240);
 /// How many pictures' buffers a stream needs until the firmware has said (03 §4).
 const PICTURES: u32 = 4;
+/// How long a new stream waits for the sessions of closed files to be closed.
+const CLOSING_NS: u64 = 5_000_000_000;
 /// The firmware's picture types (02 §5.10): a picture decodable alone, one predicted from
 /// earlier ones, one from both sides.
 const KEY: u32 = 0x1 | 0x8 | 0x10 | 0x20;
 const PREDICTED: u32 = 0x2;
 const BOTH_WAYS: u32 = 0x4;
+
+/// The stream formats, and the codec of each (03 §2).
+const STREAMS: [(u32, Codec, &str); 3] = [
+    (abi_v::V4L2_PIX_FMT_H264, Codec::H264, "H.264"),
+    (abi_v::V4L2_PIX_FMT_HEVC, Codec::Hevc, "HEVC"),
+    (abi_v::V4L2_PIX_FMT_VP9, Codec::Vp9, "VP9"),
+];
+
+/// The codec of a stream format; H.264 for one the decoder has not.
+fn codec_of(fourcc: u32) -> Codec {
+    STREAMS
+        .iter()
+        .find(|f| f.0 == fourcc)
+        .map_or(Codec::H264, |f| f.1)
+}
+
+fn fourcc_of(codec: Codec) -> u32 {
+    STREAMS
+        .iter()
+        .find(|f| f.1 == codec)
+        .map_or(abi_v::V4L2_PIX_FMT_H264, |f| f.0)
+}
 
 fn errno(e: &Trouble) -> Errno {
     match e {
@@ -100,6 +124,7 @@ impl v4l2::Device for Decoder {
             lent: AtomicU32::new(0),
             state: SpinLock::new(State {
                 session: None,
+                codec: Codec::H264,
                 set,
                 known: false,
                 stream_on: false,
@@ -132,6 +157,8 @@ enum Drain {
 
 struct State {
     session: Option<Arc<Session>>,
+    /// The codec of the stream's format.
+    codec: Codec,
     /// The stream's settings: the firmware's once `known`, a guess from what the program
     /// said of the stream before.
     set: Settings,
@@ -249,6 +276,9 @@ impl Ctx {
             Ok(v) => session.close(v, s),
             Err(_) => Ok(()),
         };
+        if let Ok(v) = self.video() {
+            v.answered.wake_all();
+        }
         if let Err(e) = closed {
             self.dev.log(format_args!(
                 "video codec: a session did not close: {}",
@@ -406,25 +436,27 @@ impl Drop for Lend {
 
 impl Context for Ctx {
     fn formats(&self, side: Side, index: u32) -> Option<FormatName> {
-        (index == 0).then_some(match side {
-            Side::Output => FormatName {
-                fourcc: abi_v::V4L2_PIX_FMT_H264,
+        match side {
+            Side::Output => STREAMS.get(index as usize).map(|f| FormatName {
+                fourcc: f.0,
                 flags: abi_v::V4L2_FMT_FLAG_COMPRESSED | abi_v::V4L2_FMT_FLAG_DYN_RESOLUTION,
-                description: "H.264",
-            },
-            Side::Capture => FormatName {
+                description: f.2,
+            }),
+            Side::Capture => (index == 0).then_some(FormatName {
                 fourcc: abi_v::V4L2_PIX_FMT_NV12,
                 flags: 0,
                 description: "Y/UV 4:2:0",
-            },
-        })
+            }),
+        }
     }
 
     fn sizes(&self, fourcc: u32) -> Option<Sizes> {
-        matches!(fourcc, abi_v::V4L2_PIX_FMT_H264 | abi_v::V4L2_PIX_FMT_NV12).then_some(Sizes {
-            width: (LEAST, MOST, 1),
-            height: (LEAST, MOST, 1),
-        })
+        (fourcc == abi_v::V4L2_PIX_FMT_NV12 || STREAMS.iter().any(|f| f.0 == fourcc)).then_some(
+            Sizes {
+                width: (LEAST, MOST, 1),
+                height: (LEAST, MOST, 1),
+            },
+        )
     }
 
     fn format(&self, side: Side) -> Format {
@@ -432,13 +464,13 @@ impl Context for Ctx {
         let set = &state.set;
         match side {
             Side::Output => {
-                let (width, height) = sizes::coded(Codec::H264, set.width, set.height);
+                let codec = state.codec;
+                let (width, height) = sizes::coded(codec, set.width, set.height);
                 Format {
                     width,
                     height,
-                    fourcc: abi_v::V4L2_PIX_FMT_H264,
-                    size: u32::try_from(sizes::stream(Codec::H264, width, height))
-                        .unwrap_or(u32::MAX),
+                    fourcc: fourcc_of(codec),
+                    size: u32::try_from(sizes::stream(codec, width, height)).unwrap_or(u32::MAX),
                     line: 0,
                     colorspace: state.colorspace,
                     color: state.color,
@@ -468,14 +500,14 @@ impl Context for Ctx {
                 } else {
                     (f.width, f.height)
                 };
+                let codec = codec_of(f.fourcc);
                 let (width, height) =
-                    sizes::coded(Codec::H264, w.clamp(LEAST, MOST), h.clamp(LEAST, MOST));
+                    sizes::coded(codec, w.clamp(LEAST, MOST), h.clamp(LEAST, MOST));
                 *f = Format {
                     width,
                     height,
-                    fourcc: abi_v::V4L2_PIX_FMT_H264,
-                    size: u32::try_from(sizes::stream(Codec::H264, width, height))
-                        .unwrap_or(u32::MAX),
+                    fourcc: fourcc_of(codec),
+                    size: u32::try_from(sizes::stream(codec, width, height)).unwrap_or(u32::MAX),
                     line: 0,
                     ..*f
                 };
@@ -492,6 +524,9 @@ impl Context for Ctx {
             if state.stream_on || state.session.is_some() {
                 return Err(Errno::EBUSY);
             }
+            state.codec = codec_of(f.fourcc);
+            state.set = Settings::guess(state.codec);
+            state.known = false;
             state.set.width = f.width;
             state.set.height = f.height;
             state.colorspace = f.colorspace;
@@ -556,16 +591,27 @@ impl Context for Ctx {
         let _turn = self.turn.lock(s);
         match side {
             Side::Output => {
-                let (session, width, height) = {
+                let (session, codec, width, height) = {
                     let state = self.state.lock();
-                    (state.session.clone(), state.set.width, state.set.height)
+                    (
+                        state.session.clone(),
+                        state.codec,
+                        state.set.width,
+                        state.set.height,
+                    )
                 };
                 let session = match session {
                     Some(session) => session,
                     None => {
-                        let session = v
-                            .open(s, Codec::H264)
-                            .map_err(|e| self.fail("a session", &e))?;
+                        // Sessions of files closed a moment ago may still be closing: each
+                        // takes the driver's thread a tenth of a second.
+                        let _ = bus::manager().wait_timeout(
+                            s,
+                            &v.answered,
+                            &mut || v.sessions.lock().len() < super::session::SESSIONS,
+                            CLOSING_NS,
+                        );
+                        let session = v.open(s, codec).map_err(|e| self.fail("a session", &e))?;
                         if let Some(me) = self.me.upgrade() {
                             session.watch(Some(me));
                         }
