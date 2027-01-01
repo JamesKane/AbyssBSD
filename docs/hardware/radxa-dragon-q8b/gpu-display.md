@@ -71,6 +71,12 @@ After that sequence, as AbyssBSD's `msm` ran it (2026-12-31): CX GDSC `0xf828280
 Its context banks are at `+0x10000` (16 global pages), and the hypervisor accepts the bank and stream values of the
 specification's chapter 01 §4 (three rounds of programming and reset, 2026-12-31). `sCR0` read `0x00200406` on a later boot.
 
+The GMU as AbyssBSD's `msm` starts it (2026-12-31, `qcom/a660_gmu.bin` from linux-firmware): version word `0x3001000a`
+(3.1.10), so it reports its start as `(FW_INIT_RESULT & 0x1ff) == 0x100`; it answers the four start messages and the
+frequency request for level 8, and a prepare-slumber stop, three times over. The Command DB at `0x80860000` can be mapped
+by a driver, and gives the rail levels and bus addresses of the specification. The board's ACPI code has two 32-byte
+regions inside the GPU's registers (`0x3D23000`, `0x3D24000`), so that window is mapped as shared with firmware.
+
 ### 3.2 Secure world, command DB, SMMU
 
 - SCM: ACPI `QCOM04DD`, SMC64, interrupted/resume protocol, EBUSY retry, extended-arguments page below 4 GB.
