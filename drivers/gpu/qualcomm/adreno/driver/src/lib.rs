@@ -82,6 +82,8 @@ const FAULT_LINES: [usize; 2] = [6, 7];
 const CORE_LINE: usize = 3;
 /// The display subsystem's interrupt.
 const DISPLAY_LINE: usize = 0;
+/// The video codec's interrupt.
+const VIDEO_LINE: usize = 5;
 /// How long frames are counted for to learn how long one lasts, in nanoseconds, and what a
 /// frame is taken to last where none is counted: a sixtieth of a second.
 const MEASURE_NS: u64 = 250_000_000;
@@ -1104,6 +1106,13 @@ fn display_thread(m: &Msm, _: usize, s: &Sleepable) {
     }
 }
 
+/// The video codec's interrupt, in its thread.
+fn video_thread(m: &Msm, _: usize, _: &Sleepable) {
+    if let Some(video) = &m.dev.video {
+        video.interrupt();
+    }
+}
+
 /// The 3D core's interrupt, in its thread. Its registers are read only while the core is
 /// started, which the lock held here keeps true for as long.
 fn core_thread(m: &Msm, _: usize, _: &Sleepable) {
@@ -1155,6 +1164,8 @@ pub struct Msm {
     lines: SpinLock<Vec<IrqLine>>,
     /// The core's, until it has its own.
     core_line: SpinLock<Option<IrqLine>>,
+    /// The video codec's interrupt, until it has its handler.
+    video_line: SpinLock<Option<IrqLine>>,
     display_line: SpinLock<Option<IrqLine>>,
     /// The card's driver side, for the display's interrupt.
     render: SpinLock<Option<Arc<render::Render>>>,
@@ -1301,6 +1312,7 @@ impl Driver for Msm {
         })?;
         let lines = alloc::vec![cx.irq(FAULT_LINES[0])?, cx.irq(FAULT_LINES[1])?];
         let core_line = cx.irq(CORE_LINE)?;
+        let video_line = cx.irq(VIDEO_LINE).ok();
         let display_line = cx.irq(DISPLAY_LINE).ok();
         // The zap shader is signed for a maker's boards: a board without a name for it, or
         // without the memory, starts its core without one, and the core says how that went.
@@ -1352,6 +1364,7 @@ impl Driver for Msm {
             }),
             lines: SpinLock::new(lines),
             core_line: SpinLock::new(Some(core_line)),
+            video_line: SpinLock::new(video_line),
             display_line: SpinLock::new(display_line),
             render: SpinLock::new(None),
             card: SpinLock::new(None),
@@ -1367,6 +1380,10 @@ impl Driver for Msm {
         let core_line = self.core_line.lock().take();
         if let Some(line) = core_line {
             cx.interrupt(line, None, Some(core_thread), 0)?;
+        }
+        let video_line = self.video_line.lock().take();
+        if let (Some(line), true) = (video_line, self.dev.video.is_some()) {
+            cx.interrupt(line, None, Some(video_thread), 0)?;
         }
         let d = Arc::clone(&self.dev);
         let thread = sched::Builder::new("msm")

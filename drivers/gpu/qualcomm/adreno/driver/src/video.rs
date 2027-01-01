@@ -24,7 +24,7 @@ use qcom_iris::power::{self, Reg};
 use qcom_rpmh::{Error, Rail};
 use qcom_scm::{Peripheral, StartError, VideoProtection, image};
 use regs::Bytes;
-use sched::Sleepable;
+use sched::{Sleepable, WaitQueue};
 use sync::SpinLock;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
@@ -35,10 +35,20 @@ use crate::engine;
 const WINDOW: usize = 9;
 const FIRMWARE_WINDOW: usize = 11;
 
-/// How long the firmware may take to answer the first message, and how often its queues are
-/// looked at meanwhile, in microseconds.
-const ANSWER_US: u64 = 1_000_000;
-const ANSWER_STEP_US: u64 = 1000;
+/// How long the firmware may take to answer the first messages, in nanoseconds.
+const ANSWER_NS: u64 = 1_000_000_000;
+
+/// What the firmware has answered.
+#[derive(Default)]
+struct Answers {
+    /// Messages read, and whether one answered the first command with success.
+    messages: u32,
+    first: bool,
+    version: Option<String>,
+    failed: Option<String>,
+    /// Interrupts taken, by the line or by hand. Kept across first messages.
+    interrupts: u32,
+}
 /// The boundary the queues start on: the size the firmware is told they have.
 const QUEUE_ALIGN: u64 = 0x40_0000;
 /// The bandwidth voted for the codec's traffic to memory while its firmware only idles, in
@@ -110,6 +120,9 @@ pub(crate) struct Video {
     /// The next message's number, and the next packet's.
     messages: AtomicU32,
     packets: AtomicU32,
+    /// What the firmware answered since the last first message, and who waits for it.
+    answers: SpinLock<Answers>,
+    answered: WaitQueue,
 }
 
 impl Video {
@@ -153,6 +166,8 @@ impl Video {
             started: AtomicBool::new(false),
             messages: AtomicU32::new(0),
             packets: AtomicU32::new(0),
+            answers: SpinLock::new(Answers::default()),
+            answered: WaitQueue::new(),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
             global,
@@ -270,7 +285,7 @@ impl Video {
             let Some(m) = self.shared.lock().clone() else {
                 return "its firmware was started already".into();
             };
-            let text = match self.greet(&m) {
+            let text = match self.greet(s, &m) {
                 Ok(version) => format!("firmware running: {version}"),
                 Err(why) => format!("firmware running; first message: {why}"),
             };
@@ -346,7 +361,7 @@ impl Video {
             );
         }
         boot::hand_over(self);
-        let text = match self.greet(&m) {
+        let text = match self.greet(s, &m) {
             Ok(version) => format!("firmware running: {version}"),
             Err(why) => format!("firmware running; first message: {why}"),
         };
@@ -401,6 +416,57 @@ impl Video {
             .map_err(|e| format!("its protected addresses were refused: {e:?}"))
     }
 
+    /// The codec's interrupt, in its thread, and the same by hand: takes the interrupt back
+    /// and reads what the firmware answered. Nothing of the codec is touched before the
+    /// secure world was asked for its firmware; from then on its power stays.
+    pub(crate) fn interrupt(&self) {
+        if !self.started.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(m) = self.shared.lock().clone() else {
+            return;
+        };
+        let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
+        let mut a = self.answers.lock();
+        a.interrupts += 1;
+        let what = boot::interrupt(self);
+        if what.failed {
+            a.failed = Some(format!("the firmware failed: {}", self.reason(&m)));
+        }
+        loop {
+            let got = match hfi::receive(&*m, Queue::Message, &mut words) {
+                Ok(Some(got)) => got,
+                Ok(None) => break,
+                Err(e) => {
+                    a.failed = Some(format!("its message queue: {e:?}"));
+                    break;
+                }
+            };
+            a.messages += 1;
+            let Ok(message) = hfi::Message::parse(&words[..got.words]) else {
+                continue;
+            };
+            for p in message.packets() {
+                if p.kind == hfi::SYSTEM_ERROR {
+                    a.failed = Some(format!("it answered with an error, flags {:#x}", p.flags));
+                }
+                a.first |= hfi::COMMANDS.contains(&p.kind) && p.flags & hfi::SUCCESS != 0;
+                if p.kind == hfi::IMAGE_VERSION && p.payload_is == hfi::PAYLOAD_STRING {
+                    let mut text = [0u8; 160];
+                    let n = p.text(&mut text);
+                    a.version = Some(String::from_utf8_lossy(&text[..n]).into_owned());
+                }
+            }
+        }
+        drop(a);
+        self.answered.wake_all();
+    }
+
+    /// How many times the codec's interrupt came, or was read by hand.
+    pub(crate) fn interrupts(&self) -> u32 {
+        self.answers.lock().interrupts
+    }
+
     /// The first of what the firmware wrote to its debug queue, as text.
     fn said(&self, m: &Shared) -> String {
         let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
@@ -431,9 +497,16 @@ impl Video {
         String::from_utf8_lossy(&text[..n]).into_owned()
     }
 
-    /// Sends the first message and waits for the firmware's version in answer. Its queues
-    /// are looked at by the clock, not by its interrupt.
-    fn greet(&self, m: &Shared) -> Result<String, String> {
+    /// Sends the first messages and waits for the firmware's version in answer.
+    fn greet(&self, s: &Sleepable, m: &Shared) -> Result<String, String> {
+        {
+            let mut a = self.answers.lock();
+            let interrupts = a.interrupts;
+            *a = Answers {
+                interrupts,
+                ..Answers::default()
+            };
+        }
         // Three messages one after the other, the doorbell after each whether asked for or
         // not, and numbered on from the last.
         let first = self.messages.fetch_add(3, Ordering::AcqRel);
@@ -450,44 +523,38 @@ impl Video {
             hfi::send(m, message).map_err(|e| format!("not sent: {e:?}"))?;
             boot::ring(self);
         }
-        let mut answered = false;
-        let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
-        let mut seen = 0u32;
-        for _ in 0..ANSWER_US / ANSWER_STEP_US {
-            if boot::interrupt(self).failed {
-                return Err(format!("the firmware failed: {}", self.reason(m)));
-            }
-            loop {
-                let got = hfi::receive(m, Queue::Message, &mut words);
-                let got = got.map_err(|e| format!("its message queue: {e:?}"))?;
-                let Some(got) = got else {
-                    break;
-                };
-                if got.doorbell {
-                    boot::ring(self);
-                }
-                seen += 1;
-                let Ok(message) = hfi::Message::parse(&words[..got.words]) else {
-                    continue;
-                };
-                for p in message.packets() {
-                    if p.kind == hfi::SYSTEM_ERROR {
-                        return Err(format!("it answered with an error, flags {:#x}", p.flags));
-                    }
-                    answered |= hfi::COMMANDS.contains(&p.kind) && p.flags & hfi::SUCCESS != 0;
-                    if p.kind == hfi::IMAGE_VERSION && p.payload_is == hfi::PAYLOAD_STRING {
-                        let mut text = [0u8; 160];
-                        let n = p.text(&mut text);
-                        return Ok(String::from_utf8_lossy(&text[..n]).into_owned());
-                    }
-                }
-            }
-            bus::manager().delay_us(ANSWER_STEP_US);
+        // The answers come with the codec's interrupt. Where none comes in time the queue is
+        // looked at once by hand, which tells an interrupt that is lost from a firmware that
+        // is silent.
+        let done = |a: &Answers| a.version.is_some() || a.failed.is_some();
+        let in_time = bus::manager().wait_timeout(
+            s,
+            &self.answered,
+            &mut || done(&self.answers.lock()),
+            ANSWER_NS,
+        );
+        if !in_time {
+            self.interrupt();
+        }
+        let (answered, seen, version, failed) = {
+            let a = self.answers.lock();
+            (a.first, a.messages, a.version.clone(), a.failed.clone())
+        };
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        if let Some(version) = version {
+            return Ok(if in_time {
+                format!("{version} (its interrupt came {} times)", self.interrupts())
+            } else {
+                format!("{version} (read by hand: its interrupt did not come)")
+            });
         }
         let (status, waiting) = boot::status(self);
         Err(format!(
-            "no version in {seen} messages within a second (the first answered: {answered}); status {status:#x}, interrupts \
+            "no version in {seen} messages within a second (the first answered: {answered}, {} interrupts); status {status:#x}, interrupts \
              {waiting:#x}, queues (read, write) {:?} {:?} {:?}; it wrote: {}",
+            self.interrupts(),
             hfi::positions(m, Queue::Command),
             hfi::positions(m, Queue::Message),
             hfi::positions(m, Queue::Debug),

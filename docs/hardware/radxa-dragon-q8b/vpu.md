@@ -11,7 +11,7 @@ and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmw
 for programs. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
 (matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
 sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
-with its version, `video-firmware.2.4.2`. The queues must start on
+with its version, `video-firmware.2.4.2`, which the driver reads in the codec's interrupt (the device's sixth, GSIV 206). The queues must start on
 a 4 MiB boundary and be told as 4 MiB long, or the firmware refuses them (status `0x4`). Of the bus bandwidth votes
 (`qcom_rpmh::bandwidth`) one is sent, before the firmware is loaded: 1000 kB/s at `MM1`, the manager the codec alone uses.
 The others carry the CPUs' and the display's traffic too, a write replaces the system's whole vote, and UEFI's cannot be
