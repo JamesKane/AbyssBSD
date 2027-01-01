@@ -6,7 +6,7 @@ use std::vec;
 use std::vec::Vec;
 
 use crate::call::{Arg, BUSY_RETRIES, Call, Error, Monitor, PATIENCE, Registers, call};
-use crate::start::{Peripheral, StartError, available, start, supported};
+use crate::start::{Peripheral, StartError, allow_table_switches, available, start, supported};
 
 /// Answers from a list, and keeps what it was asked.
 #[derive(Default)]
@@ -55,6 +55,7 @@ fn function_numbers() {
     assert_eq!(Call::IsSupported.function(), 0x4200_0207);
     assert_eq!(Call::IsCallAvailable.function(), 0x4200_0601);
     assert_eq!(Call::IsCallAvailable.asked(), 0x0200_0601);
+    assert_eq!(Call::AllowTableSwitches.function(), 0x4200_0C1B);
 }
 
 /// The call that stops a processor hangs the machine: it is not among those made.
@@ -206,4 +207,28 @@ fn a_refused_step_is_the_last() {
             assert_eq!(loaded, n == 2);
         }
     }
+}
+
+/// The graphics processor's bank is named under a mask of all ones, and the call's status is
+/// its whole answer.
+#[test]
+fn table_switches_are_allowed_for_one_bank() {
+    let f = Fake::new(&[result(7)]);
+    assert_eq!(allow_table_switches(&f, 0), Ok(()));
+    let asked = f.asked.borrow();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0][..6],
+        [
+            0x4200_0C1B,
+            4,
+            0xFFFF_0000,
+            0xFFFF_FFFF,
+            0xFFFF_FFFF,
+            0xFFFF_FFFF
+        ]
+    );
+    let f = Fake::new(&[status(-4)]);
+    assert_eq!(allow_table_switches(&f, 0), Err(Error::Unsupported));
+    assert_eq!(Peripheral::Gpu.id(), 13);
 }

@@ -7,8 +7,11 @@
 //! (`dev.msm.N.power`), program that SMMU for the core and the management unit
 //! (`dev.msm.N.smmu`), and start the management unit from its firmware and ask it for the
 //! core's highest level (`dev.msm.N.gmu`, which does the other two as well;
-//! `dev.msm.N.gmu_status` says how it went). It does each only when its sysctl is written, never
-//! at attach: a wrong access to this hardware resets the machine, and a driver that did that at
+//! `dev.msm.N.gmu_status` says how it went), and start the 3D core: its microcode, its ring,
+//! the zap shader that lets it leave its secure mode, and one submission with no commands of a
+//! process's, to see that the command processor runs (`dev.msm.N.core`, which does all of the
+//! above; `dev.msm.N.core_status`). It does each only when its sysctl is written, never at
+//! attach: a wrong access to this hardware resets the machine, and a driver that did that at
 //! attach would keep an installed kernel from starting.
 //!
 //! The ACPI device stands for the display and the video codec as well; this driver takes of
@@ -17,7 +20,7 @@
 //! to the device by the platform description.
 //!
 //! Behavior reference: the clean-room specification in
-//! `~/Projects/OS/chinese-wall/specs/adreno-a690` (chapters 01 and 02); Arm IHI 0062 for where an SMMU's
+//! `~/Projects/OS/chinese-wall/specs/adreno-a690` (chapters 01 to 03); Arm IHI 0062 for where an SMMU's
 //! context banks are. FreeBSD has no driver.
 
 #![no_std]
@@ -25,6 +28,7 @@
 
 extern crate alloc;
 
+mod engine;
 mod unit;
 
 use alloc::boxed::Box;
@@ -37,13 +41,14 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use abi::errno::Errno;
 use adreno::power::{self, GLOBAL_WINDOWS, Io, Reg};
 use adreno::smmu;
-use adreno::{gmu, gmu_fw, hfi};
+use adreno::{core3d, gmu, gmu_fw, hfi, ring};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
     StopReason,
 };
 use devtree::ids::AcpiId;
 use pt::indirect::Tables;
+use qcom_scm::{Call, Peripheral, image};
 use regs::Bytes;
 use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
@@ -65,6 +70,11 @@ const SMMU_ID2: usize = 0x28;
 /// Of the device's interrupts, the SMMU's fault interrupts for the core's bank and the
 /// management unit's: those the platform description adds after firmware's six.
 const FAULT_LINES: [usize; 2] = [6, 7];
+/// The 3D core's interrupt.
+const CORE_LINE: usize = 3;
+/// Of its memory resources, the zap shader's memory, which the platform description adds
+/// after firmware's ten.
+const ZAP_WINDOW: usize = 10;
 
 /// Of the device's memory resources: the core, the domain controller's part for it, and the
 /// block that sequences the management unit's power requests.
@@ -78,6 +88,11 @@ const LEVEL: u32 = 8;
 /// What the worker is asked.
 const ASK_NOTHING: u32 = 0;
 const ASK_START: u32 = 1;
+/// The unit, then the core.
+const ASK_CORE: u32 = 2;
+
+/// How long the test submission may take, in milliseconds.
+const SUBMISSION_MS: u32 = 1000;
 
 /// The registers the power sequence uses.
 struct Clocks {
@@ -216,6 +231,8 @@ struct Translating {
     tables: [PageTables; 2],
     /// The management unit's buffers are in its table.
     unit_mapped: bool,
+    /// The core's buffers are in its upper table.
+    core_mapped: bool,
 }
 
 /// A management unit that runs.
@@ -258,6 +275,21 @@ struct Device {
     sequencer_set: AtomicBool,
     /// How the unit's last start or stop went.
     status: SpinLock<String>,
+    /// The core's buffers, from its first start on, and the host's side of its ring.
+    engine: SpinLock<Option<Arc<engine::Memory>>>,
+    ring: SpinLock<ring::Ring>,
+    /// Whether the core's registers were used since the unit started, and how that went. The
+    /// core's interrupt reads them only while this says `Started`, and under this lock.
+    core_state: SpinLock<gmu::Core>,
+    core_status: SpinLock<String>,
+    /// The core's interrupts: every kind seen, and how many said that a submission finished.
+    core_interrupts: AtomicU32,
+    fences: AtomicU64,
+    /// The zap shader: its name for this board, its memory until the image is in it, and
+    /// whether the secure world was asked to take it.
+    zap_name: Option<String>,
+    zap_window: SpinLock<Option<engine::Window>>,
+    zap_asked: AtomicBool,
     /// What the worker is to do, and what wakes it.
     ask: AtomicU32,
     queue: WaitQueue,
@@ -388,6 +420,7 @@ impl Device {
             unit,
             tables: [for_unit, kernel],
             unit_mapped: false,
+            core_mapped: false,
         });
         // The handlers are installed, and find the unit above.
         smmu::report_faults(io, &unit, smmu::CORE_BANK);
@@ -525,6 +558,134 @@ impl Device {
         Ok(text)
     }
 
+    /// Puts the core's buffers in the upper table of its bank, once per programming of the
+    /// SMMU.
+    fn map_core(&self, memory: &engine::Memory) -> Result<(), &'static str> {
+        // As in `map_unit`: nothing walks the table while the core does not run.
+        let Some(mut t) = self.translating.lock().take() else {
+            return Err("the SMMU does not translate");
+        };
+        let mut r = Ok(());
+        if !t.core_mapped {
+            let table = &mut t.tables[1];
+            let mut mem = TableMem {
+                tag: &self.tag,
+                pages: &mut table.pages,
+            };
+            for (at, pa, len, how) in memory.mappings() {
+                // The table is indexed by what is below the bit that selects it.
+                let (at, len) = (at - smmu::KERNEL_BASE, len.next_multiple_of(0x1000));
+                let page = smmu::page(how);
+                if pt::indirect::map(&mut mem, table.root, smmu::VA_BITS, at, pa, len, page)
+                    .is_err()
+                {
+                    r = Err("the core's buffers could not be mapped");
+                    break;
+                }
+            }
+            t.core_mapped = r.is_ok();
+        }
+        *self.translating.lock() = Some(t);
+        r
+    }
+
+    /// Starts the 3D core and has it run one submission with no commands in it. The unit
+    /// runs. Called with `changing` held, from the worker.
+    fn start_core(&self, s: &Sleepable) -> Result<String, String> {
+        if *self.core_state.lock() == gmu::Core::Started {
+            return Ok("running already".into());
+        }
+        if self.running.lock().is_none() {
+            return Err("the management unit does not run".into());
+        }
+        let existing = self.engine.lock().clone();
+        let memory = match existing {
+            Some(m) => m,
+            None => {
+                let file = drm::read_firmware(s, engine::MICROCODE)
+                    .map_err(|e| format!("no microcode {}: {e:?}", engine::MICROCODE))?;
+                let m = Arc::new(engine::Memory::new(&self.tag, &file)?);
+                *self.engine.lock() = Some(Arc::clone(&m));
+                m
+            }
+        };
+        if let Err(e) = self.map_core(&memory) {
+            return Err(e.into());
+        }
+        // Read before the core's power is held, not while.
+        let zap = match (&self.zap_name, self.zap_asked.load(Ordering::Acquire)) {
+            (Some(name), false) => {
+                drm::read_firmware(s, name).map_err(|e| format!("no zap shader {name}: {e:?}"))
+            }
+            (None, false) => Err("no zap shader is known for this board".into()),
+            (_, true) => Err("asked of the secure world before".into()),
+        };
+        let mut world = World {
+            dev: self,
+            s,
+            zap,
+            notes: String::new(),
+        };
+        let io = self.unit_regs();
+        // A copy: the start waits, and no lock is held meanwhile. `changing` keeps others out.
+        let mut ring = *self.ring.lock();
+        // From here the core's interrupt may read its registers: it is unmasked on the way.
+        *self.core_state.lock() = gmu::Core::Started;
+        let started = core3d::start(&io, &mut ring, &*memory, &engine::AT, &mut world);
+        let notes = world.notes;
+        if let Err(e) = started {
+            let touched = !matches!(e, core3d::Error::Hold(_));
+            if touched {
+                // Whatever of it runs is stopped, and says nothing more.
+                if gmu::hold(&io, gmu::Hold::Core).is_ok() {
+                    core3d::halt(&io);
+                    gmu::release(&io, gmu::Hold::Core);
+                }
+            }
+            *self.core_state.lock() = if touched {
+                gmu::Core::Hung
+            } else {
+                gmu::Core::Untouched
+            };
+            *self.ring.lock() = ring;
+            return Err(format!(
+                "not started: {e:?};{notes} interrupts {:#x}",
+                self.core_interrupts.load(Ordering::Relaxed)
+            ));
+        }
+
+        // One submission with nothing of a process's in it: the counters, and the fence.
+        let seq = ring.next_sequence();
+        let packets = ring::submission(seq, engine::BOOKKEEPING_AT, None, &[]);
+        let fences = self.fences.load(Ordering::Relaxed);
+        let put = ring.put(&*memory, &packets);
+        *self.ring.lock() = ring;
+        if put.is_err() {
+            return Err(format!("started;{notes} no room in the ring"));
+        }
+        core3d::kick(&io, &ring, &*memory);
+        let mut waited = 0;
+        while !ring::Ring::finished(&*memory, seq) && waited < SUBMISSION_MS {
+            bus::manager().sleep_ms(s, 1);
+            waited += 1;
+        }
+        let [cycles, cycles_end, ticks, ticks_end] = memory.statistics(seq);
+        let seen = self.fences.load(Ordering::Relaxed) - fences;
+        let text = format!(
+            "{notes} submission {seq}: fence {}, after {waited} ms, {seen} fence interrupts, {} \
+             cycles of the command processor, {} ticks of 19.2 MHz; interrupts {:#x}",
+            ring::Memory::fence(&*memory),
+            cycles_end.wrapping_sub(cycles),
+            ticks_end.wrapping_sub(ticks),
+            self.core_interrupts.load(Ordering::Relaxed),
+        );
+        if ring::Ring::finished(&*memory, seq) {
+            Ok(format!("running;{text}"))
+        } else {
+            Err(format!("started, but the submission did not finish;{text}"))
+        }
+    }
+
     /// Stops the management unit if it runs, by force if it does not go along. Called with
     /// `changing` held.
     fn stop_unit(&self) {
@@ -535,14 +696,33 @@ impl Device {
             return;
         };
         let (io, queues) = (self.unit_regs(), unit::Queues(&memory.queues));
-        // The core was never started: the driver cannot yet.
-        let how = match gmu::stop(&io, &queues, &mut was.messages, gmu::Core::Untouched) {
-            Ok(()) => "stopped".into(),
+        // The core's interrupt reads nothing from here on.
+        let core = core::mem::replace(&mut *self.core_state.lock(), gmu::Core::Untouched);
+        let engine = self.engine.lock().clone();
+        let mut core_note = "";
+        if core == gmu::Core::Started {
+            let ring = *self.ring.lock();
+            if let Some(m) = engine.as_ref()
+                && core3d::wait_idle(&io, &ring, &**m).is_err()
+            {
+                core_note = ", the core not at rest";
+            }
+            core3d::quiet(&io);
+        }
+        let how = match gmu::stop(&io, &queues, &mut was.messages, core) {
+            Ok(()) => format!("stopped{core_note}"),
             Err(e) => {
-                gmu::force_off(&io, &queues, gmu::Core::Untouched);
-                format!("forced off after {e:?}")
+                gmu::force_off(&io, &queues, core);
+                format!("forced off after {e:?}{core_note}")
             }
         };
+        if let Some(m) = engine.as_ref() {
+            // The command processor stores its read pointer anew after the next start.
+            ring::Memory::set_shadow(&**m, 0);
+        }
+        if core != gmu::Core::Untouched {
+            *self.core_status.lock() = "stopped with the management unit".into();
+        }
         self.log(format_args!("management unit {how}"));
         *self.status.lock() = how;
     }
@@ -576,6 +756,79 @@ impl Device {
     }
 }
 
+/// What the secure world does for a start of the core, and what came of it.
+struct World<'a> {
+    dev: &'a Device,
+    s: &'a Sleepable,
+    /// The zap shader's file, or why there is none to load.
+    zap: Result<Vec<u8>, String>,
+    notes: String,
+}
+
+impl World<'_> {
+    /// Hands the zap shader to the secure world, which authenticates it. Asked once in the
+    /// driver's life: an image it has taken stays.
+    fn zap(&mut self) -> String {
+        let file = match core::mem::replace(&mut self.zap, Err(String::new())) {
+            Ok(f) => f,
+            Err(why) => return why,
+        };
+        let Some(secure) = qcom_scm::secure() else {
+            return "no Secure Channel Manager".into();
+        };
+        // Taken in its own statement: the lock is not held while the image is loaded.
+        let window = self.dev.zap_window.lock().take();
+        let Some(window) = window else {
+            return "its memory is not the device's".into();
+        };
+        let image = match image::parse(&file, window.0.len() as u64) {
+            Ok(i) => i,
+            Err(e) => {
+                let why = format!("not an image: {}", e.0);
+                *self.dev.zap_window.lock() = Some(window);
+                return why;
+            }
+        };
+        let memory = (window.0.phys(), image.len);
+        let mut window = Some(window);
+        self.dev.zap_asked.store(true, Ordering::Release);
+        let r = secure.start(
+            self.s,
+            Peripheral::Gpu,
+            &image.metadata,
+            memory,
+            // Unmapped before the secure world owns it.
+            &mut || {
+                if let Some(w) = window.take() {
+                    image::load(&image, &w);
+                }
+            },
+        );
+        match r {
+            Ok(()) => "authenticated".into(),
+            Err(e) => format!("{e:?}"),
+        }
+    }
+}
+
+impl core3d::Secure for World<'_> {
+    fn allow_table_switches(&mut self, bank: u8) {
+        let how = match qcom_scm::secure() {
+            None => "no Secure Channel Manager".into(),
+            Some(w) => match w.available(self.s, Call::AllowTableSwitches) {
+                Ok(true) => format!("{:?}", w.allow_table_switches(self.s, bank)),
+                no => format!("not a call of this firmware ({no:?})"),
+            },
+        };
+        self.notes.push_str(&format!(" table switches: {how};"));
+    }
+
+    fn load_zap(&mut self) {
+        let how = self.zap();
+        self.notes.push_str(&format!(" zap shader: {how};"));
+    }
+}
+
 /// The driver's thread: it does what needs a thread that may sleep, the unit's start, which
 /// reads a file.
 fn worker(d: &Arc<Device>, s: &Sleepable) {
@@ -586,20 +839,36 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
         if d.exit.load(Ordering::Acquire) {
             return;
         }
-        if d.ask.swap(ASK_NOTHING, Ordering::AcqRel) != ASK_START {
+        let ask = d.ask.swap(ASK_NOTHING, Ordering::AcqRel);
+        if ask != ASK_START && ask != ASK_CORE {
             continue;
         }
         if d.changing.swap(true, Ordering::Acquire) {
-            *d.status.lock() = "not started: another change was under way".into();
+            let busy: String = "not started: another change was under way".into();
+            if ask == ASK_CORE {
+                *d.core_status.lock() = busy;
+            } else {
+                *d.status.lock() = busy;
+            }
             continue;
         }
-        let text = match d.start_unit(s) {
-            Ok(t) => t,
-            Err(t) => t,
-        };
+        let unit = d.start_unit(s);
+        let core = (ask == ASK_CORE).then(|| match &unit {
+            Ok(_) => d.start_core(s).unwrap_or_else(|t| t),
+            Err(_) => "not started: the management unit did not start".into(),
+        });
         d.changing.store(false, Ordering::Release);
+        // A unit that ran already keeps the report of its start.
+        let again = matches!(&unit, Ok(t) if t.starts_with("running already"));
+        let text = unit.unwrap_or_else(|t| t);
         d.log(format_args!("management unit: {text}"));
-        *d.status.lock() = text;
+        if !again {
+            *d.status.lock() = text;
+        }
+        if let Some(text) = core {
+            d.log(format_args!("core: {text}"));
+            *d.core_status.lock() = text;
+        }
     }
 }
 
@@ -632,11 +901,56 @@ fn fault_thread(m: &Msm, line: usize, _: &Sleepable) {
     });
 }
 
+/// The 3D core's interrupt, in its thread. Its registers are read only while the core is
+/// started, which the lock held here keeps true for as long.
+fn core_thread(m: &Msm, _: usize, _: &Sleepable) {
+    let d = &m.dev;
+    let (seen, error) = {
+        let state = d.core_state.lock();
+        if *state != gmu::Core::Started {
+            return;
+        }
+        let io = d.unit_regs();
+        let seen = core3d::take_interrupts(&io);
+        let error = (seen & core3d::INT_CP_ERROR != 0).then(|| core3d::command_error(&io));
+        (seen, error)
+    };
+    if seen == 0 {
+        return;
+    }
+    d.core_interrupts.fetch_or(seen, Ordering::Relaxed);
+    if seen & core3d::INT_FENCE != 0 {
+        d.fences.fetch_add(1, Ordering::Relaxed);
+    }
+    if seen & !core3d::INT_FENCE != 0 {
+        d.log(format_args!(
+            "core interrupt {seen:#x}{}{}{}; command processor {error:x?}",
+            if seen & core3d::INT_HANG != 0 {
+                " (hang)"
+            } else {
+                ""
+            },
+            if seen & core3d::INT_BUS_ERROR != 0 {
+                " (bus error)"
+            } else {
+                ""
+            },
+            if seen & core3d::INT_OUT_OF_BOUNDS != 0 {
+                " (out of bounds)"
+            } else {
+                ""
+            },
+        ));
+    }
+}
+
 /// `msm0`.
 pub struct Msm {
     dev: Arc<Device>,
     /// The fault interrupts, until they have their handlers.
     lines: SpinLock<Vec<IrqLine>>,
+    /// The core's, until it has its own.
+    core_line: SpinLock<Option<IrqLine>>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -699,6 +1013,11 @@ impl Driver for Msm {
             ..DmaConstraints::UNLIMITED
         })?;
         let lines = alloc::vec![cx.irq(FAULT_LINES[0])?, cx.irq(FAULT_LINES[1])?];
+        let core_line = cx.irq(CORE_LINE)?;
+        // The zap shader is signed for a maker's boards: a board without a name for it, or
+        // without the memory, starts its core without one, and the core says how that went.
+        let zap_window = cx.mmio_bytes(ZAP_WINDOW).ok().map(engine::Window);
+        let zap_name = acpi::properties::string(cx, "firmware-name");
         Ok(Self {
             dev: Arc::new(Device {
                 unit: cx.unit(),
@@ -718,11 +1037,21 @@ impl Driver for Msm {
                 running: SpinLock::new(None),
                 sequencer_set: AtomicBool::new(false),
                 status: SpinLock::new("not started".into()),
+                engine: SpinLock::new(None),
+                ring: SpinLock::new(ring::Ring::default()),
+                core_state: SpinLock::new(gmu::Core::Untouched),
+                core_status: SpinLock::new("not started".into()),
+                core_interrupts: AtomicU32::new(0),
+                fences: AtomicU64::new(0),
+                zap_name,
+                zap_window: SpinLock::new(zap_window),
+                zap_asked: AtomicBool::new(false),
                 ask: AtomicU32::new(ASK_NOTHING),
                 queue: WaitQueue::new(),
                 exit: AtomicBool::new(false),
             }),
             lines: SpinLock::new(lines),
+            core_line: SpinLock::new(Some(core_line)),
             thread: SpinLock::new(None),
         })
     }
@@ -731,6 +1060,10 @@ impl Driver for Msm {
         let lines: Vec<IrqLine> = core::mem::take(&mut *self.lines.lock());
         for (bank, line) in lines.into_iter().enumerate() {
             cx.interrupt(line, None, Some(fault_thread), bank)?;
+        }
+        let core_line = self.core_line.lock().take();
+        if let Some(line) = core_line {
+            cx.interrupt(line, None, Some(core_thread), 0)?;
         }
         let d = Arc::clone(&self.dev);
         let thread = sched::Builder::new("msm")
@@ -816,6 +1149,49 @@ impl Driver for Msm {
                     }
                     _ => Err(Errno::EINVAL),
                 }),
+            );
+            let (core_show, core_set, core_status) = (
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+            );
+            let _ = t.add_writable(
+                node,
+                sysctl::Number::Auto,
+                "core",
+                "Whether the 3D core runs (write 1 to start it, with the management unit if that \
+                 does not run, and to have it run one empty submission; 0 to stop both); \
+                 core_status says how it went",
+                0,
+                sysctl::Value::Int(Box::new(move || {
+                    i32::from(*core_show.core_state.lock() == gmu::Core::Started)
+                })),
+                sysctl::int_writer(move |v| match v {
+                    0 => {
+                        if core_set.changing.swap(true, Ordering::Acquire) {
+                            return Err(Errno::EBUSY);
+                        }
+                        core_set.stop_unit();
+                        core_set.changing.store(false, Ordering::Release);
+                        Ok(())
+                    }
+                    1 => {
+                        *core_set.core_status.lock() = "starting".into();
+                        core_set.ask.store(ASK_CORE, Ordering::Release);
+                        core_set.queue.wake_all();
+                        Ok(())
+                    }
+                    _ => Err(Errno::EINVAL),
+                }),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "core_status",
+                "How the 3D core's last start went",
+                sysctl::Value::Str(Box::new(move |out| {
+                    out.push_str(&core_status.core_status.lock())
+                })),
             );
             let _ = t.add_value(
                 node,

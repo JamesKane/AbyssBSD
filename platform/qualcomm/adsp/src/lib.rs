@@ -23,7 +23,6 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-pub mod image;
 #[cfg(test)]
 mod tests;
 
@@ -41,7 +40,7 @@ use bus::{
 use devtree::ids::AcpiId;
 use qcom_glink::Edge;
 use qcom_ipcc::doorbell::Signal;
-use qcom_scm::{Peripheral, Secure, StartError};
+use qcom_scm::{Peripheral, Secure, StartError, image};
 use regs::Bytes;
 use sched::{Sleepable, Thread, WaitQueue};
 use sync::{Once, SpinLock};

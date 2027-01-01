@@ -21,13 +21,17 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod core3d;
 pub mod gmu;
 pub mod gmu_fw;
 pub mod hfi;
 pub mod power;
+pub mod ring;
 pub mod smmu;
 pub mod votes;
 
+#[cfg(test)]
+mod core3d_tests;
 #[cfg(test)]
 mod gmu_fw_tests;
 #[cfg(test)]

@@ -105,9 +105,11 @@ fn the_audio_dsp() {
     assert!(PLATFORM.properties(&id).is_empty());
     id.system.maker = "Radxa Computer Co., Ltd.".into();
     id.system.product = "Radxa Dragon Q8B".into();
-    let [name] = PLATFORM.properties(&id) else {
-        panic!("one property");
+    let [name, zap] = PLATFORM.properties(&id) else {
+        panic!("two properties");
     };
+    // The zap shader's, which that devicetree does not have.
+    assert_eq!((zap.hid, zap.name), (crate::GPU_HID, "firmware-name"));
     let acpi_platform::PropertyValue::String(path) = name.value else {
         panic!("a string");
     };
@@ -168,6 +170,13 @@ fn the_sound_hardware() {
         .map(|x| (x.device, x.gsi))
         .collect();
     assert_eq!(got, [(gpu, 712), (gpu, 713)]);
+    // And the memory of its zap shader.
+    let got: Vec<_> = d
+        .extra_memory
+        .iter()
+        .map(|x| (x.device, x.base, x.len))
+        .collect();
+    assert_eq!(got, [(gpu, 0x8bf0_0000, 0x2000)]);
 }
 
 /// The audio DSP's one stream is the devicetree's, on the IORT's main unit, which also lists it for

@@ -13,6 +13,9 @@ use crate::call::{Arg, Call, Error, Monitor, call, call_checked};
 pub enum Peripheral {
     /// The audio DSP.
     Adsp,
+    /// The graphics processor's zap shader: what it runs to leave its secure mode. No
+    /// processor of its own starts.
+    Gpu,
 }
 
 impl Peripheral {
@@ -21,6 +24,7 @@ impl Peripheral {
     pub const fn id(self) -> u64 {
         match self {
             Self::Adsp => 1,
+            Self::Gpu => 13,
         }
     }
 }
@@ -83,4 +87,22 @@ pub fn start(
     )?;
     load();
     step(Call::AuthenticateAndReset, &[id])
+}
+
+/// Opens the table base of context bank `bank` of the graphics SMMU to the graphics
+/// processor: the bank in the low half of the first argument, under a mask of all ones, as the
+/// other three are.
+///
+/// # Errors
+/// The firmware's status.
+pub fn allow_table_switches(m: &dyn Monitor, bank: u8) -> Result<(), Error> {
+    const ALL: u64 = 0xFFFF_FFFF;
+    let args = [
+        Arg::Value(0xFFFF_0000 | u64::from(bank)),
+        Arg::Value(ALL),
+        Arg::Value(ALL),
+        Arg::Value(ALL),
+    ];
+    // Its status is all it answers with.
+    call(m, Call::AllowTableSwitches, &args).map(|_| ())
 }

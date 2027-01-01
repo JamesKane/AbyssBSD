@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::vec;
 use std::vec::Vec;
 
-use crate::image::{Bad, Memory, load, parse};
+use qcom_scm::image::{Bad, Memory, load, parse};
 
 const HASHES: u32 = 2 << 24;
 const HEADERS: u32 = 7 << 24;

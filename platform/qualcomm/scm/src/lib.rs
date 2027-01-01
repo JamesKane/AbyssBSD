@@ -21,6 +21,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod call;
+pub mod image;
 pub mod start;
 #[cfg(test)]
 mod tests;
@@ -58,6 +59,12 @@ pub trait Secure: Sync {
         memory: (u64, u64),
         load: &mut dyn FnMut(),
     ) -> Result<(), StartError>;
+
+    /// Lets the graphics processor's command processor write the table base of context bank
+    /// `bank` of the graphics SMMU, which it does when it goes from one process's commands to
+    /// another's. Only that register of that bank is opened, and nothing of the kernel's
+    /// memory is named.
+    fn allow_table_switches(&self, s: &Sleepable, bank: u8) -> Result<(), Error>;
 }
 
 static SECURE: Once<&'static dyn Secure> = Once::new();

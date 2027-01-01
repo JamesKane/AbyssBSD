@@ -80,6 +80,7 @@ name = "adreno-driver"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "acpi",
  "adreno",
  "bus",
  "devtree",
@@ -87,6 +88,7 @@ dependencies = [
  "hal",
  "pt",
  "qcom-cmddb",
+ "qcom-scm",
  "regs",
  "sched",
  "sync",

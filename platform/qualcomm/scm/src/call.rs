@@ -26,16 +26,19 @@ pub enum Call {
     AuthenticateAndReset,
     /// Whether the firmware can start a processor.
     IsSupported,
+    /// Opens a context bank's table base of the graphics SMMU to the graphics processor.
+    AllowTableSwitches,
 }
 
 impl Call {
     /// Every call.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::IsCallAvailable,
         Self::InitImage,
         Self::MemorySetup,
         Self::AuthenticateAndReset,
         Self::IsSupported,
+        Self::AllowTableSwitches,
     ];
 
     /// The service and the command.
@@ -46,6 +49,7 @@ impl Call {
             Self::MemorySetup => (0x02, 0x02),
             Self::AuthenticateAndReset => (0x02, 0x05),
             Self::IsSupported => (0x02, 0x07),
+            Self::AllowTableSwitches => (0x0C, 0x1B),
         };
         service << 8 | command
     }

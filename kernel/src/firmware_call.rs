@@ -6,8 +6,9 @@
 //!   Firmware (Sky1 SoC specification 01 §1.3.2), with the shared memory's page number and
 //!   offset. The firmware reads and writes only that 128-byte window, which the UEFI memory map
 //!   reserves and the bus grants the driver.
-//! - `qcom_scm`: Qualcomm's secure world ([`Qualcomm`]). Two questions, and the start of a
-//!   processor with a signed image: the calls it takes are made here in their one order, with
+//! - `qcom_scm`: Qualcomm's secure world ([`Qualcomm`]). Two questions, the opening of a
+//!   context bank's table base of the graphics SMMU to the graphics processor, and the start of
+//!   a processor with a signed image: the calls it takes are made here in their one order, with
 //!   the metadata copied to memory of the kernel's own and the image's memory checked to be
 //!   none of it.
 
@@ -102,7 +103,9 @@ struct Monitor<'a>(&'a Sleepable);
 impl qcom_scm::Monitor for Monitor<'_> {
     fn smc(&self, regs: &qcom_scm::Registers) -> qcom_scm::Registers {
         // SAFETY: only `Qualcomm` makes one of these, for `qcom_scm`'s calls: two questions,
-        // which touch no memory, and `start`'s three. Of those the first reads and may write
+        // which touch no memory; the opening of one register of the graphics SMMU to the
+        // graphics processor, which names no memory either (its arguments are a bank's number
+        // and masks); and `start`'s three. Of those the first reads and may write
         // the metadata, which `Qualcomm::start` keeps in a block of its own until the last call
         // made has returned; the others take over the image's memory, which it has checked is
         // set aside by the firmware map and in no mapping the kernel makes by itself, and
@@ -133,21 +136,33 @@ enum Progress {
     Runs,
 }
 
-/// One call at a time, and how far the audio DSP got.
+/// How far each got: the audio DSP, and the graphics processor's zap shader.
 #[cfg(target_arch = "aarch64")]
-static ADSP: Mutex<Progress> = Mutex::new(&SECURE_LOCK, Progress::Held);
+struct Started {
+    adsp: Progress,
+    gpu: Progress,
+}
+/// One call at a time, and what was started.
+#[cfg(target_arch = "aarch64")]
+static STARTED: Mutex<Started> = Mutex::new(
+    &SECURE_LOCK,
+    Started {
+        adsp: Progress::Held,
+        gpu: Progress::Held,
+    },
+);
 #[cfg(target_arch = "aarch64")]
 static SECURE_LOCK: LockClass = LockClass::new("secure world", 500);
 
 #[cfg(target_arch = "aarch64")]
 impl qcom_scm::Secure for Qualcomm {
     fn available(&self, s: &Sleepable, call: qcom_scm::Call) -> Result<bool, qcom_scm::Error> {
-        let _turn = ADSP.lock(s);
+        let _turn = STARTED.lock(s);
         qcom_scm::start::available(&Monitor(s), call)
     }
 
     fn supported(&self, s: &Sleepable, p: qcom_scm::Peripheral) -> Result<bool, qcom_scm::Error> {
-        let _turn = ADSP.lock(s);
+        let _turn = STARTED.lock(s);
         qcom_scm::start::supported(&Monitor(s), p)
     }
 
@@ -160,8 +175,10 @@ impl qcom_scm::Secure for Qualcomm {
         load: &mut dyn FnMut(),
     ) -> Result<(), qcom_scm::StartError> {
         use qcom_scm::{Peripheral, StartError};
-        let mut progress = match p {
-            Peripheral::Adsp => ADSP.lock(s),
+        let mut started = STARTED.lock(s);
+        let progress = match p {
+            Peripheral::Adsp => &mut started.adsp,
+            Peripheral::Gpu => &mut started.gpu,
         };
         match *progress {
             Progress::Held => {}
@@ -182,6 +199,10 @@ impl qcom_scm::Secure for Qualcomm {
         *progress = Progress::Runs;
         // The metadata is freed here, after the last call.
         Ok(())
+    }
+    fn allow_table_switches(&self, s: &Sleepable, bank: u8) -> Result<(), qcom_scm::Error> {
+        let _turn = STARTED.lock(s);
+        qcom_scm::start::allow_table_switches(&Monitor(s), bank)
     }
 }
 

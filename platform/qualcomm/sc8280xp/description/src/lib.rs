@@ -110,6 +110,11 @@ pub const GPU_HID: &str = "QCOM0636";
 /// Edges.
 pub const GPU_SMMU_FAULTS: [u32; 2] = [712, 713];
 
+/// The memory set aside for the graphics processor's zap shader, the signed image it runs to
+/// leave its secure mode (`gpu-mem` of the SoC's reserved memory; Adreno 690 specification 03
+/// §7). The driver finds it after the ten resources firmware gives the device.
+pub const GPU_ZAP_MEMORY: (u64, u64) = (0x8bf0_0000, 0x2000);
+
 /// The interrupt by which the sound chip asks for the clock of the recording block's link while
 /// that is stopped: the second one of the devicetree's `swr2`, SPI 520.
 pub const SOUND_WAKE: u32 = 32 + 520;
@@ -149,12 +154,21 @@ pub const IPCC_MEMORY: [(u64, u64, &str); 3] = [
 
 /// The Radxa Dragon Q8B's (SMBIOS maker and product) audio DSP firmware, by its name in
 /// linux-firmware. Radxa's own image, which also runs the board's fan.
-pub const DRAGON_Q8B: &[DeviceProperty] = &[DeviceProperty {
-    hid: ADSP_HID,
-    name: "firmware-name",
-    value: PropertyValue::String("qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn"),
-    why: "no _DSD names the firmware signed for the board",
-}];
+pub const DRAGON_Q8B: &[DeviceProperty] = &[
+    DeviceProperty {
+        hid: ADSP_HID,
+        name: "firmware-name",
+        value: PropertyValue::String("qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn"),
+        why: "no _DSD names the firmware signed for the board",
+    },
+    // The board's secure world takes the zap shader signed for the ThinkPad X13s.
+    DeviceProperty {
+        hid: GPU_HID,
+        name: "firmware-name",
+        value: PropertyValue::String("qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn"),
+        why: "no _DSD names the zap shader signed for the board",
+    },
+];
 
 /// The platform, for `kernel/table`.
 pub static PLATFORM: Sc8280xp = Sc8280xp;
@@ -218,6 +232,12 @@ impl PlatformSource for Sc8280xp {
                     why: "a fault interrupt of the graphics SMMU, which the graphics driver programs",
                 });
             }
+            x.description.extra_memory.push(ExtraMemory {
+                device,
+                base: GPU_ZAP_MEMORY.0,
+                len: GPU_ZAP_MEMORY.1,
+                why: "the memory of the graphics processor's zap shader, which its _CRS leaves out",
+            });
         }
         if let Some(device) = adsp {
             x.description.extra_memory.push(ExtraMemory {

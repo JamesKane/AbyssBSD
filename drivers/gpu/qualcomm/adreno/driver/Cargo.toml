@@ -10,12 +10,14 @@ name = "adreno_driver"
 
 [dependencies]
 abi = { path = "../../../../../lib/base/abi" }
+acpi = { path = "../../../../../sys/acpi" }
 adreno = { path = "../hw" }
 bus = { path = "../../../../../sys/bus" }
 drm = { path = "../../../../../sys/drm" }
 hal = { path = "../../../../../arch/hal" }
 devtree = { path = "../../../../../lib/firmware/devtree" }
 qcom-cmddb = { path = "../../../../../platform/qualcomm/cmddb" }
+qcom-scm = { path = "../../../../../platform/qualcomm/scm" }
 pt = { path = "../../../../../lib/cpu/pt" }
 regs = { path = "../../../../../lib/base/regs" }
 sched = { path = "../../../../../sys/sched" }

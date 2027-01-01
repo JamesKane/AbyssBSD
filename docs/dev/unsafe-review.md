@@ -748,7 +748,7 @@ None is known to be a memory error that current code can reach unless stated.
 
 ### kernel/src/firmware_call.rs
 - The SiP call's only memory effect is on the SCMI shared-memory window its arguments name. The call is refused if the 128-byte window overlaps memory that is the kernel's to use (firmware memory in the direct map is allowed: the Orange Pi's window is such).
-- `Monitor::smc` is private and is handed only to `qcom_scm::start`'s three functions, which issue five fixed calls. The image's memory is whole pages of reserved regions, none of them sensitive, so in no mapping of the kernel's; the driver's `load` unmaps it (a duty the trait states) before the call that gives it away, and unmapping waits for the stores. Once that call was made, nothing is loaded there again.
+- `Monitor::smc` is private and is handed only to `qcom_scm::start`'s four functions, which issue six fixed calls. One of them, which opens a context bank's table base of the graphics SMMU to the graphics processor, names no memory: its arguments are the bank's number and masks. What that processor then reaches is bounded, as before, by the tables the graphics driver gives it. The image's memory is whole pages of reserved regions, none of them sensitive, so in no mapping of the kernel's; the driver's `load` unmaps it (a duty the trait states) before the call that gives it away, and unmapping waits for the stores. Once that call was made, nothing is loaded there again.
 - `Metadata` is a buddy block below 4 GiB, zeroed before a reference to it exists, cleaned, and freed once, after the last call made has returned. It assumes the firmware does not protect those pages from the CPU, as the FreeBSD port's driver does on the same board.
 
 ### kernel/src/fs/cd9660.rs
