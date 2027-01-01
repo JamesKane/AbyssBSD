@@ -462,7 +462,32 @@ under ZFS-Lite enables only its maintained features (§4.3); under OpenZFS the i
 a system can be installed without either. The boot case `ARCH-zfs-choice` installs with one, switches to the other
 and back, and checks a scrub after each.
 
-### 15.4 Stages
+### 15.4 Memory: one implementation's cost, never both
+
+A running system pays for the module it chose and nothing for the other.
+
+- **Nothing of either is in the kernel image.** `lib/fs/zfs`, `lib/data/nvpair`, `lz4`, `zstd` and BLAKE3 are linked
+  into `zfslite.ko` only, as OpenZFS's C and porting layer are linked into `zfs.ko` only. The kernel exports no
+  symbol that only one of them uses unless it costs no memory until called; `cargo xtask check` fails if a kernel
+  build contains a symbol of those crates, and records the kernel's size so a change for either module shows.
+  The loader's copy of the reader is the loader's memory, gone when the kernel starts.
+- **The loader preloads one.** With both settings present it reads only `zfslite.ko`; the other file is never read
+  from disk. On a UFS root neither is preloaded.
+- **A second load costs nothing lasting.** The name `zfs` is checked from the module's header before its image is
+  mapped and relocated, so the refused file's pages are returned at once (`EEXIST`), and `devmatch` and the
+  automatic load by name never pick the other file.
+- **Everything is allocated at load, import or mount, and returned at export and unload.** Neither module reserves
+  memory in the kernel at boot on the chance it is loaded: ZFS-Lite's scratch buffers (§8.2) are taken at the first
+  import, its metadata cache grows from nothing, its threads start per pool; OpenZFS's reserved disk buffers and
+  caches are its own likewise ([zfs.md](zfs.md) §4.3). Each module's unload checks its ledger (§10.3, [zfs.md](zfs.md) §5.4), so changing implementation without a restart (`kldunload zfs`, `kldload zfslite`) leaves nothing of the
+  first behind.
+- **Ceilings are per module, and there is one.** OpenZFS's cache ceiling and ZFS-Lite's metadata ceiling (§8.1)
+  never add up, because the two are never loaded together.
+
+The `ARCH-zfs-choice` case measures it: with each module loaded, idle and after a fixed workload, then unloaded,
+wired and heap memory return to the no-ZFS baseline within a stated margin, and `kldstat` lists one of the two.
+
+### 15.5 Stages
 
 | Stage | Built | Exit |
 |---|---|---|
@@ -471,7 +496,7 @@ and back, and checks a scrub after each.
 | L2a | Space maps, commits, the pager's write-back, every file operation, snapshots and clones, self-healing, scrub, trim, leaf removal; `fsync` by commit | Exchange both ways; write-cut test; QEMU kill test |
 | L2b | The intent log and replay | FreeBSD replays our log and we replay FreeBSD's |
 | L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root | §13's boot cases, pjdfstest, differential scenarios, both architectures and riscv64 in QEMU |
-| L4 | The choice: the loader's setting, `zfslite-check`, the installer's option, the packages | `-zfs-choice`; the 2% bound; runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)) |
+| L4 | The choice: the loader's setting, `zfslite-check`, the installer's option, the packages | `-zfs-choice`, with §15.4's memory measurement; the 2% bound; runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)) |
 | L5 | Send and receive (full, incremental), `zstd` compression, extended attributes in the directory form if wanted | Streams exchanged with FreeBSD and with `zfs.ko` both ways |
 
 OpenZFS's own open work (its speed items, [zfs.md](zfs.md) §13 and §15) is independent of these stages.
