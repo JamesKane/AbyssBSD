@@ -465,7 +465,10 @@ impl Device {
         self.set_smmu(true).map_err(|e| format!("no SMMU: {e:?}"))?;
         let image = drm::read_firmware(s, gmu_fw::NAME)
             .map_err(|e| format!("no firmware {}: {e:?}", gmu_fw::NAME))?;
-        let memory = match self.memory.lock().clone() {
+        // Read in a statement of its own: the lock must be free again before it is taken to
+        // store the buffers.
+        let existing = self.memory.lock().clone();
+        let memory = match existing {
             Some(m) => m,
             None => {
                 let m = Arc::new(
@@ -665,12 +668,12 @@ impl Driver for Msm {
             cx.mmio_bytes_at(u64::from(b.0), u64::from(b.1))?,
         ];
         let smmu = Smmu(cx.mmio_bytes_at(smmu::BASE, SMMU_LEN)?);
-        // Firmware's own code names registers in some of these. It runs none of that code here
-        // while the driver has the device: the methods are the device's own power methods.
+        // Firmware's own code names two small regions inside the core's registers (on the
+        // Radxa Dragon Q8B at 0x3D23000 and 0x3D24000), which the driver does not use.
         let (core, domains, sequencer) = (
             cx.mmio_bytes_shared(CORE_WINDOW)?,
-            cx.mmio_bytes_shared(DOMAINS_WINDOW)?,
-            cx.mmio_bytes_shared(SEQUENCER_WINDOW)?,
+            cx.mmio_bytes(DOMAINS_WINDOW)?,
+            cx.mmio_bytes(SEQUENCER_WINDOW)?,
         );
         bus::manager().log(format_args!(
             "msm{}: core {:#x} {:?}, domain controller {:#x} {:?}, sequencer {:#x} {:?}",
