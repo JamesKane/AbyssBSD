@@ -23,22 +23,26 @@ program or another system can observe is stock FreeBSD 15.2.
    more than the throughput of a disk shelf.
 3. **The interfaces people know.** `zpool`, `zfs`, `bectl`, `mount -t zfs`, `.zfs/snapshot`, a ZFS root with boot
    environments, and the sysctls `top` reads, all from FreeBSD's unchanged userland.
-4. **Pools move both ways.** A pool made here imports, scrubs clean and boots on FreeBSD 15.2, and FreeBSD's desktop
+4. **What a Mac's file system does.** The subset of ZFS is chosen by one rule: it is the set that brings a pool
+   closest to the Apple File System (APFS) as a person uses it on a Mac (§4.4). What APFS has, ZFS-Lite has where
+   the format can express it; what APFS leaves out, ZFS-Lite leaves out.
+5. **Pools move both ways.** A pool made here imports, scrubs clean and boots on FreeBSD 15.2, and FreeBSD's desktop
    pools import here (§4).
 
 ### 1.2 What only OpenZFS does
 
-ZFS-Lite refuses each of these by name, never half does it. Someone who needs one chooses OpenZFS (§15).
+APFS has none of these, so ZFS-Lite refuses each by name, never half does it. Someone who needs one chooses OpenZFS
+(§15).
 
 | Not in ZFS-Lite | What ZFS-Lite offers instead |
 |---|---|
-| RAID-Z, dRAID, spares, separate log, cache, special and dedup devices, device removal | Mirrors and stripes; such a pool is refused at import (§4.3) |
-| Deduplication, block cloning | `copy_file_range` copies; a pool with either active imports read-only |
-| Volumes | Files, `md` and GPT swap partitions |
-| Native encryption | GELI under the pool, as the installer lays it out ([installer.md](../system/installer.md) §2.4) |
+| RAID-Z, dRAID, spares, separate log, cache, special and dedup devices, device removal | Mirrors and stripes, as Apple's RAID sets under APFS; such a pool is refused at import (§4.3) |
+| Deduplication | File clones (§9); a pool with deduplication active imports read-only |
+| Volumes | Files (disk images), `md` and GPT swap partitions |
 | Delegation (`zfs allow`), datasets attached to jails, channel programs | The superuser administers pools |
+| User, group and project quotas enforced | Dataset quotas and reservations; the accounting is still kept (§4.3) |
 | `gzip` compression for new data | `lz4`, and `zstd` from stage L5; `gzip` blocks are still read |
-| Resumable, redacted and raw send streams | Full and incremental streams, from stage L5 |
+| Resumable and redacted send streams | Full, incremental and raw streams, from stage L6 |
 
 What ZFS-Lite offers in return: one copy of file data, shared with `mmap`; memory use bounded and given back under
 pressure; a module with no CDDL code in it; an engine small enough to test on the host.
@@ -56,8 +60,13 @@ Sources, in the order they are used:
 2. **`lib/fs/zfs-boot`**, already in this tree, which becomes the read half of `lib/fs/zfs` (§3).
 3. **FreeBSD's `stand/libsa/zfs`** (BSD-2-Clause): layouts, the features a reader must know, name/value list framing.
 4. **Published format descriptions**: the ZFS On-Disk Specification, the feature descriptions in
-   `zpool-features(7)`, RFC 8878 (Zstandard), the LZ4 block format, FIPS 180-4, the BLAKE3 specification.
-5. **Stock FreeBSD 15.2 as a black box**: `zdb`, `zpool scrub`, `ktrace` and DTrace of the userland tools, pools
+   `zpool-features(7)`, RFC 8878 (Zstandard), the LZ4 block format, FIPS 180-4, the BLAKE3 specification, the
+   Unicode Character Database.
+5. **Clean-room specifications** for what none of the above describes: the block reference table and the
+   encryption format (which fields are encrypted, how authentication codes and wrapped keys are stored). They are
+   written on the other side of the wall as `~/Projects/OS/chinese-wall/specs/zfs-brt` and `zfs-crypt`, as driver
+   specifications are, and checked here against FreeBSD-made pools.
+6. **Stock FreeBSD 15.2 as a black box**: `zdb`, `zpool scrub`, `ktrace` and DTrace of the userland tools, pools
    exchanged both ways ([freebsd-parity](../../.claude/skills/freebsd-parity)).
 
 OpenZFS's CDDL kernel sources are not opened for this work, although they are in the tree: `zfslite.ko`'s licence
@@ -113,21 +122,50 @@ Three outcomes, decided at import from the pool's feature tables and device tree
 
 - **Read and write**: every active feature is in the maintained set.
 - **Read-only**: every active feature is known or read-only compatible, but one of them cannot be maintained.
-- **Refused** (`ENOTSUP`): a feature needed to read is unknown, or the device tree holds a kind §1.2 gives up.
+- **Refused** (`ENOTSUP`): a feature needed to read is unknown, or the device tree holds a kind §1.2 leaves out.
 
 | Set | Features |
 |---|---|
-| Enabled at `zpool create` and maintained | `async_destroy`, `empty_bpobj`, `enabled_txg`, `extensible_dataset`, `embedded_data`, `hole_birth`, `lz4_compress`, `spacemap_histogram`, `spacemap_v2`, `vdev_zaps_v2`, `large_blocks`, `blake3`, `sha512`; `zstd_compress` from L5 |
-| Maintained when a FreeBSD-made pool has them active | `log_spacemap`, `large_dnode`, `userobj_accounting`, `project_quota` (accounting kept, project limits not enforced), `filesystem_limits`, `livelist`, `head_errlog`, `zilsaxattr`, `dynamic_gang_header`, `bookmarks`, `bookmark_v2`, `bookmark_written` |
-| Read-only when active | `block_cloning`, `block_cloning_endian`, `fast_dedup` and classic deduplication, `zpool_checkpoint`, `obsolete_counts`, `resilver_defer`, `device_rebuild`, `large_microzap`, `physical_rewrite`, multihost protection |
-| Refused when active | `encryption`, `device_removal`, `draid`, `raidz_expansion`, `redaction_bookmarks`, `redacted_datasets`, `redaction_list_spill`, `longname`, `edonr`, `skein`, anything unknown that is not read-only compatible |
+| Enabled at `zpool create` and maintained | `async_destroy`, `empty_bpobj`, `enabled_txg`, `extensible_dataset`, `embedded_data`, `hole_birth`, `lz4_compress`, `spacemap_histogram`, `spacemap_v2`, `vdev_zaps_v2`, `large_blocks`, `blake3`, `sha512`, `bookmarks`; `block_cloning` from L3; `zstd_compress` and `encryption` from L5 |
+| Maintained when a FreeBSD-made pool has them active | `log_spacemap`, `large_dnode`, `userobj_accounting`, `project_quota` (accounting kept, limits not enforced), `filesystem_limits`, `livelist`, `head_errlog`, `zilsaxattr`, `dynamic_gang_header`, `bookmark_v2`, `bookmark_written`, `block_cloning_endian` |
+| Read-only when active | `fast_dedup` and classic deduplication, `zpool_checkpoint`, `obsolete_counts`, `resilver_defer`, `device_rebuild`, `large_microzap`, `physical_rewrite`, multihost protection |
+| Refused when active | `device_removal`, `draid`, `raidz_expansion`, `redaction_bookmarks`, `redacted_datasets`, `redaction_list_spill`, `longname`, `edonr`, `skein`, anything unknown that is not read-only compatible |
 
+- Before the stage that maintains it, `block_cloning` active means read-only and `encryption` active means refused.
 - `zpool create` enables the first row whatever `feature@` properties the tool sends, and a compatibility file
   `/usr/share/zfs/compatibility.d/abyssbsd` names the same set for pools made elsewhere.
 - `livelist` matters: a boot environment is a clone, and a clone on a FreeBSD-made pool keeps a live list that every
   write and free in it must update. `userobj_accounting` is active in every dataset FreeBSD makes.
 - The table is checked against FreeBSD 15.2's feature list in stage L0; a feature missing from it is treated as
   unknown.
+
+### 4.4 The Apple File System as the measure
+
+The left column is what APFS gives a Mac's user (Apple's *File System Guide* and *Apple File System Reference*, and
+the behaviour of macOS's tools). Apple's format is not read or written; only the capabilities are matched.
+
+| APFS | ZFS-Lite | Where |
+|---|---|---|
+| Copy-on-write metadata, crash protection | Copy-on-write of everything; a commit is atomic | §7.1 |
+| A container whose volumes share free space; volumes made and deleted at once; quota and reserve per volume | A pool and its datasets; `quota`, `reservation`, `refquota`, `refreservation` | §9 |
+| File and directory clones (`cp -c`, `clonefile`) | `copy_file_range` clones blocks within a pool (`block_cloning`); `cp` uses it. A directory is cloned file by file | §9.1 |
+| Snapshots of a volume, mounted read-only, reverted to, deleted in any order | Snapshots, `.zfs/snapshot`, rollback; also writable clones of a snapshot, which APFS has not | §9 |
+| A system booted from a snapshot, updated into a new one | Boot environments (`bectl`), a read-only root dataset if wanted. Not signed | §11 |
+| Encryption per volume: off, one key, or a key per file; metadata encrypted; FileVault unlock at boot | Encryption per dataset with one wrapped key, AES-256-GCM, key change and unload; file contents, attributes and names in directories encrypted, the dataset's structure not; the loader unlocks an encrypted root | §9.2, §11 |
+| Names insensitive to case and to Unicode normalization by default, sensitive on request | `casesensitivity=insensitive` with `normalization=formD` offered at `zfs create` and by the installer; `sensitive` stays the default, as on FreeBSD | §9.3 |
+| Sparse files; 64-bit object numbers; nanosecond times; BSD flags; access control lists; extended attributes used heavily | The same; attributes stored in the system-attribute form for speed | §9 |
+| Transparent compression of files | `lz4`, `zstd` per dataset | §4.2 |
+| Trim; tuned for solid state, works on spinning disks | Trim by hand and automatic; per-leaf scheduling | §7.4, §7.5 |
+| Striped, mirrored and concatenated sets under the container (Apple RAID); no parity RAID | Stripes and mirrors in the pool; no RAID-Z | §4.1 |
+| No deduplication, no block devices carved from the container, no per-user quotas | None of them | §1.2 |
+| A container grown in place | A pool grows when its partition does (`autoexpand`, `zpool online -e`); it does not shrink, which APFS can | §7.2 |
+| Replication of a volume and of the change between snapshots (`asr`) | `zfs send` and `receive`, full and incremental, raw for encrypted datasets | L6 |
+| Checksums of metadata only | Checksums of data too, self-healing on mirrors, scrub: the format gives them, and they stay | §7.5 |
+
+What APFS does and the ZFS format cannot, so neither module does: a directory's size known at once; a key per file
+and protection classes; an atomic swap of two names (FreeBSD has no call for it); a signed system volume; tiering of
+a solid-state and a spinning disk in one container (Fusion Drive: OpenZFS's special devices are the nearest, and
+are §1.2's); shrinking.
 
 ## 5. Format types
 
@@ -307,8 +345,8 @@ dataset's GUID), so `mount -t zfs` and `fstab` do not change with the choice. Un
 rules that are ZFS's own.
 
 - **Operations:** lookup, create, mkdir, mknod, symlink, link, remove, rmdir, rename, setattr, read, write, truncate,
-  `fsync`, readdir with name-table cursors as cookies, holes (`SEEK_HOLE`), file flags, `pathconf`. `posix_fallocate`
-  answers `EOPNOTSUPP`; `copy_file_range` uses the generic copy.
+  `fsync`, readdir with name-table cursors as cookies, holes (`SEEK_HOLE`), file flags, `pathconf`,
+  `copy_file_range` (§9.1). `posix_fallocate` answers `EOPNOTSUPP`.
 - **One node per object**, found through the vnode cache; an unlinked open file is on the dataset's delete queue
   and freed at reclaim or at the next mount.
 - **ACLs** are NFSv4 lists kept in the system attributes in the stock form. `aclmode` and `aclinherit` are honoured
@@ -317,12 +355,40 @@ rules that are ZFS's own.
   for it is refused (`E2BIG`).
 - **Properties** kept: `mountpoint`, `canmount`, `readonly`, `atime`, `relatime`, `exec`, `setuid`, `compression`,
   `checksum`, `recordsize`, `copies`, `quota`, `refquota`, `reservation`, `refreservation`, `sync`, `snapdir`,
-  `xattr`, `dnodesize`, `casesensitivity` (read; only `sensitive` at creation), and user properties. A property not
+  `xattr`, `dnodesize`, `casesensitivity`, `normalization`, `utf8only`, `encryption`, `keyformat`, `keylocation`,
+  `pbkdf2iters`, and user properties. A property not
   kept is stored if FreeBSD's tools set it on an existing pool and reported, but setting it answers `ENOTSUP`.
 - **Snapshots:** `.zfs/snapshot/NAME` mounts the snapshot read-only on lookup ([vfs.md](vfs.md) §16.10), as FreeBSD
   does. Snapshot, clone, promote, rollback, rename and destroy are dataset operations under `pool.dsl` committed in
   one group; destroy of a large dataset is asynchronous (`async_destroy`).
-- **Names** are case-sensitive and not normalized; a dataset that is otherwise mounts read-only.
+
+### 9.1 Clones of files
+
+`copy_file_range` between files of one pool, across datasets, shares the source's blocks instead of copying them
+([vfs.md](vfs.md) §16.8): the source's dirty pages are written first, whole records are shared and counted in the
+pool's block reference table, and partial records at the ends are copied. A free of a shared block lowers its count
+and frees it at zero. `COPY_FILE_RANGE_CLONE` is honoured, and where FreeBSD answers that it cannot clone (another
+pool, cloning off, different record sizes or encryption keys) the generic copy is used. A clone costs no data space
+and shows in `zpool get bcloneused`. Before stage L3 the generic copy is used.
+
+### 9.2 Encryption
+
+A dataset made with `encryption=on` (AES-256-GCM; the CCM suites and 128- and 192-bit keys are read and written
+too) has a master key wrapped by a user key from a passphrase (PBKDF2), a hex string or raw bytes. File data, the
+intent log's records, attributes, ACLs and directory entries are encrypted and authenticated; object counts, sizes
+and the dataset's name and properties are not. Children inherit the key or take their own. `zfs load-key`,
+`unload-key` and `change-key` work; a dataset without its key is listed and cannot be mounted; destroying one
+needs no key. Keys are held in wired memory, wiped when unloaded and never logged; keeping them out of a kernel dump
+([dumps.md](../kernel/dumps.md)) is part of stage L5. The ciphers are `lib/data/crypto`'s, through `sys/crypto`'s engines where the CPU has them.
+A scrub verifies encrypted blocks without keys, by their stored authentication codes.
+
+### 9.3 Names
+
+A dataset is case-sensitive unless created otherwise. `casesensitivity=insensitive` (and `mixed`, read and treated
+as insensitive for lookups that ask for it) compares names folded by Unicode's simple case folding and, with
+`normalization` set, composed or decomposed first; the name stored is the one given. The tables are generated
+from the Unicode Character Database by `xtask` into `lib/data/unicode`, linked into the module only. The name cache
+is off for such a dataset, as on FreeBSD. `utf8only=on` refuses names that are not UTF-8.
 
 ## 10. Control
 
@@ -345,7 +411,8 @@ pub enum Request<'a> {
     ObjsetStats { .. }, ObjsetZplProps { .. }, DatasetListNext { .. }, SnapshotListNext { .. },
     SetProp { .. }, Create { .. }, Destroy { .. }, DestroySnaps { .. }, Rollback { .. }, Rename { .. },
     Promote { .. }, Snapshot { .. }, Clone { .. }, GetBookmarks { .. }, GetBootEnv { .. }, SetBootEnv { .. },
-    Send { .. }, Receive { .. },            // stage L5
+    LoadKey { .. }, UnloadKey { .. }, ChangeKey { .. },   // stage L5
+    Send { .. }, Receive { .. },                           // stage L6
 }
 ```
 
@@ -375,6 +442,12 @@ boot environment through `lib/fs/zfs`'s read half, which adds striped pools and 
 loader preloads the chosen module (§15.1) and the kernel loads it before the root mount; for `zfs:POOL/DATASET` the
 module tastes every disk, takes the newest label of the pool, imports and mounts. Boot-once stays the ESP's `NEXTBOOT` file. The installer's
 `zfs` and `encrypted-zfs` layouts are unchanged, since they use one disk, `lz4` and GELI.
+
+From stage L5 a root may instead be an encrypted dataset, as FileVault is a Mac's: the loader asks for the
+passphrase, unwraps the key with `lib/fs/zfs` and reads the kernel from the encrypted boot environment, then hands
+the key it derived to the kernel in the boot protocol, as it hands GELI's ([installer.md](../system/installer.md)
+§2.4), so the passphrase is asked for once. Stock FreeBSD's loader cannot boot such a
+pool; FreeBSD can still import it. The installer offers it as a third encrypted layout under ZFS-Lite only.
 
 ## 12. Kernel interfaces used
 
@@ -449,7 +522,7 @@ The format is common, so switching is the setting and a restart.
 - **To OpenZFS:** always possible. A pool ZFS-Lite made or wrote has only features OpenZFS knows.
 - **To ZFS-Lite:** possible when §4.3 says read and write. Before the setting is changed, `zfslite-check POOL` (a
   userland program that reads the pool's configuration and features through `/dev/zfs`, under either module) reports the outcome and names what stands in the
-  way: a device kind, an active feature, an encrypted dataset, a volume. A root pool that would import read-only or
+  way: a device kind, an active feature, a volume, a delegation, an enforced user quota. A root pool that would import read-only or
   be refused still boots the old environment, since the setting is in the new one.
 - A pool is never imported by both, as with any two systems; the host ID and the label's state guard it as usual.
 
@@ -493,11 +566,12 @@ wired and heap memory return to the no-ZFS baseline within a stated margin, and 
 |---|---|---|
 | L0 | The contract counted on stock 15.2: requests, sysctls, features, per program (§10.1); §4.3's table checked | Committed as `tests/corpus/zfs/contract.tsv` |
 | L1 | `nvpair`, codecs, `lib/fs/zfs` read half (from `zfs-boot`), read-only mounts of single, striped and mirrored pools, `.zfs`, mirror fallback | Checksums of every file of FreeBSD-made pools match; mutation runs clean; the loader uses the crate |
-| L2a | Space maps, commits, the pager's write-back, every file operation, snapshots and clones, self-healing, scrub, trim, leaf removal; `fsync` by commit | Exchange both ways; write-cut test; QEMU kill test |
+| L2a | Space maps, commits, the pager's write-back, every file operation, snapshots and clones, pool growth, self-healing, scrub, trim, leaf removal; `fsync` by commit | Exchange both ways; write-cut test; QEMU kill test |
 | L2b | The intent log and replay | FreeBSD replays our log and we replay FreeBSD's |
-| L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root | §13's boot cases, pjdfstest, differential scenarios, both architectures and riscv64 in QEMU |
+| L3 | `/dev/zfs`, sysctls, `zpool create`, attach and detach, ZFS root; file clones (§9.1); names insensitive to case and normalization (§9.3) | §13's boot cases, pjdfstest, differential scenarios, both architectures and riscv64 in QEMU |
 | L4 | The choice: the loader's setting, `zfslite-check`, the installer's option, the packages | `-zfs-choice`, with §15.4's memory measurement; the 2% bound; runs on the reference machines ([hardware-run](../../.claude/skills/hardware-run)) |
-| L5 | Send and receive (full, incremental), `zstd` compression, extended attributes in the directory form if wanted | Streams exchanged with FreeBSD and with `zfs.ko` both ways |
+| L5 | Encryption (§9.2) and the encrypted root (§11); `zstd` compression | Encrypted datasets exchanged with FreeBSD both ways, keys loaded on each; an encrypted root boots |
+| L6 | Send and receive (full, incremental, raw), extended attributes in the directory form if wanted | Streams exchanged with FreeBSD and with `zfs.ko` both ways |
 
 OpenZFS's own open work (its speed items, [zfs.md](zfs.md) §13 and §15) is independent of these stages.
 
@@ -510,5 +584,7 @@ OpenZFS's own open work (its speed items, [zfs.md](zfs.md) §13 and §15) is ind
 | Two implementations to keep passing | Both run the same pjdfstest, differential and exchange scripts; only the engine-specific tests are separate |
 | The request set grows past what L0 counted | Counted per program before L3; anything else is `ENOTSUP` and listed |
 | The pager cannot do what §8.2 needs from the laundry thread | §12: confirmed first, in L1 and L2a, before the file operations are written |
+| The encryption and block-cloning formats are described precisely only in CDDL source | §2's clean-room specifications, then FreeBSD as judge: it must mount, scrub and `zdb` what is written here. Both are late stages, and a pool without them loses nothing |
+| A wrong cipher use loses data silently | Test vectors; every encrypted block written in tests is decrypted by FreeBSD; nonces are never reused (checked by a test that records them) |
 | Small synchronous writes on spinning disks | L2b before L3; measured on a spinning disk |
 | The rest of a partly resident record must be read under memory pressure to write one page | Reserved scratch buffers (§8.2); the `-zfslite-lowmem` case |
