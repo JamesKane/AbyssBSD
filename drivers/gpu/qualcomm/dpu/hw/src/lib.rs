@@ -25,6 +25,7 @@ extern crate std;
 pub mod regs;
 
 mod adopt;
+pub mod aux;
 
 pub use adopt::{Pipeline, Refusal, Shown, Timing, adopt};
 

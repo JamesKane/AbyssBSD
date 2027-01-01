@@ -157,6 +157,38 @@ pub const INTF_VSYNC_PERIOD_F0: u32 = 0x0C;
 
 /// The four DisplayPort controllers.
 pub const DISPLAYPORT: [u32; 4] = [0x9_0000, 0x9_8000, 0x9_A000, 0xA_0000];
+/// A controller's side channel. What the first interrupt register raises for it, each with
+/// the bit above it to forget it and the one above that to let it through.
+pub const DP_AUX_I2C_DONE: u32 = 1 << 0;
+/// A message went well, to the sink itself or through it. (The specification has this bit as
+/// a wrong address; the Radxa Dragon Q8B raises it for every good message. The bits after it
+/// are taken to follow in the specification's order; the first of them is what that board
+/// raises for the I2C message that ends a transfer.)
+pub const DP_AUX_NATIVE_DONE: u32 = 1 << 3;
+pub const DP_AUX_WRONG_ADDRESS: u32 = 1 << 6;
+pub const DP_AUX_TIMEOUT: u32 = 1 << 9;
+pub const DP_AUX_REFUSED: u32 = 1 << 12;
+pub const DP_AUX_WRONG_COUNT: u32 = 1 << 15;
+pub const DP_AUX_TRANSCEIVER: u32 = 1 << 18;
+pub const DP_AUX_DONE: u32 = DP_AUX_I2C_DONE | DP_AUX_NATIVE_DONE;
+pub const DP_AUX_CAUSES: u32 = 0x4_9249;
+pub const DP_AUX_ENABLES: u32 = 0x12_4924;
+/// Its control: enabled, and held in reset. The channel's registers are where the Radxa
+/// Dragon Q8B's firmware has them, sixteen bytes above the specification's places.
+pub const DP_AUX_CTRL: u32 = 0x230;
+pub const DP_AUX_CTRL_ENABLE: u32 = 1 << 0;
+/// A message's bytes, one a write or a read; the first with the bit that starts at byte 0.
+pub const DP_AUX_DATA: u32 = 0x234;
+pub const DP_AUX_DATA_READ: u32 = 1 << 0;
+pub const DP_AUX_DATA_INDEX_WRITE: u32 = 1 << 31;
+/// How many bytes go out, less one, and how.
+pub const DP_AUX_TRANS_CTRL: u32 = 0x238;
+/// How the last message went.
+pub const DP_AUX_STATUS: u32 = 0x244;
+pub const DP_AUX_TRANS_I2C: u32 = 1 << 8;
+pub const DP_AUX_TRANS_GO: u32 = 1 << 9;
+pub const DP_AUX_TRANS_NO_ADDRESS: u32 = 1 << 10;
+pub const DP_AUX_TRANS_NO_STOP: u32 = 1 << 11;
 /// What a controller tells the monitor of the mode, in pixels and lines: both totals; from the
 /// start of each pulse to the picture; the pulses' lengths, each with a bit above it for a low
 /// pulse; the picture's size. The lines are in the upper halves.

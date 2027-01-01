@@ -174,8 +174,11 @@ pub(crate) fn describe(io: &dyn Io) -> String {
                     &alloc::format!("  DisplayPort controller {n}:"),
                     dp,
                     &[
-                        0x20, 0x24, 0x400, 0x408, 0x40C, 0x414, 0x418, 0x41C, 0x420, 0x424, 0x428,
-                        0x438, 0x44C,
+                        // Not the side channel's data register (0x234): a read takes a byte.
+                        0x0, 0x20, 0x24, 0x200, 0x204, 0x208, 0x20C, 0x210, 0x214, 0x218, 0x21C,
+                        0x220, 0x224, 0x228, 0x22C, 0x230, 0x238, 0x23C, 0x240, 0x244, 0x248,
+                        0x400, 0x408, 0x40C, 0x414, 0x418, 0x41C, 0x420, 0x424, 0x428, 0x438,
+                        0x44C,
                     ],
                 );
             }
@@ -449,6 +452,19 @@ impl ConnectorHw for Connector {
     fn modes(&self) -> Vec<Mode> {
         alloc::vec![self.0.mode]
     }
+
+    fn edid(&self) -> Option<Vec<u8>> {
+        self.0.dev.edid.lock().clone()
+    }
+
+    fn size_mm(&self) -> (u32, u32) {
+        let edid = self.0.dev.edid.lock();
+        // Bytes 21 and 22 of the identification: the picture's size in centimetres.
+        match edid.as_deref() {
+            Some(e) if e.len() > 22 => (u32::from(e[21]) * 10, u32::from(e[22]) * 10),
+            _ => (0, 0),
+        }
+    }
 }
 
 /// The card's display side.
@@ -529,4 +545,88 @@ pub(crate) fn frame_ns(dev: &Device) -> Option<u64> {
         dev.frames[2].load(Ordering::Acquire),
     );
     (n >= 3 && last > first).then(|| (last - first) / (n - 1))
+}
+
+/// The I2C address of a monitor's identification.
+const IDENTIFICATION: u8 = 0x50;
+
+/// Reads the sink's capabilities and the monitor's identification over the side channel of
+/// the DisplayPort controller the pipeline feeds, keeps the identification for the connector,
+/// and says how it went.
+pub(crate) fn identify(dev: &Device) -> String {
+    let (Some(window), Some(p)) = (&dev.display, *dev.pipeline.lock()) else {
+        return "no display".into();
+    };
+    let Some(dp) = p.displayport() else {
+        return "no DisplayPort controller".into();
+    };
+    if dev.side_channel_busy.swap(true, Ordering::AcqRel) {
+        return "the side channel is in use".into();
+    }
+    let io = Regs(window);
+    let pause = |us: u32| bus::manager().delay_us(u64::from(us));
+    let channel = qcom_dpu::aux::Aux {
+        io: &io,
+        dp,
+        pause: &pause,
+        last: core::cell::Cell::new(0),
+    };
+    let aux = displayport::aux::Aux(&channel);
+    let mut out = String::new();
+    let mut caps = [0u8; 16];
+    match aux.read(0, &mut caps) {
+        Ok(()) => {
+            let _ = writeln!(out, "sink: {caps:02x?}");
+        }
+        Err(e) => {
+            let _ = writeln!(out, "sink: {e:?}");
+        }
+    }
+    let mut data = alloc::vec![0u8; 128];
+    let mut result = channel.i2c_read(IDENTIFICATION, 0, &mut data);
+    // The block that follows the first, if it says there is one. (Further ones are in
+    // another segment, which is not read.)
+    if result.is_ok() && data[126] > 0 {
+        let mut next = [0u8; 128];
+        result = channel.i2c_read(IDENTIFICATION, 128, &mut next);
+        data.extend_from_slice(&next);
+        if data[126] > 1 {
+            // A parser is not to look for blocks that were not read.
+            data[127] = data[127].wrapping_add(data[126] - 1);
+            data[126] = 1;
+        }
+    }
+    dev.side_channel_busy.store(false, Ordering::Release);
+    match result {
+        Ok(()) => {
+            let good = edid::parse(&data).is_ok();
+            let _ = writeln!(
+                out,
+                "identification: {} bytes, {}",
+                data.len(),
+                if good {
+                    "well formed"
+                } else {
+                    "not well formed: not kept"
+                }
+            );
+            for row in data.chunks(16) {
+                for b in row {
+                    let _ = write!(out, "{b:02x}");
+                }
+                out.push('\n');
+            }
+            if good {
+                *dev.edid.lock() = Some(data);
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "identification: {e:?} (the controller raised {:#x})",
+                channel.last.get()
+            );
+        }
+    }
+    out
 }

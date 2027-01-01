@@ -13,7 +13,9 @@ abi = { path = "../../../../../lib/base/abi" }
 acpi = { path = "../../../../../sys/acpi" }
 adreno = { path = "../hw" }
 bus = { path = "../../../../../sys/bus" }
+displayport = { path = "../../../common/displayport" }
 drm = { path = "../../../../../sys/drm" }
+edid = { path = "../../../common/edid" }
 drm-fourcc = { path = "../../../common/drm-fourcc" }
 kms-check = { path = "../../../common/kms-check" }
 hal = { path = "../../../../../arch/hal" }

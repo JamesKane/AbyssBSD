@@ -8,5 +8,8 @@ publish.workspace = true
 [lib]
 name = "qcom_dpu"
 
+[dependencies]
+displayport = { path = "../../../common/displayport" }
+
 [lints]
 workspace = true

@@ -25,7 +25,7 @@ Offsets from MDSS `0xae00000` (ACPI `GPU0` resource 0, 2 MB): MDP `+0x1000`, and
 
 What `msm` does of this: it reads the pipeline firmware left running (`qcom_dpu::adopt`) and goes on with it, in
 firmware's mode. The mode comes from the DisplayPort controller's registers and its rate from counted frame interrupts.
-A flip is the three writes below; the frame interrupt (bit 17 for INTF6) completes it once the flush bit has cleared.
+The monitor's EDID is read once at attach. A flip is the three writes below; the frame interrupt (bit 17 for INTF6) completes it once the flush bit has cleared.
 Scan-out buffers are runs of consecutive frames below 4 GiB from the page allocator, taken when a buffer is made
 (blocks of up to 16 MiB; no pool is reserved), write-combined in every mapping. Firmware's framebuffer is shown again
 when the last program closes the card, at a panic and at detach. The rest of this section is not built.
@@ -39,6 +39,14 @@ Where the board differs from `specs/qcom-mdss-dpu` (read on 2026-12-31, firmware
 - Firmware's control path names no mixer in `CTL_LAYER_ACTIVE`-style registers (`+0xe4`, `+0xe8` read 0); the pipe is in
   `CTL_FETCH_PIPE_ACTIVE` (`+0xfc` = `0x40000`) and the mixer's stage register (`+0x8` = `0x01000140` for LM2).
 - The pipe's format reads `0x000237ff` (bit 8 set) for firmware's four-byte framebuffer.
+- The side channel's registers are sixteen bytes up: control `+0x230` (firmware leaves `0x11`), data `+0x234`,
+  transfer control `+0x238`, timeout `+0x23c` (`0x4b00`), limits `+0x240` (`0x4444`), status `+0x244`. The reference
+  timer is at `+0x218` (`0x10013`) and the event times at `+0x21c` and `+0x220`.
+- Bit 3 of `DP_INTR_STATUS` is raised for every message that went well, native or I2C. Received bytes are numbered from 0,
+  after one stale read.
+- An I2C message completes only with "no stop" (bit 11) beside the I2C bit (bit 8): the offset write and every read are
+  sent so, and one last read without it ends the transfer and raises bit 6, which is ignored. The monitor's EDID reads
+  so (`qcom_dpu::aux`); the sink's first sixteen bytes read `12 14 c4 81 01 14 01 c1 22 0f 06 00 1c 00 84 00`.
 
 Takes over UEFI's pipeline rather than porting DPU/DP drivers.
 

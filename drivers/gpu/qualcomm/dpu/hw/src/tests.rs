@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
@@ -240,4 +240,145 @@ fn a_displayport_controllers_interrupts_are_acknowledged_and_turned_off() {
     assert_eq!(f.read(base + 0x20), 0b010_000_010);
     assert_eq!(f.read(base + 0x24), 0);
     quiet_displayport(&f, 9);
+}
+
+/// A DisplayPort controller's side channel with a sink behind it: sixteen bytes of the sink's
+/// own data, and a monitor whose identification is its offsets.
+#[derive(Default)]
+struct Sink {
+    sent: RefCell<Vec<u8>>,
+    reply: RefCell<Vec<u8>>,
+    next: Cell<usize>,
+    status: Cell<u32>,
+    offset: Cell<u8>,
+    /// Messages that went out, by their first byte and how the controller was told to send.
+    went: RefCell<Vec<(u8, u32)>>,
+    off: bool,
+}
+
+impl Io for Sink {
+    fn read(&self, at: u32) -> u32 {
+        let d = regs::DISPLAYPORT[2];
+        if at == d + regs::DP_AUX_CTRL {
+            u32::from(!self.off)
+        } else if at == d + regs::DP_INTR_STATUS[0] {
+            self.status.get()
+        } else if at == d + regs::DP_AUX_DATA {
+            // The first read after the pointer is set is stale; then the bytes, numbered from 0.
+            let i = self.next.get();
+            self.next.set(i + 1);
+            let Some(i) = i.checked_sub(1) else {
+                return 0x13_0301;
+            };
+            let b = self.reply.borrow().get(i).copied().unwrap_or(0);
+            u32::try_from(i).unwrap() << 16 | u32::from(b) << 8 | 1
+        } else {
+            0
+        }
+    }
+
+    fn write(&self, at: u32, v: u32) {
+        let d = regs::DISPLAYPORT[2];
+        if at == d + regs::DP_INTR_STATUS[0] {
+            self.status.set(self.status.get() & !(v >> 1));
+        } else if at == d + regs::DP_AUX_DATA {
+            if v & regs::DP_AUX_DATA_READ != 0 {
+                self.next.set(0);
+                return;
+            }
+            if v & regs::DP_AUX_DATA_INDEX_WRITE != 0 {
+                self.sent.borrow_mut().clear();
+            }
+            self.sent.borrow_mut().push(v.to_le_bytes()[1]);
+        } else if at == d + regs::DP_AUX_TRANS_CTRL && v & regs::DP_AUX_TRANS_GO != 0 {
+            let m = self.sent.borrow().clone();
+            assert_eq!(v & 0xFF, u32::try_from(m.len()).unwrap() - 1);
+            self.went.borrow_mut().push((m[0], v));
+            let (request, address) = (m[0] >> 4, u32::from(m[1]) << 8 | u32::from(m[2]));
+            let length = m[3] + 1;
+            let mut reply = Vec::new();
+            let mut status = regs::DP_AUX_NATIVE_DONE;
+            // As the board: the I2C message that ends a transfer is not completed.
+            if request & 0xC == 0 {
+                status = regs::DP_AUX_WRONG_ADDRESS;
+            }
+            match request {
+                // The sink's own data.
+                9 if address < 16 => reply.extend((0..length).map(|i| 0xA0 + m[2] + i)),
+                9 => status = regs::DP_AUX_REFUSED,
+                // The monitor, at its I2C address alone.
+                _ if address != 0x50 => status = regs::DP_AUX_REFUSED,
+                4 if m.len() > 4 => self.offset.set(m[4]),
+                1 | 5 => {
+                    let from = self.offset.get();
+                    reply.extend((0..length).map(|i| from.wrapping_add(i)));
+                    self.offset.set(from.wrapping_add(length));
+                }
+                _ => {}
+            }
+            *self.reply.borrow_mut() = reply;
+            self.status.set(status);
+        }
+    }
+}
+
+#[test]
+fn the_side_channel_reads_the_sink_and_the_monitor() {
+    use displayport::aux::{Aux, Error};
+    let sink = Sink::default();
+    let pause = |_| {};
+    let channel = crate::aux::Aux {
+        io: &sink,
+        dp: 2,
+        pause: &pause,
+        last: Cell::new(0),
+    };
+    let aux = Aux(&channel);
+    let mut own = [0u8; 16];
+    assert_eq!(aux.read(0, &mut own), Ok(()));
+    assert_eq!(own[0], 0xA0);
+    assert_eq!(own[15], 0xAF);
+    // A native read goes out as four bytes, at once.
+    assert_eq!(sink.went.borrow()[0], (0x90, regs::DP_AUX_TRANS_GO | 3));
+    assert_eq!(aux.read(0x100, &mut own), Err(Error::Refused));
+
+    let mut id = [0u8; 128];
+    assert_eq!(channel.i2c_read(0x50, 128, &mut id), Ok(()));
+    assert_eq!(id[0], 128);
+    assert_eq!(id[127], 255);
+    // The offset goes out as an I2C write that another message follows.
+    assert!(sink.went.borrow().contains(&(
+        0x40,
+        regs::DP_AUX_TRANS_GO | regs::DP_AUX_TRANS_I2C | regs::DP_AUX_TRANS_NO_STOP | 4
+    )));
+    // The last read ends the transfer; those before it do not.
+    let went = sink.went.borrow().clone();
+    assert_eq!(went.iter().filter(|m| m.0 == 0x50).count(), 8);
+    assert_eq!(
+        went.last(),
+        Some(&(0x10, regs::DP_AUX_TRANS_GO | regs::DP_AUX_TRANS_I2C | 3))
+    );
+    assert_eq!(channel.i2c_read(0x51, 0, &mut id), Err(Error::Refused));
+    assert_eq!(channel.last.get(), regs::DP_AUX_REFUSED);
+    // Nothing raised in time is no answer; a channel firmware left off is not used.
+    let silent = Fake::default();
+    silent.set(regs::DISPLAYPORT[2] + regs::DP_AUX_CTRL, 1);
+    let channel = crate::aux::Aux {
+        io: &silent,
+        dp: 2,
+        pause: &pause,
+        last: Cell::new(0),
+    };
+    assert_eq!(Aux(&channel).read(0, &mut own), Err(Error::NoAnswer));
+    let off = Sink {
+        off: true,
+        ..Sink::default()
+    };
+    let channel = crate::aux::Aux {
+        io: &off,
+        dp: 2,
+        pause: &pause,
+        last: Cell::new(0),
+    };
+    assert_eq!(Aux(&channel).read(0, &mut own), Err(Error::Channel));
 }

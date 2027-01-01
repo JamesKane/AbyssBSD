@@ -299,6 +299,9 @@ struct Device {
     display: Option<MmioGrant<Bytes>>,
     /// The display pipeline taken over from firmware, while the card shows on it.
     pipeline: SpinLock<Option<qcom_dpu::Pipeline>>,
+    /// The monitor's identification, once read, and whether the side channel is in use.
+    edid: SpinLock<Option<Vec<u8>>>,
+    side_channel_busy: AtomicBool,
     /// Frames counted while one is timed: how many, and when the first and the last began;
     /// and how many of the display's interrupts in a row were for nothing known.
     frames: [AtomicU64; 4],
@@ -1173,6 +1176,14 @@ impl Msm {
             pipeline.pipe().name,
             pipeline.interface,
         ));
+        // The monitor's identification, for programs that ask what is connected.
+        let said = display::identify(d);
+        if d.edid.lock().is_none() {
+            d.log(format_args!(
+                "the monitor's identification was not read: {}",
+                said.lines().last().unwrap_or_default()
+            ));
+        }
         match display::Display::new(d, pipeline, mode, frame.is_some()) {
             Ok(display) => Some(display),
             Err(e) => {
@@ -1260,6 +1271,8 @@ impl Driver for Msm {
                 command_db,
                 display,
                 pipeline: SpinLock::new(None),
+                edid: SpinLock::new(None),
+                side_channel_busy: AtomicBool::new(false),
                 frames: [const { AtomicU64::new(0) }; 4],
                 memory: SpinLock::new(None),
                 running: SpinLock::new(None),
@@ -1411,6 +1424,7 @@ impl Driver for Msm {
             );
             let render_status = Arc::clone(&smmu_dev);
         let shows = Arc::clone(&smmu_dev);
+        let identifies = Arc::clone(&smmu_dev);
             let (core_show, core_set, core_status) = (
                 Arc::clone(&smmu_dev),
                 Arc::clone(&smmu_dev),
@@ -1479,6 +1493,15 @@ impl Driver for Msm {
                 sysctl::Value::Str(Box::new(move |out| match &shows.display {
                     Some(window) => out.push_str(&display::describe(&display::Regs(window))),
                     None => out.push_str("no registers"),
+                })),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "edid",
+                "Reads the monitor's identification over the DisplayPort side channel",
+                sysctl::Value::Str(Box::new(move |out| {
+                    out.push_str(&display::identify(&identifies));
                 })),
             );
             let _ = t.add_value(

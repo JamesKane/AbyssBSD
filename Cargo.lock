@@ -84,8 +84,10 @@ dependencies = [
  "adreno",
  "bus",
  "devtree",
+ "displayport",
  "drm",
  "drm-fourcc",
+ "edid",
  "hal",
  "kms-check",
  "pt",
@@ -1679,6 +1681,9 @@ version = "0.0.0"
 [[package]]
 name = "qcom-dpu"
 version = "0.0.0"
+dependencies = [
+ "displayport",
+]
 
 [[package]]
 name = "qcom-glink"
