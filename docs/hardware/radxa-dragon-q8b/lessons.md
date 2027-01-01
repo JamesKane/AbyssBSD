@@ -19,6 +19,9 @@ crash dump**.
 - **Dumping a clock controller's registers under Linux** (`/sys/kernel/debug/regmap/<c>/registers`, even through `grep`).
   Regmap's debugfs bypasses runtime PM: the video clock controller is in MMCX, on only while the codec runs. `clk_summary`
   is safe. The same holds for drivers: vote the domain on before touching a clock controller.
+- **The video clock controller read with only the rails voted.** With `mx.lvl` at 256 and `mmcx.lvl` at 384, both
+  answered by the power manager, the first read of the controller (`0x0ABF0E58`) reset the SoC (`PM: Reset by PSHOLD`).
+  The rail is not all its registers need ([vpu.md](vpu.md)).
 
 - **A CPU access to a physical address with nothing behind it**, such as a PCI address used without its bridge's
   translation. The firmware then reports `PM: Reset by PSHOLD`.

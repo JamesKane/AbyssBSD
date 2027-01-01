@@ -5,8 +5,8 @@
 //! - The IORT lists the PCIe `SMMUv3` as any other, but Qualcomm's hypervisor
 //!   below the OS owns it. The graphics processor's `SMMUv2` has no power ([`KEPT_SMMUS`]).
 //! - No device stands for the temperature sensors: they are the business of
-//!   Windows' power engine, `PEP0` ([`TSENS`]). So is the CPUs' clock
-//!   ([`EPSS`]).
+//!   Windows' power engine, `PEP0` ([`TSENS`]). So are the CPUs' clock
+//!   ([`EPSS`]) and the votes for the power rails ([`RPMH`]).
 //! - The audio DSP's device has an interrupt and no memory ([`ADSP_MEMORY`]), and nothing names
 //!   the firmware a board's maker signed for it ([`DRAGON_Q8B`]).
 //! - The sound hardware beside the audio DSP has no registers either, nor has the sound chip its
@@ -74,6 +74,14 @@ pub const EPSS: [FirmwareAgent; 2] = [
     epss(&[(0x1859_1000, 0x1000)]),
     epss(&[(0x1859_2000, 0x1000)]),
 ];
+
+/// The power manager's coordinator: the registers of the voter the operating system is, the
+/// third of the devicetree's `rsc@18200000`.
+pub const RPMH: FirmwareAgent = FirmwareAgent {
+    class: "rpmh",
+    desc: "Qualcomm RPMh power manager votes",
+    windows: &[(0x1822_0000, 0x1_0000)],
+};
 
 /// The audio DSP's `_HID`.
 pub const ADSP_HID: &str = "QCOM061B";
@@ -204,6 +212,7 @@ impl PlatformSource for Sc8280xp {
         let mut x = Extracted::default();
         x.description.agents.extend(TSENS);
         x.description.agents.extend(EPSS);
+        x.description.agents.push(RPMH);
         let mut find = |hid| {
             let mut all = devices.iter().copied();
             all.find(|&d| i.hid(d, h).ok().flatten().as_deref() == Some(hid))

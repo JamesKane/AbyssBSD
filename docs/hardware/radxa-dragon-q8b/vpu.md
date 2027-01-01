@@ -3,8 +3,8 @@
 Status: reference
 
 SC8280XP's "Venus"/"Iris" VPU 2.0. In the sibling FreeBSD project it decodes H.264, HEVC and VP9 bit-exactly and encodes
-H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; GPL, not in this repository). AbyssBSD has
-no driver.
+H.264/HEVC through LinuxKPI (`qcom_iris.ko` on `lkpi_v4l2.ko`, `GENERIC-IOMMU`; GPL, not in this repository). AbyssBSD
+votes its rails up (`qcom_rpmh`, `platform/qualcomm/rpmh`) and has no driver for the codec.
 
 ## 1. Hardware
 
@@ -16,7 +16,12 @@ so they come from Linux (`sc8280xp.dtsi`):
   (`0x0ABF0000`, SM8350 layout with SC8280XP offsets): `MVS0C_CLK` (`0xc34`, reset bit 2), `MVS0_CLK` (`0xd34`), from
   `video_pll0` (Lucid 5LPE, `0x42c`). Core levels 240, 338, 366, 444, 533, 560 MHz.
 - Power: GDSCs `MVS0C` (`0xbf8`), `MVS0` (`0xd18`); RPMh rails MX and MMCX at the level the clock needs. **videocc is in
-  MMCX: reading its registers with MMCX off resets the SoC** ([lessons.md](lessons.md)).
+  MMCX: reading its registers with MMCX off resets the SoC** ([lessons.md](lessons.md)). The Command DB gives `mmcx.lvl`
+  (`0x30080`) the levels 0, 64, 128, 192, 256, 384, 416, and `mx.lvl` (`0x30010`) 0, 16, 128, 192, 224, 256, 320, 384,
+  416, 480. **The rails are not enough:** under AbyssBSD, with MX at 256 and MMCX at 384 voted through the apps RSC and
+  answered, the first read of videocc (`0xe58`) still reset the SoC. What else its registers need is not known here.
+- ACPI's 2 MB window holds both: the codec's registers in the first megabyte and videocc in the last 64 KiB
+  (`0x0ABF0000`), so a driver maps the one window.
 - Interconnect: `cpu-cfg` and `video-mem` (to DDR) bandwidth votes.
 - SMMU: apps SMMU streams `0x2a00` and `0x2a07`, mask `0x400`; devicetree says `dma-coherent`.
 - Firmware carve-out `video-region@8c600000` (7 MB, already outside FreeBSD's memory); authenticated by TrustZone as PAS 9.

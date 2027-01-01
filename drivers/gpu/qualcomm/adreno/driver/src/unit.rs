@@ -174,9 +174,8 @@ pub(crate) struct Told {
     pub(crate) from: &'static str,
 }
 
-fn from_command_db(db: &MmioGrant<Bytes>) -> Option<Told> {
-    let bytes: Vec<u8> = (0..db.len()).map(|i| db.read8(i)).collect();
-    let table = qcom_cmddb::Table::new(&bytes).ok()?;
+fn from_command_db(bytes: &[u8]) -> Option<Told> {
+    let table = qcom_cmddb::Table::new(bytes).ok()?;
     let rail = |name| table.find(name).map(|r| r.levels());
     let (gfx, cx, mx) = (
         rail(votes::GX_RAIL)?,
@@ -197,7 +196,7 @@ fn from_command_db(db: &MmioGrant<Bytes>) -> Option<Told> {
 
 /// What to tell the unit: computed from the Command DB where that can be read, and otherwise
 /// from the levels read on the Radxa Dragon Q8B.
-pub(crate) fn told(db: Option<&MmioGrant<Bytes>>) -> Option<Told> {
+pub(crate) fn told(db: Option<&[u8]>) -> Option<Told> {
     if let Some(t) = db.and_then(from_command_db) {
         return Some(t);
     }

@@ -48,16 +48,18 @@ fn other_firmware_keeps_nothing() {
     assert!(PLATFORM.kept_smmus(&FirmwareIdentity::default()).is_empty());
 }
 
-/// The board's walk gives the four sensor controllers and the two frequency
-/// controls, at the devicetree's addresses, and nothing else that no device
-/// stands for.
+/// The board's walk gives the four sensor controllers, the two frequency
+/// controls and the power manager's coordinator, at the devicetree's addresses,
+/// and nothing else that no device stands for.
 #[test]
 fn the_agents_are_the_devicetrees() {
     let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
     let agents = PLATFORM.extract(&mut i, &mut h, &[]).description.agents;
-    let (sensors, clocks) = agents.split_at(4);
+    let (sensors, rest) = agents.split_at(4);
+    let (clocks, votes) = rest.split_at(2);
     assert_eq!(sensors, crate::TSENS);
     assert_eq!(clocks, crate::EPSS);
+    assert_eq!(votes, [crate::RPMH]);
     let dts = include_str!("../../../../../docs/hardware/radxa-dragon-q8b/dumps/dt/live.dts");
     for a in sensors {
         let [(tm, _), (config, 8)] = *a.windows else {
@@ -68,6 +70,11 @@ fn the_agents_are_the_devicetrees() {
     }
     let [(small, len), (big, _)] = [clocks[0].windows[0], clocks[1].windows[0]];
     let reg = format!("reg = <0x00 {small:#x} 0x00 {len:#x} 0x00 {big:#x} 0x00 {len:#x}>;");
+    assert!(dts.contains(&reg), "{reg}");
+    let [(voter, len)] = *crate::RPMH.windows else {
+        panic!("one window");
+    };
+    let reg = format!("0x00 0x18210000 0x00 {len:#x} 0x00 {voter:#x} 0x00 {len:#x}>;");
     assert!(dts.contains(&reg), "{reg}");
 }
 

@@ -294,7 +294,7 @@ struct Device {
     sequencer: MmioGrant<Bytes>,
     domains: MmioGrant<Bytes>,
     core: MmioGrant<Bytes>,
-    command_db: Option<MmioGrant<Bytes>>,
+    command_db: Option<Vec<u8>>,
     /// The display subsystem's registers, where firmware describes them.
     display: Option<MmioGrant<Bytes>>,
     /// The display pipeline taken over from firmware, while the card shows on it.
@@ -562,7 +562,7 @@ impl Device {
             let _ = self.set_smmu(false);
             return Err(e.into());
         }
-        let told = unit::told(self.command_db.as_ref()).ok_or("no levels for the unit")?;
+        let told = unit::told(self.command_db.as_deref()).ok_or("no levels for the unit")?;
         let io = self.unit_regs();
         if !self.sequencer_set.load(Ordering::Acquire) {
             gmu::setup(&io).map_err(|e| format!("sequencer setup: {e:?}"))?;
@@ -1234,9 +1234,13 @@ impl Driver for Msm {
         ));
         // Firmware's table of power resources, where it may be mapped; there are the board's
         // values otherwise.
-        let command_db = cx
-            .mmio_bytes_at(unit::COMMAND_DB.0, unit::COMMAND_DB.1)
-            .ok();
+        // The power manager's driver has it where there is one.
+        let command_db = qcom_rpmh::table().or_else(|| {
+            let db = cx
+                .mmio_bytes_at(unit::COMMAND_DB.0, unit::COMMAND_DB.1)
+                .ok()?;
+            Some((0..db.len()).map(|i| db.read8(i)).collect())
+        });
         // Firmware's display runs there; mapped, and read only when asked.
         let display = cx.mmio_bytes_shared(DISPLAY_WINDOW).ok();
         // The SMMU's tables and the management unit's memory: below what the SMMU puts out,

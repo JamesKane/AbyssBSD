@@ -68,6 +68,7 @@ qcom-adsp = { path = "../../platform/qualcomm/adsp" }
 qcom-glink = { path = "../../platform/qualcomm/glink" }
 qcom-ipcc = { path = "../../platform/qualcomm/ipcc" }
 qcom-lpass = { path = "../../platform/qualcomm/lpass" }
+qcom-rpmh = { path = "../../platform/qualcomm/rpmh" }
 qcom-scm = { path = "../../platform/qualcomm/scm" }
 qcom-spf = { path = "../../platform/qualcomm/spf" }
 tsens = { path = "../../drivers/monitoring/tsens" }

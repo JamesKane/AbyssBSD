@@ -93,6 +93,7 @@ dependencies = [
  "pt",
  "qcom-cmddb",
  "qcom-dpu",
+ "qcom-rpmh",
  "qcom-scm",
  "regs",
  "sched",
@@ -513,6 +514,7 @@ dependencies = [
  "qcom-glink",
  "qcom-ipcc",
  "qcom-lpass",
+ "qcom-rpmh",
  "qcom-sc8280xp",
  "qcom-scm",
  "qcom-spf",
@@ -1150,6 +1152,7 @@ dependencies = [
  "process",
  "pt",
  "qcom-adsp",
+ "qcom-rpmh",
  "qcom-scm",
  "random",
  "regs",
@@ -1724,6 +1727,17 @@ dependencies = [
  "sound",
  "sync",
  "sysctl",
+]
+
+[[package]]
+name = "qcom-rpmh"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "qcom-cmddb",
+ "regs",
+ "sched",
+ "sync",
 ]
 
 [[package]]

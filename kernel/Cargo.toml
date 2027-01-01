@@ -91,6 +91,7 @@ mbuf = { path = "../sys/mbuf" }
 net = { path = "../sys/net" }
 sky1-pd = { path = "../platform/cix/sky1/pd" }
 qcom-adsp = { path = "../platform/qualcomm/adsp" }
+qcom-rpmh = { path = "../platform/qualcomm/rpmh" }
 qcom-scm = { path = "../platform/qualcomm/scm" }
 hda-driver = { path = "../drivers/sound/hda/driver" }
 snd-dummy = { path = "../drivers/sound/dummy" }

@@ -173,6 +173,7 @@ pub static AARCH64: &[DriverDecl] = drivers![
     rts5453::DRIVER,
     tsens::DRIVER,
     epss::DRIVER,
+    qcom_rpmh::DRIVER,
     qcom_scm::DRIVER,
     qcom_adsp::DRIVER,
     qcom_ipcc::DRIVER,

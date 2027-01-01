@@ -382,6 +382,8 @@ pub(crate) fn keep() {
         acpi::power::resources,
         acpi::properties::integer,
         acpi::properties::string,
+        qcom_rpmh::raise,
+        qcom_rpmh::table,
         qcom_scm::secure,
         qcom_scm::image::parse,
         qcom_scm::image::load,

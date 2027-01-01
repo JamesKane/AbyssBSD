@@ -21,6 +21,7 @@ kms-check = { path = "../../../common/kms-check" }
 hal = { path = "../../../../../arch/hal" }
 devtree = { path = "../../../../../lib/firmware/devtree" }
 qcom-dpu = { path = "../../dpu/hw" }
+qcom-rpmh = { path = "../../../../../platform/qualcomm/rpmh" }
 qcom-cmddb = { path = "../../../../../platform/qualcomm/cmddb" }
 qcom-scm = { path = "../../../../../platform/qualcomm/scm" }
 pt = { path = "../../../../../lib/cpu/pt" }
