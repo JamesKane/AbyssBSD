@@ -29,9 +29,11 @@
 extern crate alloc;
 
 mod engine;
+mod render;
 mod unit;
 
 use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -50,6 +52,7 @@ use devtree::ids::AcpiId;
 use pt::indirect::Tables;
 use qcom_scm::{Call, Peripheral, image};
 use regs::Bytes;
+use sched::lock::{LockClass, Mutex};
 use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
 use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag};
@@ -176,16 +179,25 @@ impl smmu::Io for Smmu {
     }
 }
 
-/// A set of page tables, in memory the SMMU reaches.
-struct PageTables {
-    pages: Vec<DmaCoherent<u64>>,
-    root: u64,
+/// A set of page tables, in memory the SMMU reaches: each table by its address.
+pub(crate) struct PageTables {
+    pub(crate) pages: BTreeMap<u64, DmaCoherent<u64>>,
+    pub(crate) root: u64,
 }
 
-struct TableMem<'a> {
-    tag: &'a DmaTag,
-    pages: &'a mut Vec<DmaCoherent<u64>>,
+pub(crate) struct TableMem<'a> {
+    pub(crate) tag: &'a DmaTag,
+    pub(crate) pages: &'a mut BTreeMap<u64, DmaCoherent<u64>>,
 }
+
+/// The render side's lock: taken before the device's spin locks, and held while memory is
+/// allocated.
+static RENDER_LOCK: LockClass = LockClass::new("msm render", 412);
+
+/// How often the worker looks at a ring that has submissions in it, in nanoseconds, and how
+/// many looks in a row a submission that still moves may take.
+const WATCH_NS: u64 = 500_000_000;
+const GRANTS: u32 = 3;
 
 impl Tables for TableMem<'_> {
     fn alloc(&mut self) -> Option<u64> {
@@ -195,26 +207,25 @@ impl Tables for TableMem<'_> {
         if pa >= smmu::REACH || pa & 0xFFF != 0 {
             return None;
         }
-        self.pages.push(p);
+        self.pages.insert(pa, p);
         Some(pa)
     }
 
     // Every table address a walk meets is one `alloc` gave: a miss reads as empty.
     fn read(&self, table: u64, index: usize) -> u64 {
-        let page = self.pages.iter().find(|p| p.bus_addr() == table);
-        page.map_or(0, |p| p.read(index))
+        self.pages.get(&table).map_or(0, |p| p.read(index))
     }
 
     fn write(&mut self, table: u64, index: usize, desc: u64) {
-        if let Some(p) = self.pages.iter().find(|p| p.bus_addr() == table) {
+        if let Some(p) = self.pages.get(&table) {
             p.write(index, desc);
         }
     }
 }
 
 impl PageTables {
-    fn new(tag: &DmaTag) -> Option<Self> {
-        let mut pages = Vec::new();
+    pub(crate) fn new(tag: &DmaTag) -> Option<Self> {
+        let mut pages = BTreeMap::new();
         let root = TableMem {
             tag,
             pages: &mut pages,
@@ -233,6 +244,8 @@ struct Translating {
     unit_mapped: bool,
     /// The core's buffers are in its upper table.
     core_mapped: bool,
+    /// The lower half of the core's bank is open: a process's table was written to it.
+    lower: bool,
 }
 
 /// A management unit that runs.
@@ -290,6 +303,14 @@ struct Device {
     zap_name: Option<String>,
     zap_window: SpinLock<Option<engine::Window>>,
     zap_asked: AtomicBool,
+    /// The render side: the files' tables and buffers; the submissions in the ring, oldest
+    /// first; what wakes those who wait for one; and what closed files and handles left to do.
+    gpu: Mutex<render::Gpu>,
+    pending: SpinLock<VecDeque<render::Pending>>,
+    done: WaitQueue,
+    wakers: SpinLock<Vec<Arc<dyn vfs::event::Wake>>>,
+    closed: SpinLock<VecDeque<render::Closed>>,
+    open_files: AtomicU32,
     /// What the worker is to do, and what wakes it.
     ask: AtomicU32,
     queue: WaitQueue,
@@ -421,6 +442,7 @@ impl Device {
             tables: [for_unit, kernel],
             unit_mapped: false,
             core_mapped: false,
+            lower: false,
         });
         // The handlers are installed, and find the unit above.
         smmu::report_faults(io, &unit, smmu::CORE_BANK);
@@ -654,6 +676,11 @@ impl Device {
             ));
         }
 
+        if !self.pending.lock().is_empty() {
+            // A restart with submissions to run again: their numbers are the next ones.
+            *self.ring.lock() = ring;
+            return Ok(format!("running;{notes} submissions wait to run again"));
+        }
         // One submission with nothing of a process's in it: the counters, and the fence.
         let seq = ring.next_sequence();
         let packets = ring::submission(seq, engine::BOOKKEEPING_AT, None, &[]);
@@ -832,12 +859,29 @@ impl core3d::Secure for World<'_> {
 /// The driver's thread: it does what needs a thread that may sleep, the unit's start, which
 /// reads a file.
 fn worker(d: &Arc<Device>, s: &Sleepable) {
+    // What the ring's fence and the command processor's place were at the last look, and how
+    // many looks in a row found the fence where it was.
+    let mut seen: Option<(u32, [u32; 6])> = None;
+    let mut grants = 0;
     loop {
-        let mut wake =
-            || d.ask.load(Ordering::Acquire) != ASK_NOTHING || d.exit.load(Ordering::Acquire);
-        bus::manager().wait_timeout(s, &d.queue, &mut wake, u64::MAX / 2);
+        let watching = !d.pending.lock().is_empty();
+        let mut wake = || {
+            d.ask.load(Ordering::Acquire) != ASK_NOTHING
+                || d.exit.load(Ordering::Acquire)
+                || !d.closed.lock().is_empty()
+                || (!watching && !d.pending.lock().is_empty())
+        };
+        let limit = if watching { WATCH_NS } else { u64::MAX / 2 };
+        let woken = bus::manager().wait_timeout(s, &d.queue, &mut wake, limit);
         if d.exit.load(Ordering::Acquire) {
             return;
+        }
+        d.settle(s);
+        if watching && !woken {
+            watch(d, s, &mut seen, &mut grants);
+        } else if !watching {
+            seen = None;
+            grants = 0;
         }
         let ask = d.ask.swap(ASK_NOTHING, Ordering::AcqRel);
         if ask != ASK_START && ask != ASK_CORE {
@@ -870,6 +914,60 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             *d.core_status.lock() = text;
         }
     }
+}
+
+/// One look at a ring with submissions in it (03 §8.1): finishes what is done, in case an
+/// interrupt was lost, and restarts a graphics processor that neither finished a submission
+/// nor moved within the one it is in.
+fn watch(d: &Arc<Device>, s: &Sleepable, seen: &mut Option<(u32, [u32; 6])>, grants: &mut u32) {
+    d.complete();
+    let Some(engine) = d.engine.lock().clone() else {
+        return;
+    };
+    if d.pending.lock().is_empty() {
+        *seen = None;
+        *grants = 0;
+        return;
+    }
+    let now = {
+        let state = d.core_state.lock();
+        if *state != gmu::Core::Started {
+            return;
+        }
+        (
+            ring::Memory::fence(&*engine),
+            core3d::progress(&d.unit_regs()),
+        )
+    };
+    let stuck = match *seen {
+        Some((fence, place)) if fence == now.0 => {
+            if place != now.1 && *grants < GRANTS {
+                *grants += 1;
+                false
+            } else {
+                true
+            }
+        }
+        _ => {
+            *grants = 0;
+            false
+        }
+    };
+    *seen = Some(now);
+    if !stuck {
+        return;
+    }
+    d.log(format_args!(
+        "the graphics processor hangs: fence {}, command processor at {:x?}",
+        now.0, now.1
+    ));
+    if d.changing.swap(true, Ordering::Acquire) {
+        return;
+    }
+    d.recover(s);
+    d.changing.store(false, Ordering::Release);
+    *seen = None;
+    *grants = 0;
 }
 
 /// A fault interrupt of the core's bank (`line` 0) or the management unit's, in its thread.
@@ -921,6 +1019,7 @@ fn core_thread(m: &Msm, _: usize, _: &Sleepable) {
     d.core_interrupts.fetch_or(seen, Ordering::Relaxed);
     if seen & core3d::INT_FENCE != 0 {
         d.fences.fetch_add(1, Ordering::Relaxed);
+        d.complete();
     }
     if seen & !core3d::INT_FENCE != 0 {
         d.log(format_args!(
@@ -951,6 +1050,7 @@ pub struct Msm {
     lines: SpinLock<Vec<IrqLine>>,
     /// The core's, until it has its own.
     core_line: SpinLock<Option<IrqLine>>,
+    card: SpinLock<Option<Arc<drm::card::Card>>>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
 
@@ -1046,12 +1146,19 @@ impl Driver for Msm {
                 zap_name,
                 zap_window: SpinLock::new(zap_window),
                 zap_asked: AtomicBool::new(false),
+                gpu: Mutex::new(&RENDER_LOCK, render::Gpu::default()),
+                pending: SpinLock::new(VecDeque::new()),
+                done: WaitQueue::new(),
+                wakers: SpinLock::new(Vec::new()),
+                closed: SpinLock::new(VecDeque::new()),
+                open_files: AtomicU32::new(0),
                 ask: AtomicU32::new(ASK_NOTHING),
                 queue: WaitQueue::new(),
                 exit: AtomicBool::new(false),
             }),
             lines: SpinLock::new(lines),
             core_line: SpinLock::new(Some(core_line)),
+            card: SpinLock::new(None),
             thread: SpinLock::new(None),
         })
     }
@@ -1071,6 +1178,14 @@ impl Driver for Msm {
             .spawn(move |s| worker(&d, s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
+        // The render node. Nothing of the hardware is touched until a program asks.
+        match drm::register(Arc::new(render::Render(Arc::clone(&self.dev)))) {
+            Ok(card) => {
+                card.publish_bus_info(cx.sleepable(), "platform:msm", false);
+                *self.card.lock() = Some(card);
+            }
+            Err(e) => self.dev.log(format_args!("no render node: {e:?}")),
+        }
         let unit = self.dev.unit;
         let smmu_dev = Arc::clone(&self.dev);
         let (show, set, found) = (
@@ -1091,6 +1206,7 @@ impl Driver for Msm {
                 0,
                 sysctl::Value::Int(Box::new(move || i32::from(*show.power.lock() == Power::On))),
                 sysctl::int_writer(move |v| match v {
+                    0 if set.open_files.load(Ordering::Acquire) != 0 => Err(Errno::EBUSY),
                     0 => set.set_power(false),
                     1 => set.set_power(true),
                     _ => Err(Errno::EINVAL),
@@ -1112,6 +1228,7 @@ impl Driver for Msm {
                     i32::from(smmu_show.translating.lock().is_some())
                 })),
                 sysctl::int_writer(move |v| match v {
+                    0 if smmu_set.open_files.load(Ordering::Acquire) != 0 => Err(Errno::EBUSY),
                     0 => smmu_set.request_smmu(false),
                     1 => smmu_set.request_smmu(true),
                     _ => Err(Errno::EINVAL),
@@ -1133,6 +1250,7 @@ impl Driver for Msm {
                     i32::from(unit_show.running.lock().is_some())
                 })),
                 sysctl::int_writer(move |v| match v {
+                    0 if unit_set.open_files.load(Ordering::Acquire) != 0 => Err(Errno::EBUSY),
                     0 => {
                         if unit_set.changing.swap(true, Ordering::Acquire) {
                             return Err(Errno::EBUSY);
@@ -1167,6 +1285,7 @@ impl Driver for Msm {
                     i32::from(*core_show.core_state.lock() == gmu::Core::Started)
                 })),
                 sysctl::int_writer(move |v| match v {
+                    0 if core_set.open_files.load(Ordering::Acquire) != 0 => Err(Errno::EBUSY),
                     0 => {
                         if core_set.changing.swap(true, Ordering::Acquire) {
                             return Err(Errno::EBUSY);
@@ -1221,13 +1340,21 @@ impl Driver for Msm {
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
-        // The thread first: a start under way finishes before what it uses goes.
+        // No new requests, then the thread: a start under way finishes before what it uses
+        // goes.
+        let card = self.card.lock().take();
+        if let Some(card) = card {
+            card.unregister(cx.sleepable());
+        }
         self.dev.exit.store(true, Ordering::Release);
         self.dev.queue.wake_all();
         let thread = self.thread.lock().take();
         if let Some(t) = thread {
             t.join(cx.sleepable());
         }
+        // Nothing more runs: what is in the ring fails, and the files' tables go with the
+        // device's state.
+        self.dev.abandon();
         // As firmware left it, for whatever starts next: the unit, the SMMU and the power, in
         // that order.
         let _ = self.dev.set_power(false);

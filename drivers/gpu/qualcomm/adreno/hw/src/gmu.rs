@@ -443,6 +443,23 @@ impl Hold {
     }
 }
 
+/// The always-on counter, which runs at 19.2 MHz while the unit has power: read until the upper
+/// half is the same before and after the lower.
+pub fn always_on_counter(io: &dyn Io) -> u64 {
+    const LOW: Reg = Reg::Unit(0x1_4220);
+    const HIGH: Reg = Reg::Unit(0x1_4224);
+    let mut high = io.read(HIGH);
+    for _ in 0..4 {
+        let low = io.read(LOW);
+        let again = io.read(HIGH);
+        if again == high {
+            return u64::from(high) << 32 | u64::from(low);
+        }
+        high = again;
+    }
+    u64::from(high) << 32
+}
+
 /// Makes a request (02 §5).
 ///
 /// # Errors

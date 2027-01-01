@@ -386,6 +386,13 @@ fn start_held(
     run(&ring::leave_secure_mode(), "room to leave secure mode")
 }
 
+/// Where the command processor is in the command buffers it runs: two addresses and what is
+/// left of each. A core that works on one long submission moves these (03 §8.1).
+pub fn progress(io: &dyn Io) -> [u32; 6] {
+    const CP_IB1_BASE: u32 = 0x0928;
+    [0, 1, 2, 3, 4, 5].map(|i| io.read(core(CP_IB1_BASE + i)))
+}
+
 /// Masks the core's interrupts, before the unit is stopped.
 pub fn quiet(io: &dyn Io) {
     w(io, RBBM_INT_0_MASK, 0);

@@ -28,6 +28,8 @@ pub mod hfi;
 pub mod power;
 pub mod ring;
 pub mod smmu;
+pub mod space;
+pub mod uapi;
 pub mod votes;
 
 #[cfg(test)]
@@ -42,6 +44,8 @@ mod hfi_tests;
 mod power_tests;
 #[cfg(test)]
 mod smmu_tests;
+#[cfg(test)]
+mod uapi_tests;
 #[cfg(test)]
 mod votes_tests;
 

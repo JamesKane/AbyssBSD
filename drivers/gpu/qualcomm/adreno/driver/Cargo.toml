@@ -23,6 +23,7 @@ regs = { path = "../../../../../lib/base/regs" }
 sched = { path = "../../../../../sys/sched" }
 sync = { path = "../../../../../sys/sync" }
 sysctl = { path = "../../../../../sys/sysctl" }
+vfs = { path = "../../../../../sys/vfs" }
 vm = { path = "../../../../../sys/vm" }
 
 [lints]
