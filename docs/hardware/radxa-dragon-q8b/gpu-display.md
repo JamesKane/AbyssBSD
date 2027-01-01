@@ -68,6 +68,8 @@ GX is collapsed through the GMU. CX stays on while loaded (the SMMU is in CX, so
 
 After that sequence, as AbyssBSD's `msm` ran it (2026-12-31): CX GDSC `0xf8282800`, its status `0x80001fe0`, the GMU clock branch
 `0x00006221`; GPU SMMU `sCR0` `0x00240406`, `ID0` `0x4c017e09` (9 stream matches), `ID1` `0x30000007` (7 banks), `ID2` `0x00005511`.
+Its context banks are at `+0x10000` (16 global pages), and the hypervisor accepts the bank and stream values of the
+specification's chapter 01 §4 (three rounds of programming and reset, 2026-12-31). `sCR0` read `0x00200406` on a later boot.
 
 ### 3.2 Secure world, command DB, SMMU
 
