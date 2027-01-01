@@ -92,7 +92,7 @@ A buffer is `drm::gem::Gem`: pages in a VM object at a fake file offset of its o
 
 ### 4.3 Device address spaces
 
-GPUs translate through their own page tables, or a system IOMMU context. Today each driver owns its GPU page tables (`panthor::mmu`, the AMD `vm.rs` and `page_table`, the Intel `space`), in safe Rust over DMA memory. Display engines behind an SMMU use `vm::dma` domains ([IOMMU](../drivers/iommu.md)).
+GPUs translate through their own page tables, or a system IOMMU context. Today each driver owns its GPU page tables (`panthor::mmu`, the AMD `vm.rs` and `page_table`, the Intel `space`), in safe Rust over DMA memory; those in the Arm long-descriptor format share one walker, `pt::indirect`. The Adreno's driver also programs the SMMU that serves its GPU alone (`adreno::smmu`). Display engines behind an SMMU use `vm::dma` domains ([IOMMU](../drivers/iommu.md)).
 
 Designed, not built: one `IoAddressSpace<F: PteFormat>` in the DMA layer for every format (Mali AArch64 tables, Adreno per-process SMMU switching, AMD GPUVM; the SMMUv3 stage-1 format is AArch64 too), with opaque `BusAddr` values writable only into a PTE or an address-typed register field, asynchronous bind and unbind with fences (page-table memory allocated before the operation enters the signalling path), and fixed windows and holes as constraints on the IOVA allocator. Drivers never see physical addresses.
 

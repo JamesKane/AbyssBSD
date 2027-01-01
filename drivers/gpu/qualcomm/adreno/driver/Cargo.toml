@@ -13,9 +13,12 @@ abi = { path = "../../../../../lib/base/abi" }
 adreno = { path = "../hw" }
 bus = { path = "../../../../../sys/bus" }
 devtree = { path = "../../../../../lib/firmware/devtree" }
+pt = { path = "../../../../../lib/cpu/pt" }
 regs = { path = "../../../../../lib/base/regs" }
+sched = { path = "../../../../../sys/sched" }
 sync = { path = "../../../../../sys/sync" }
 sysctl = { path = "../../../../../sys/sysctl" }
+vm = { path = "../../../../../sys/vm" }
 
 [lints]
 workspace = true

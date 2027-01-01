@@ -8,13 +8,7 @@
 use crate::regs::Regs;
 use crate::{Delay, Error};
 
-/// Table memory: 4 KiB tables of 512 descriptors, by the physical address the GPU walks.
-pub trait Tables {
-    /// A new zeroed table, by its physical address, or `None` when out of memory.
-    fn alloc(&mut self) -> Option<u64>;
-    fn read(&self, table: u64, index: usize) -> u64;
-    fn write(&mut self, table: u64, index: usize, desc: u64);
-}
+pub use pt::indirect::Tables;
 
 /// How a page is mapped (04 §4.6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,9 +18,7 @@ pub struct Map {
     pub cacheable: bool,
 }
 
-const VALID_TABLE: u64 = 0b11;
 const PAGE_DESC: u64 = 0b11;
-const OA_MASK: u64 = 0x0000_FFFF_FFFF_F000;
 const AP1: u64 = 1 << 6;
 const AP2: u64 = 1 << 7;
 const AF: u64 = 1 << 10;
@@ -37,7 +29,7 @@ const UXN: u64 = 1 << 54;
 /// A last-level page descriptor for `pa` (04 §4.6.2).
 pub fn page(pa: u64, m: Map) -> u64 {
     let (attr, sh) = if m.cacheable { (1, 3) } else { (0, 2) };
-    let mut d = PAGE_DESC | attr << 2 | AP1 | sh << 8 | AF | NG | (pa & OA_MASK);
+    let mut d = PAGE_DESC | attr << 2 | AP1 | sh << 8 | AF | NG | (pa & pt::indirect::ADDRESS);
     if m.read_only {
         d |= AP2;
     }
@@ -49,7 +41,18 @@ pub fn page(pa: u64, m: Map) -> u64 {
 
 /// The number of levels for `va_bits`, ending at level 3 (04 §4.6.1).
 pub fn levels(va_bits: u8) -> u32 {
-    (u32::from(va_bits) - 12).div_ceil(9)
+    pt::indirect::levels(va_bits)
+}
+
+fn refused(e: pt::indirect::Error, what: &'static [&'static str; 2]) -> Error {
+    use pt::indirect::Error as E;
+    Error::Bad(match e {
+        E::Unaligned => what[0],
+        E::Beyond => what[1],
+        E::NoMemory => "out of table memory",
+        E::Block => "a block is in the way",
+        E::Mapped => "already mapped",
+    })
 }
 
 /// Maps `[va, va + len)` to `[pa, pa + len)` with 4 KiB pages. `va`, `pa` and `len` are page
@@ -63,83 +66,28 @@ pub fn map(
     len: u64,
     m: Map,
 ) -> Result<(), Error> {
-    if (va | pa | len) & 0xFFF != 0 {
-        return Err(Error::Bad("unaligned mapping"));
-    }
-    if !(21..=48).contains(&va_bits) || va.checked_add(len).is_none_or(|end| end > 1 << va_bits) {
-        return Err(Error::Bad("mapping beyond the address space"));
-    }
-    let n = levels(va_bits);
-    let mut off = 0;
-    while off < len {
-        let v = va + off;
-        let mut table = root;
-        for level in (4 - n)..3 {
-            let shift = 39 - 9 * level;
-            let i = (v >> shift & 0x1FF) as usize;
-            let d = t.read(table, i);
-            table = if d & 0b11 == VALID_TABLE {
-                d & OA_MASK
-            } else if d == 0 {
-                let next = t.alloc().ok_or(Error::Bad("out of table memory"))?;
-                t.write(table, i, next | VALID_TABLE);
-                next
-            } else {
-                return Err(Error::Bad("a block is in the way"));
-            };
-        }
-        let i = (v >> 12 & 0x1FF) as usize;
-        if t.read(table, i) != 0 {
-            return Err(Error::Bad("already mapped"));
-        }
-        t.write(table, i, page(pa + off, m));
-        off += 0x1000;
-    }
-    Ok(())
+    pt::indirect::map(t, root, va_bits, va, pa, len, page(0, m)).map_err(|e| {
+        refused(
+            e,
+            &["unaligned mapping", "mapping beyond the address space"],
+        )
+    })
 }
 
 /// Clears the page descriptors of `[va, va + len)` (whatever is mapped there; holes are left as
 /// they are). Tables stay: they are freed with the address space.
 pub fn unmap(t: &mut dyn Tables, root: u64, va_bits: u8, va: u64, len: u64) -> Result<(), Error> {
-    if (va | len) & 0xFFF != 0 {
-        return Err(Error::Bad("unaligned unmapping"));
-    }
-    if !(21..=48).contains(&va_bits) || va.checked_add(len).is_none_or(|end| end > 1 << va_bits) {
-        return Err(Error::Bad("unmapping beyond the address space"));
-    }
-    let n = levels(va_bits);
-    let mut off = 0;
-    while off < len {
-        let v = va + off;
-        let mut table = Some(root);
-        for level in (4 - n)..3 {
-            let Some(tb) = table else { break };
-            let d = t.read(tb, (v >> (39 - 9 * level) & 0x1FF) as usize);
-            table = (d & 0b11 == VALID_TABLE).then_some(d & OA_MASK);
-        }
-        if let Some(tb) = table {
-            t.write(tb, (v >> 12 & 0x1FF) as usize, 0);
-        }
-        off += 0x1000;
-    }
-    Ok(())
+    pt::indirect::unmap(t, root, va_bits, va, len).map_err(|e| {
+        refused(
+            e,
+            &["unaligned unmapping", "unmapping beyond the address space"],
+        )
+    })
 }
 
 /// Walks `va` to its page descriptor (0 if unmapped), for checks.
 pub fn walk(t: &dyn Tables, root: u64, va_bits: u8, va: u64) -> u64 {
-    if !(21..=48).contains(&va_bits) {
-        return 0;
-    }
-    let n = levels(va_bits);
-    let mut table = root;
-    for level in (4 - n)..3 {
-        let d = t.read(table, (va >> (39 - 9 * level) & 0x1FF) as usize);
-        if d & 0b11 != VALID_TABLE {
-            return 0;
-        }
-        table = d & OA_MASK;
-    }
-    t.read(table, (va >> 12 & 0x1FF) as usize)
+    pt::indirect::walk(t, root, va_bits, va)
 }
 
 /// `AS_MEMATTR` for the page tables' attribute indexes (04 §4.7.2): index 1 write-back, the

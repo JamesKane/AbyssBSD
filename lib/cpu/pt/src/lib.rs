@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aarch64;
+pub mod indirect;
 pub mod riscv64;
 pub mod smmu;
 pub mod x86_64;

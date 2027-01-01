@@ -71,6 +71,9 @@ version = "0.0.0"
 [[package]]
 name = "adreno"
 version = "0.0.0"
+dependencies = [
+ "pt",
+]
 
 [[package]]
 name = "adreno-driver"
@@ -80,9 +83,12 @@ dependencies = [
  "adreno",
  "bus",
  "devtree",
+ "pt",
  "regs",
+ "sched",
  "sync",
  "sysctl",
+ "vm",
 ]
 
 [[package]]
@@ -1551,6 +1557,9 @@ dependencies = [
 [[package]]
 name = "panthor"
 version = "0.0.0"
+dependencies = [
+ "pt",
+]
 
 [[package]]
 name = "panthor-driver"

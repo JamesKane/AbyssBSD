@@ -73,6 +73,10 @@ pub(crate) fn keep() {
         drm::syncobj::SyncObj::find,
         drm::syncobj::SyncObj::set,
         irq::Installed::drain,
+        // The tables of devices that walk their own, which only modules build.
+        pt::indirect::map,
+        pt::indirect::unmap,
+        pt::indirect::walk,
         irq::Installed::remove,
         sysctl::Tree::add_node,
         sysctl::Tree::add_value,

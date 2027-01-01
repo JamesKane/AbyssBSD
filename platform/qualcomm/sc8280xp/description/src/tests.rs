@@ -4,6 +4,7 @@
 extern crate std;
 
 use std::format;
+use std::vec::Vec;
 
 use acpi_platform::{FirmwareIdentity, PlatformSource};
 use acpi_tables::Sdt;
@@ -138,7 +139,7 @@ fn the_sound_hardware() {
 
     let (mut i, mut h) = acpi_corpus::load("radxa-q8b");
     let at = |p: &str| i.lookup(&aml::AmlPath::parse(p).unwrap()).unwrap();
-    let (adsp, tlmm) = (at("\\_SB.ADSP"), at("\\_SB.GIO0"));
+    let (adsp, tlmm, gpu) = (at("\\_SB.ADSP"), at("\\_SB.GIO0"), at("\\_SB.GPU0"));
     let d = PLATFORM.extract(&mut i, &mut h, &[adsp, tlmm]).description;
     let [wake] = d.extra_interrupts.as_slice() else {
         panic!("one interrupt: {:?}", d.extra_interrupts);
@@ -158,6 +159,15 @@ fn the_sound_hardware() {
         (adsp, tlmm, 106)
     );
     assert!(dts.contains(&format!("reset-gpios = <0x57 {:#x} 0x01>;", reset.pin)));
+
+    // The graphics processor gets the fault interrupts of its SMMU's first two banks, after its own.
+    let d = PLATFORM.extract(&mut i, &mut h, &[gpu]).description;
+    let got: Vec<_> = d
+        .extra_interrupts
+        .iter()
+        .map(|x| (x.device, x.gsi))
+        .collect();
+    assert_eq!(got, [(gpu, 712), (gpu, 713)]);
 }
 
 /// The audio DSP's one stream is the devicetree's, on the IORT's main unit, which also lists it for

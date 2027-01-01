@@ -105,3 +105,24 @@ fn newer_firmware_reports_its_start_in_fewer_bits() {
     let v = Version(0x3012_0034);
     assert_eq!((v.major(), v.minor(), v.step()), (3, 0x12, 0x34));
 }
+
+/// The real image, when `ADRENO_GMU_FIRMWARE` names one (never committed: it is Qualcomm's): it
+/// parses whole, and each of its blocks has somewhere to go.
+#[test]
+fn the_real_image_parses() {
+    let Ok(path) = std::env::var("ADRENO_GMU_FIRMWARE") else {
+        return;
+    };
+    let image = std::fs::read(path).unwrap();
+    let mut total = 0;
+    for b in blocks(&image) {
+        let b = b.unwrap();
+        let fits = match b.target {
+            Target::Memory(addr) => fixed_buffer(addr, b.data.len() as u32).map(|(which, _)| which),
+            _ => None,
+        };
+        std::println!("  {:x?}: {} bytes {fits:?}", b.target, b.data.len());
+        total += b.data.len();
+    }
+    assert!(total > 0x1000 && total <= image.len());
+}

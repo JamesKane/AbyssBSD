@@ -102,6 +102,14 @@ pub const SOUND_MEMORY: [(u64, u64, &str); 9] = [
     ),
 ];
 
+/// The graphics processor, with the display and the video codec in the same device.
+pub const GPU_HID: &str = "QCOM0636";
+
+/// The fault interrupts of the graphics SMMU's first two context banks, the graphics core's and
+/// its management unit's, which the IORT gives the SMMU and not the device that programs it.
+/// Edges.
+pub const GPU_SMMU_FAULTS: [u32; 2] = [712, 713];
+
 /// The interrupt by which the sound chip asks for the clock of the recording block's link while
 /// that is stopped: the second one of the devicetree's `swr2`, SPI 520.
 pub const SOUND_WAKE: u32 = 32 + 520;
@@ -201,6 +209,15 @@ impl PlatformSource for Sc8280xp {
                 supplier: device,
                 consumer,
             }));
+        }
+        if let Some(device) = find(GPU_HID) {
+            for gsi in GPU_SMMU_FAULTS {
+                x.description.extra_interrupts.push(ExtraInterrupt {
+                    device,
+                    gsi,
+                    why: "a fault interrupt of the graphics SMMU, which the graphics driver programs",
+                });
+            }
         }
         if let Some(device) = adsp {
             x.description.extra_memory.push(ExtraMemory {

@@ -89,6 +89,15 @@ pub fn init(m: &impl Shared, addr: u32) {
     m.barrier();
 }
 
+/// Empties both rings, as a stop of the unit leaves them (02 §4.3 step 7).
+pub fn rewind(m: &impl Shared) {
+    for q in [Queue::Command, Queue::Response] {
+        m.write(header(q) + Q_READ, 0);
+        m.write(header(q) + Q_WRITE, 0);
+    }
+    m.barrier();
+}
+
 /// What a queue operation fails with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
