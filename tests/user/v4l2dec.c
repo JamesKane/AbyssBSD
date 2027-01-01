@@ -1,0 +1,498 @@
+/*-
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * v4l2dec: a video decoder through its Video for Linux 2 memory-to-memory device (/dev/video0,
+ * sys/v4l2), as the stateful decoder interface has a program use it. Skips (exits 0) when the
+ * machine has no such device, and, with no stream named, once it has asked the device what it
+ * is: only the Radxa Dragon Q8B has one, and opening it starts the codec's firmware.
+ *
+ *	v4l2dec [-e] [-g WIDTHxHEIGHT] stream.h264 [pictures.nv12]
+ *
+ * decodes an H.264 stream in Annex B form whose pictures each begin with an access unit
+ * delimiter, and writes the visible part of every picture as NV12. It sets the stream's queue
+ * up, feeds it, waits to be told the stream's settings, sets the pictures' queue up for them,
+ * and ends the stream with the decoder's stop command, which must bring a last buffer, an end
+ * of stream event and then EPIPE. With -e it sets the pictures' queue up before the first
+ * stream buffer instead, as a program that knows the stream from its container does, and keeps
+ * its buffers when the stream's settings come if they are large and many enough. -g is the size
+ * it says the stream has, which may be wrong.
+ *
+ * The structures and numbers are those of the interface's header, <linux/videodev2.h>, which
+ * is BSD-3-Clause for uses like this one; the system has no copy in its base.
+ *
+ * Exits 0 on success; prints what failed otherwise.
+ */
+
+#include <sys/types.h>
+#include <sys/ioccom.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/time.h>
+
+#include <err.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+struct v4l2_capability {
+	uint8_t driver[16], card[32], bus_info[32];
+	uint32_t version, capabilities, device_caps, reserved[3];
+};
+
+struct v4l2_fmtdesc {
+	uint32_t index, type, flags;
+	uint8_t description[32];
+	uint32_t pixelformat, mbus_code, reserved[3];
+};
+
+struct v4l2_plane_pix_format {
+	uint32_t sizeimage, bytesperline;
+	uint16_t reserved[6];
+} __packed;
+
+struct v4l2_pix_format_mplane {
+	uint32_t width, height, pixelformat, field, colorspace;
+	struct v4l2_plane_pix_format plane_fmt[8];
+	uint8_t num_planes, flags, ycbcr_enc, quantization, xfer_func, reserved[7];
+} __packed;
+
+struct v4l2_format {
+	uint32_t type;
+	union {
+		struct v4l2_pix_format_mplane pix_mp;
+		uint8_t raw[200];
+		void *align;
+	} fmt;
+};
+
+struct v4l2_requestbuffers {
+	uint32_t count, type, memory, capabilities;
+	uint8_t flags, reserved[3];
+};
+
+struct v4l2_timecode {
+	uint32_t type, flags;
+	uint8_t frames, seconds, minutes, hours, userbits[4];
+};
+
+struct v4l2_plane {
+	uint32_t bytesused, length;
+	union {
+		uint32_t mem_offset;
+		unsigned long userptr;
+		int32_t fd;
+	} m;
+	uint32_t data_offset, reserved[11];
+};
+
+struct v4l2_buffer {
+	uint32_t index, type, bytesused, flags, field;
+	struct timeval timestamp;
+	struct v4l2_timecode timecode;
+	uint32_t sequence, memory;
+	union {
+		uint32_t offset;
+		unsigned long userptr;
+		struct v4l2_plane *planes;
+		int32_t fd;
+	} m;
+	uint32_t length, reserved2;
+	union {
+		int32_t request_fd;
+		uint32_t reserved;
+	};
+};
+
+struct v4l2_event_subscription {
+	uint32_t type, id, flags, reserved[5];
+};
+
+struct v4l2_event {
+	uint32_t type;
+	union {
+		struct {
+			uint32_t changes;
+		} src_change;
+		uint8_t data[64];
+		int64_t align;
+	} u;
+	uint32_t pending, sequence;
+	struct timespec timestamp;
+	uint32_t id, reserved[8];
+};
+
+struct v4l2_rect {
+	int32_t left, top;
+	uint32_t width, height;
+};
+
+struct v4l2_selection {
+	uint32_t type, target, flags;
+	struct v4l2_rect r;
+	uint32_t reserved[9];
+};
+
+struct v4l2_control {
+	uint32_t id;
+	int32_t value;
+};
+
+struct v4l2_decoder_cmd {
+	uint32_t cmd, flags;
+	uint32_t raw[16];
+};
+
+#define	VIDIOC_QUERYCAP		_IOR('V', 0, struct v4l2_capability)
+#define	VIDIOC_ENUM_FMT		_IOWR('V', 2, struct v4l2_fmtdesc)
+#define	VIDIOC_G_FMT		_IOWR('V', 4, struct v4l2_format)
+#define	VIDIOC_S_FMT		_IOWR('V', 5, struct v4l2_format)
+#define	VIDIOC_REQBUFS		_IOWR('V', 8, struct v4l2_requestbuffers)
+#define	VIDIOC_QUERYBUF		_IOWR('V', 9, struct v4l2_buffer)
+#define	VIDIOC_QBUF		_IOWR('V', 15, struct v4l2_buffer)
+#define	VIDIOC_DQBUF		_IOWR('V', 17, struct v4l2_buffer)
+#define	VIDIOC_STREAMON		_IOW('V', 18, int)
+#define	VIDIOC_STREAMOFF	_IOW('V', 19, int)
+#define	VIDIOC_G_CTRL		_IOWR('V', 27, struct v4l2_control)
+#define	VIDIOC_DQEVENT		_IOR('V', 89, struct v4l2_event)
+#define	VIDIOC_SUBSCRIBE_EVENT	_IOW('V', 90, struct v4l2_event_subscription)
+#define	VIDIOC_G_SELECTION	_IOWR('V', 94, struct v4l2_selection)
+#define	VIDIOC_DECODER_CMD	_IOWR('V', 96, struct v4l2_decoder_cmd)
+
+#define	CAPTURE			9	/* V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE */
+#define	OUTPUT			10	/* V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE */
+#define	MEMORY_MMAP		1
+#define	CAP_M2M_MPLANE		0x00004000
+#define	CAP_STREAMING		0x04000000
+#define	FOURCC(a, b, c, d)	((a) | (b) << 8 | (c) << 16 | (uint32_t)(d) << 24)
+#define	PIX_H264		FOURCC('H', '2', '6', '4')
+#define	PIX_NV12		FOURCC('N', 'V', '1', '2')
+#define	FLAG_ERROR		0x40
+#define	FLAG_LAST		0x00100000
+#define	EVENT_EOS		2
+#define	EVENT_SOURCE_CHANGE	5
+#define	SEL_TGT_COMPOSE		0x100
+#define	CID_MIN_CAPTURE		(0x00980900 + 39)
+#define	DEC_CMD_STOP		1
+
+#define	STREAM_BUFFERS		4
+#define	MOST_BUFFERS		32
+
+static int fd;
+static const char *failed;
+
+struct buffers {
+	int type;
+	unsigned count;
+	void *at[MOST_BUFFERS];
+	size_t length[MOST_BUFFERS];
+};
+
+static struct buffers streams = { .type = OUTPUT }, pictures = { .type = CAPTURE };
+static unsigned stride, lines;
+static struct v4l2_rect visible;
+static int pictures_on;
+static unsigned picture_bytes;
+
+static void
+ask(unsigned long request, void *arg, const char *name)
+{
+	if (ioctl(fd, request, arg) != 0)
+		err(1, "%s", name);
+}
+
+/* Makes `count` buffers of a queue and maps them. */
+static void
+make(struct buffers *b, unsigned count)
+{
+	struct v4l2_requestbuffers req = { .count = count, .type = b->type, .memory = MEMORY_MMAP };
+
+	ask(VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
+	if (req.count < count || req.count > MOST_BUFFERS)
+		errx(1, "asked for %u buffers, got %u", count, req.count);
+	b->count = req.count;
+	for (unsigned i = 0; i < b->count; i++) {
+		struct v4l2_plane plane = { 0 };
+		struct v4l2_buffer buf = { .index = i, .type = b->type, .memory = MEMORY_MMAP,
+		    .m.planes = &plane, .length = 1 };
+
+		ask(VIDIOC_QUERYBUF, &buf, "VIDIOC_QUERYBUF");
+		b->length[i] = plane.length;
+		b->at[i] = mmap(NULL, plane.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
+		    plane.m.mem_offset);
+		if (b->at[i] == MAP_FAILED)
+			err(1, "mmap of buffer %u (%u bytes at %#x)", i, plane.length,
+			    plane.m.mem_offset);
+	}
+}
+
+static void
+unmake(struct buffers *b)
+{
+	struct v4l2_requestbuffers req = { .count = 0, .type = b->type, .memory = MEMORY_MMAP };
+
+	for (unsigned i = 0; i < b->count; i++)
+		munmap(b->at[i], b->length[i]);
+	b->count = 0;
+	ask(VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS of none");
+}
+
+static void
+give(struct buffers *b, unsigned index, size_t used, unsigned stamp)
+{
+	struct v4l2_plane plane = { .bytesused = (uint32_t)used, .length = (uint32_t)b->length[index] };
+	struct v4l2_buffer buf = { .index = index, .type = b->type, .memory = MEMORY_MMAP,
+	    .m.planes = &plane, .length = 1, .timestamp = { .tv_sec = stamp / 1000,
+	    .tv_usec = (stamp % 1000) * 1000 } };
+
+	ask(VIDIOC_QBUF, &buf, "VIDIOC_QBUF");
+}
+
+/*
+ * Sets the pictures' queue up for the stream as the device now says it is. With `keep`, the
+ * buffers there are stay if they do for it.
+ */
+static void
+start_pictures(int keep)
+{
+	struct v4l2_format f = { .type = CAPTURE };
+	struct v4l2_selection sel = { .type = CAPTURE, .target = SEL_TGT_COMPOSE };
+	struct v4l2_control least = { .id = CID_MIN_CAPTURE };
+	int type = CAPTURE;
+
+	ask(VIDIOC_G_FMT, &f, "VIDIOC_G_FMT of the pictures");
+	ask(VIDIOC_G_CTRL, &least, "VIDIOC_G_CTRL");
+	keep = keep && pictures_on && f.fmt.pix_mp.plane_fmt[0].sizeimage <= picture_bytes &&
+	    (unsigned)least.value <= pictures.count;
+	if (pictures_on && !keep) {
+		ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF of the pictures");
+		unmake(&pictures);
+	}
+	if (f.fmt.pix_mp.pixelformat != PIX_NV12 || f.fmt.pix_mp.num_planes != 1)
+		errx(1, "pictures of format %#x in %u planes", f.fmt.pix_mp.pixelformat,
+		    f.fmt.pix_mp.num_planes);
+	stride = f.fmt.pix_mp.plane_fmt[0].bytesperline;
+	lines = f.fmt.pix_mp.height;
+	ask(VIDIOC_G_SELECTION, &sel, "VIDIOC_G_SELECTION");
+	visible = sel.r;
+	if (visible.left + visible.width > stride || visible.top + visible.height > lines)
+		errx(1, "a visible part of %ux%u at %d,%d in %ux%u", visible.width, visible.height,
+		    visible.left, visible.top, stride, lines);
+	fprintf(stderr, "pictures: %ux%u in %ux%u, %u bytes, at least %d buffers%s\n",
+	    visible.width, visible.height, stride, lines, f.fmt.pix_mp.plane_fmt[0].sizeimage,
+	    least.value, keep ? ", buffers kept" : "");
+	if (keep)
+		return;
+	picture_bytes = f.fmt.pix_mp.plane_fmt[0].sizeimage;
+	make(&pictures, (unsigned)least.value + 2);
+	for (unsigned i = 0; i < pictures.count; i++)
+		give(&pictures, i, 0, 0);
+	ask(VIDIOC_STREAMON, &type, "VIDIOC_STREAMON of the pictures");
+	pictures_on = 1;
+}
+
+/* Writes the visible part of a picture. */
+static void
+write_picture(FILE *out, const uint8_t *p, size_t used)
+{
+	size_t need = (size_t)stride * lines + (size_t)stride * (visible.top + visible.height) / 2;
+
+	if (used < need) {
+		failed = "a picture shorter than its format";
+		return;
+	}
+	if (out == NULL)
+		return;
+	for (unsigned y = 0; y < visible.height; y++)
+		fwrite(p + (size_t)(visible.top + y) * stride + visible.left, 1, visible.width, out);
+	p += (size_t)stride * lines;
+	for (unsigned y = 0; y < visible.height / 2; y++)
+		fwrite(p + (size_t)(visible.top / 2 + y) * stride + visible.left, 1, visible.width,
+		    out);
+}
+
+/* Where the picture that begins at `from` ends: at the next access unit delimiter. */
+static size_t
+next_unit(const uint8_t *s, size_t from, size_t len)
+{
+	for (size_t i = from + 4; i + 4 <= len; i++) {
+		if (s[i] == 0 && s[i + 1] == 0 && s[i + 2] == 1 && (s[i + 3] & 0x1f) == 9)
+			return (i > 0 && s[i - 1] == 0 ? i - 1 : i);
+	}
+	return (len);
+}
+
+int
+main(int argc, char **argv)
+{
+	struct v4l2_capability cap;
+	struct v4l2_fmtdesc desc = { .type = OUTPUT };
+	struct v4l2_format f = { .type = OUTPUT };
+	struct v4l2_event_subscription sub = { 0 };
+	struct v4l2_decoder_cmd stop = { .cmd = DEC_CMD_STOP };
+	int early = 0, type = OUTPUT, ch, stopped = 0, last = 0, ended = 0;
+	unsigned free_streams[STREAM_BUFFERS], nfree = 0, given = 0, got = 0, bad = 0, changes = 0;
+	unsigned width = 0, height = 0;
+	uint8_t *stream;
+	size_t len, at = 0;
+	FILE *in, *out = NULL;
+
+	while ((ch = getopt(argc, argv, "eg:")) != -1) {
+		if (ch == 'e')
+			early = 1;
+		else if (ch == 'g' && sscanf(optarg, "%ux%u", &width, &height) != 2)
+			errx(1, "-g WIDTHxHEIGHT");
+	}
+	argc -= optind;
+	argv += optind;
+	if (access("/dev/video0", F_OK) != 0) {
+		printf("v4l2dec: no /dev/video0, skipped\n");
+		return (0);
+	}
+	if (argc < 1) {
+		printf("v4l2dec: no stream named, skipped\n");
+		return (0);
+	}
+	if ((in = fopen(argv[0], "rb")) == NULL)
+		err(1, "%s", argv[0]);
+	fseek(in, 0, SEEK_END);
+	len = (size_t)ftell(in);
+	rewind(in);
+	if ((stream = malloc(len)) == NULL || fread(stream, 1, len, in) != len)
+		err(1, "reading %s", argv[0]);
+	fclose(in);
+	if (argc > 1 && (out = fopen(argv[1], "wb")) == NULL)
+		err(1, "%s", argv[1]);
+
+	if ((fd = open("/dev/video0", O_RDWR | O_NONBLOCK)) < 0)
+		err(1, "/dev/video0");
+	ask(VIDIOC_QUERYCAP, &cap, "VIDIOC_QUERYCAP");
+	if ((cap.device_caps & (CAP_M2M_MPLANE | CAP_STREAMING)) != (CAP_M2M_MPLANE | CAP_STREAMING))
+		errx(1, "capabilities %#x", cap.device_caps);
+	fprintf(stderr, "%s, %s, %s\n", cap.card, cap.driver, cap.bus_info);
+	ask(VIDIOC_ENUM_FMT, &desc, "VIDIOC_ENUM_FMT");
+	if (desc.pixelformat != PIX_H264)
+		errx(1, "the first stream format is %#x", desc.pixelformat);
+	f.fmt.pix_mp.pixelformat = PIX_H264;
+	f.fmt.pix_mp.width = width;
+	f.fmt.pix_mp.height = height;
+	ask(VIDIOC_S_FMT, &f, "VIDIOC_S_FMT of the stream");
+	if (f.fmt.pix_mp.pixelformat != PIX_H264 || f.fmt.pix_mp.plane_fmt[0].sizeimage == 0)
+		errx(1, "the stream's format came back as %#x of %u bytes", f.fmt.pix_mp.pixelformat,
+		    f.fmt.pix_mp.plane_fmt[0].sizeimage);
+	sub.type = EVENT_SOURCE_CHANGE;
+	ask(VIDIOC_SUBSCRIBE_EVENT, &sub, "VIDIOC_SUBSCRIBE_EVENT");
+	sub.type = EVENT_EOS;
+	ask(VIDIOC_SUBSCRIBE_EVENT, &sub, "VIDIOC_SUBSCRIBE_EVENT");
+	make(&streams, STREAM_BUFFERS);
+	for (unsigned i = 0; i < STREAM_BUFFERS; i++)
+		free_streams[nfree++] = i;
+	ask(VIDIOC_STREAMON, &type, "VIDIOC_STREAMON of the stream");
+	if (early)
+		start_pictures(0);
+
+	while (!last && failed == NULL) {
+		struct pollfd p = { .fd = fd, .events = POLLIN | POLLOUT | POLLPRI };
+		struct v4l2_event event;
+		int n;
+
+		while (at < len && nfree > 0) {
+			size_t end = next_unit(stream, at, len);
+			unsigned index = free_streams[--nfree];
+
+			if (end - at > streams.length[index])
+				errx(1, "a picture of %zu bytes, a buffer of %zu", end - at,
+				    streams.length[index]);
+			memcpy(streams.at[index], stream + at, end - at);
+			give(&streams, index, end - at, ++given);
+			at = end;
+		}
+		if (at == len && !stopped) {
+			ask(VIDIOC_DECODER_CMD, &stop, "VIDIOC_DECODER_CMD");
+			stopped = 1;
+		}
+		if ((n = poll(&p, 1, 5000)) < 0)
+			err(1, "poll");
+		if (n == 0)
+			errx(1, "nothing in 5 s: %u of the stream given, %u pictures, stopped %d", given,
+			    got, stopped);
+		if (p.revents & POLLERR)
+			errx(1, "poll says POLLERR");
+		if (p.revents & POLLPRI) {
+			while (ioctl(fd, VIDIOC_DQEVENT, &event) == 0) {
+				if (event.type == EVENT_SOURCE_CHANGE) {
+					changes++;
+					start_pictures(early && changes == 1);
+				} else if (event.type == EVENT_EOS)
+					ended = 1;
+			}
+		}
+		if (p.revents & POLLOUT) {
+			struct v4l2_plane plane = { 0 };
+			struct v4l2_buffer buf = { .type = OUTPUT, .memory = MEMORY_MMAP,
+			    .m.planes = &plane, .length = 1 };
+
+			while (ioctl(fd, VIDIOC_DQBUF, &buf) == 0)
+				free_streams[nfree++] = buf.index;
+			if (errno != EAGAIN)
+				err(1, "VIDIOC_DQBUF of the stream");
+		}
+		if (p.revents & POLLIN) {
+			struct v4l2_plane plane = { 0 };
+			struct v4l2_buffer buf = { .type = CAPTURE, .memory = MEMORY_MMAP,
+			    .m.planes = &plane, .length = 1 };
+
+			while (!last && ioctl(fd, VIDIOC_DQBUF, &buf) == 0) {
+				if (buf.flags & FLAG_ERROR)
+					bad++;
+				else if (plane.bytesused != 0) {
+					got++;
+					write_picture(out, pictures.at[buf.index], plane.bytesused);
+				}
+				if (buf.flags & FLAG_LAST) {
+					if (stopped)
+						last = 1;
+				} else
+					give(&pictures, buf.index, 0, 0);
+			}
+			if (!last && errno != EAGAIN && errno != EPIPE)
+				err(1, "VIDIOC_DQBUF of the pictures");
+		}
+	}
+	if (failed == NULL) {
+		struct v4l2_plane plane = { 0 };
+		struct v4l2_buffer buf = { .type = CAPTURE, .memory = MEMORY_MMAP, .m.planes = &plane,
+		    .length = 1 };
+		struct v4l2_event event;
+
+		/* After the last buffer there is nothing more, and the program was told so. */
+		if (ioctl(fd, VIDIOC_DQBUF, &buf) == 0 || errno != EPIPE)
+			failed = "no EPIPE after the last buffer";
+		while (ioctl(fd, VIDIOC_DQEVENT, &event) == 0) {
+			if (event.type == EVENT_EOS)
+				ended = 1;
+		}
+		if (!ended && failed == NULL)
+			failed = "no end of stream event";
+	}
+	type = OUTPUT;
+	ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF of the stream");
+	type = CAPTURE;
+	ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF of the pictures");
+	unmake(&streams);
+	unmake(&pictures);
+	close(fd);
+	if (out != NULL)
+		fclose(out);
+	fprintf(stderr, "%u pictures (%u not shown), settings %u times\n", got, bad, changes);
+	if (failed != NULL)
+		errx(1, "%s", failed);
+	if (got == 0)
+		errx(1, "no pictures");
+	printf("v4l2dec: ok\n");
+	return (0);
+}

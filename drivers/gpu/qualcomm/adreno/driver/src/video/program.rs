@@ -1,0 +1,724 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! The decoder as programs use it: a Video for Linux 2 memory-to-memory device
+//! (`/dev/videoN`, `sys/v4l2`), which takes a stream on its output queue and gives pictures on
+//! its capture queue (Iris specification 03).
+//!
+//! An open file is one decoder session ([`super::session`]), opened when the stream's queue
+//! first starts. What the firmware sends comes in the codec's interrupt thread
+//! ([`Watcher::came`]) and goes on to the file from there. What needs an answer from the
+//! firmware is done in the thread of the program that asks, or in the driver's thread
+//! ([`Video::attend`]) for what no program asks: the pictures' port is started there when a
+//! program set its queue up before the stream's settings were known and they turn out to
+//! fit, and a closed file's session is closed there.
+//!
+//! A buffer's pages are lent to the codec through the SMMU for as long as the firmware may
+//! use them: a lease dropped while its port runs stays with the session until that closes.
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
+use core::any::Any;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use abi::errno::Errno;
+use abi::v4l2 as abi_v;
+use qcom_iris::session::{Port, Settings};
+use qcom_iris::sizes::{self, Codec, Picture};
+use sched::Sleepable;
+use sched::lock::{LockClass, Mutex};
+use sync::SpinLock;
+use v4l2::{
+    Command, Context, Done, Format, FormatName, Given, Handle, Lease, Names, Notice, Rect, Side,
+    Sizes,
+};
+use vm::dma::{DmaMemory, Lent};
+
+use super::session::{Session, Trouble, Watcher};
+use super::{Shared, Video};
+use crate::Device;
+
+/// A file's turn at what waits for the firmware: taken after the core's own for the file.
+static TURN: LockClass = LockClass::new("iris decoder", 430);
+
+/// The least and most of a picture's width and height (03 §2).
+const LEAST: u32 = 128;
+const MOST: u32 = 8192;
+/// The stream a file is for until it says: 320 by 240 (03 §2).
+const FIRST: (u32, u32) = (320, 240);
+/// How many pictures' buffers a stream needs until the firmware has said (03 §4).
+const PICTURES: u32 = 4;
+/// The firmware's picture types (02 §5.10): a picture decodable alone, one predicted from
+/// earlier ones, one from both sides.
+const KEY: u32 = 0x1 | 0x8 | 0x10 | 0x20;
+const PREDICTED: u32 = 0x2;
+const BOTH_WAYS: u32 = 0x4;
+
+fn errno(e: &Trouble) -> Errno {
+    match e {
+        Trouble::Busy(_) => Errno::EBUSY,
+        Trouble::NoMemory => Errno::ENOMEM,
+        Trouble::Firmware(_) => Errno::ENXIO,
+        Trouble::Silent(_) | Trouble::Refused(..) => Errno::EIO,
+    }
+}
+
+/// The device: the codec of one `msm`.
+pub(crate) struct Decoder(pub(crate) Arc<Device>);
+
+impl v4l2::Device for Decoder {
+    fn names(&self) -> Names {
+        Names {
+            driver: "iris_driver",
+            card: "Iris Decoder",
+            bus: "platform:qcom-iris-decoder",
+        }
+    }
+
+    fn open(&self, s: &Sleepable, file: Arc<Handle>) -> Result<Arc<dyn Context>, Errno> {
+        let video = self.0.video.as_ref().ok_or(Errno::ENXIO)?;
+        if video.running().is_err() {
+            // The first program to come starts the firmware, which then stays.
+            if video.starting.swap(true, Ordering::AcqRel) {
+                return Err(Errno::EBUSY);
+            }
+            let name = qcom_iris::boot::FIRMWARE;
+            let image = drm::read_firmware(s, name).map_err(|e| format!("no {name}: {e:?}"));
+            let text = video.run(s, image);
+            self.0.log(format_args!("video codec: {text}"));
+            video.starting.store(false, Ordering::Release);
+        }
+        let m = video.running().map_err(|_| Errno::ENXIO)?;
+        let mut set = Settings::guess(Codec::H264);
+        (set.width, set.height) = FIRST;
+        let ctx = Arc::new_cyclic(|me| Ctx {
+            me: me.clone(),
+            dev: Arc::clone(&self.0),
+            shared: m,
+            file,
+            turn: Mutex::new(&TURN, ()),
+            lent: AtomicU32::new(0),
+            state: SpinLock::new(State {
+                session: None,
+                set,
+                known: false,
+                stream_on: false,
+                capture_on: false,
+                pictures_on: false,
+                held: Vec::new(),
+                picture_bytes: 0,
+                drain: Drain::No,
+                closed: false,
+                yard: Vec::new(),
+                colorspace: 0,
+                color: [0; 3],
+            }),
+        });
+        Ok(ctx)
+    }
+}
+
+/// Where a file is with the end of its stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drain {
+    No,
+    /// Asked before the pictures' port ran: sent to the firmware once it does.
+    Wanted,
+    /// The firmware gives what it still holds.
+    Running,
+    /// The last picture came: the session waits to be told to go on.
+    Done,
+}
+
+struct State {
+    session: Option<Arc<Session>>,
+    /// The stream's settings: the firmware's once `known`, a guess from what the program
+    /// said of the stream before.
+    set: Settings,
+    known: bool,
+    /// The program has started the queue.
+    stream_on: bool,
+    capture_on: bool,
+    /// The firmware's port for the pictures runs.
+    pictures_on: bool,
+    /// Pictures' buffers the program gave before that port ran.
+    held: Vec<Given>,
+    /// The bytes of a pictures' buffer as the program last made them.
+    picture_bytes: u32,
+    drain: Drain,
+    closed: bool,
+    /// Leases the program dropped while the firmware might use their pages.
+    yard: Vec<Lent>,
+    /// The colour description the program gave with the stream, said of the pictures too.
+    colorspace: u32,
+    color: [u8; 3],
+}
+
+/// An open file's decoder.
+pub(crate) struct Ctx {
+    me: Weak<Ctx>,
+    dev: Arc<Device>,
+    shared: Arc<Shared>,
+    file: Arc<Handle>,
+    turn: Mutex<()>,
+    /// How many pictures' buffers are lent.
+    lent: AtomicU32,
+    state: SpinLock<State>,
+}
+
+/// The stride, lines and bytes of a picture for a stream of `set`.
+fn picture(set: &Settings) -> (u32, u32, u32) {
+    let (stride, lines) = Picture::Nv12
+        .stride_lines(set.width, set.height)
+        .unwrap_or((set.width, set.height));
+    let bytes = u32::try_from(Picture::Nv12.bytes(set.width, set.height)).unwrap_or(u32::MAX);
+    (stride, lines, bytes)
+}
+
+impl Ctx {
+    fn video(&self) -> Result<&Video, Errno> {
+        self.dev.video.as_ref().ok_or(Errno::ENXIO)
+    }
+
+    fn fail(&self, what: &str, e: &Trouble) -> Errno {
+        self.dev
+            .log(format_args!("video codec: {what}: {}", e.text()));
+        errno(e)
+    }
+
+    /// Starts the firmware's port for the pictures, if the program has started its queue,
+    /// the stream's settings are known and the program's buffers fit them. With the turn.
+    fn begin_pictures(&self, s: &Sleepable) -> Result<(), Errno> {
+        let v = self.video()?;
+        let session = {
+            let state = self.state.lock();
+            let (_, _, bytes) = picture(&state.set);
+            let fits = state.picture_bytes >= bytes
+                && self.lent.load(Ordering::Acquire) >= state.set.pictures;
+            if !state.capture_on || state.pictures_on || !state.known || !fits {
+                return Ok(());
+            }
+            let Some(session) = state.session.clone() else {
+                return Ok(());
+            };
+            session
+        };
+        let set = session
+            .start_pictures(v, s, Picture::Nv12)
+            .map_err(|e| self.fail("the pictures' port", &e))?;
+        let (held, drain) = {
+            let mut state = self.state.lock();
+            state.set = set;
+            state.pictures_on = true;
+            let drain = state.drain == Drain::Wanted;
+            (core::mem::take(&mut state.held), drain)
+        };
+        for b in held {
+            session
+                .queue_picture(v, b.index, b.address, b.length)
+                .map_err(|e| self.fail("a picture's buffer", &e))?;
+        }
+        if drain {
+            session
+                .begin_drain(v)
+                .map_err(|e| self.fail("the drain", &e))?;
+            self.state.lock().drain = Drain::Running;
+        }
+        Ok(())
+    }
+
+    /// What the driver's thread does for the file: see [`Video::attend`].
+    fn attend(&self, s: &Sleepable) {
+        let _turn = self.turn.lock(s);
+        if !self.state.lock().closed {
+            let _ = self.begin_pictures(s);
+        }
+    }
+
+    /// Closes the session of a file that is closed, and lets go of what its leases kept.
+    fn finish(&self, s: &Sleepable) {
+        let _turn = self.turn.lock(s);
+        let (session, yard) = {
+            let mut state = self.state.lock();
+            (state.session.take(), core::mem::take(&mut state.yard))
+        };
+        let Some(session) = session else {
+            return;
+        };
+        let closed = match self.video() {
+            Ok(v) => session.close(v, s),
+            Err(_) => Ok(()),
+        };
+        if let Err(e) = closed {
+            self.dev.log(format_args!(
+                "video codec: a session did not close: {}",
+                e.text()
+            ));
+            // The firmware may still write to them.
+            core::mem::forget(yard);
+        }
+    }
+
+    fn ask_thread(&self) {
+        let Ok(v) = self.video() else {
+            return;
+        };
+        if let Some(me) = self.me.upgrade() {
+            v.attention.lock().push(me);
+        }
+        self.dev.queue.wake_all();
+    }
+}
+
+impl Watcher for Ctx {
+    fn came(&self, session: &Session) {
+        // A drain's answer is waited for by nobody: the last picture says as much.
+        let _ = session.take_drained();
+        while let Some(index) = session.take_stream_back() {
+            self.file.done(
+                Side::Output,
+                &Done {
+                    index,
+                    used: 0,
+                    stamp_ns: 0,
+                    flags: 0,
+                },
+            );
+        }
+        while let Some(p) = session.take_picture() {
+            let mut flags = 0;
+            if p.kind & KEY != 0 {
+                flags |= abi_v::V4L2_BUF_FLAG_KEYFRAME;
+            } else if p.kind & PREDICTED != 0 {
+                flags |= abi_v::V4L2_BUF_FLAG_PFRAME;
+            } else if p.kind & BOTH_WAYS != 0 {
+                flags |= abi_v::V4L2_BUF_FLAG_BFRAME;
+            }
+            if p.last {
+                flags |= abi_v::V4L2_BUF_FLAG_LAST;
+            }
+            // Nothing to show: damaged, or empty with nothing to say why (03 §6).
+            let bad = p.bad || (p.bytes == 0 && !p.last);
+            if bad {
+                flags |= abi_v::V4L2_BUF_FLAG_ERROR;
+            }
+            let ended = p.last && {
+                let mut state = self.state.lock();
+                let running = state.drain == Drain::Running;
+                if running {
+                    state.drain = Drain::Done;
+                }
+                running
+            };
+            self.file.done(
+                Side::Capture,
+                &Done {
+                    index: p.index,
+                    used: if bad { 0 } else { p.bytes },
+                    stamp_ns: p.stamp,
+                    flags,
+                },
+            );
+            if ended {
+                self.file.notice(Notice::EndOfStream);
+            }
+        }
+        if let Some(set) = session.take_change() {
+            {
+                let mut state = self.state.lock();
+                state.set = set;
+                state.known = true;
+            }
+            self.file.notice(Notice::SourceChange);
+            self.ask_thread();
+        }
+    }
+}
+
+/// A buffer's pages in the codec's reach.
+struct Lend {
+    ctx: Arc<Ctx>,
+    side: Side,
+    lent: Option<Lent>,
+    ranges: Vec<(u64, u64)>,
+    memory: &'static dyn DmaMemory,
+}
+
+impl Lend {
+    /// Calls `f` for the kernel's address and length of each part of the first `bytes`.
+    fn parts(&self, bytes: u64, f: &dyn Fn(*const u8, usize)) {
+        let mut left = bytes;
+        for &(pa, len) in &self.ranges {
+            if left == 0 {
+                break;
+            }
+            let now = len.min(left);
+            f(
+                self.memory.virt(pa).as_ptr(),
+                usize::try_from(now).unwrap_or(0),
+            );
+            left -= now;
+        }
+    }
+}
+
+impl Lease for Lend {
+    fn address(&self) -> u64 {
+        self.lent.as_ref().map_or(0, Lent::addr)
+    }
+
+    fn for_device(&self, bytes: u64) {
+        match self.side {
+            // The stream as the program wrote it.
+            Side::Output => self.parts(bytes, &|va, len| self.memory.clean(va, len)),
+            // Nothing of the program's is to be written over what the codec puts there.
+            Side::Capture => self.parts(bytes, &|va, len| self.memory.invalidate(va, len)),
+        }
+    }
+
+    fn for_program(&self, bytes: u64) {
+        self.parts(bytes, &|va, len| self.memory.invalidate(va, len));
+    }
+}
+
+impl Drop for Lend {
+    fn drop(&mut self) {
+        if self.side == Side::Capture {
+            self.ctx.lent.fetch_sub(1, Ordering::AcqRel);
+        }
+        let Some(lent) = self.lent.take() else {
+            return;
+        };
+        let mut state = self.ctx.state.lock();
+        let in_use = state.session.is_some()
+            && match self.side {
+                Side::Output => state.stream_on,
+                Side::Capture => state.pictures_on,
+            };
+        if in_use {
+            state.yard.push(lent);
+        } else {
+            drop(state);
+            drop(lent);
+        }
+    }
+}
+
+impl Context for Ctx {
+    fn formats(&self, side: Side, index: u32) -> Option<FormatName> {
+        (index == 0).then_some(match side {
+            Side::Output => FormatName {
+                fourcc: abi_v::V4L2_PIX_FMT_H264,
+                flags: abi_v::V4L2_FMT_FLAG_COMPRESSED | abi_v::V4L2_FMT_FLAG_DYN_RESOLUTION,
+                description: "H.264",
+            },
+            Side::Capture => FormatName {
+                fourcc: abi_v::V4L2_PIX_FMT_NV12,
+                flags: 0,
+                description: "Y/UV 4:2:0",
+            },
+        })
+    }
+
+    fn sizes(&self, fourcc: u32) -> Option<Sizes> {
+        matches!(fourcc, abi_v::V4L2_PIX_FMT_H264 | abi_v::V4L2_PIX_FMT_NV12).then_some(Sizes {
+            width: (LEAST, MOST, 1),
+            height: (LEAST, MOST, 1),
+        })
+    }
+
+    fn format(&self, side: Side) -> Format {
+        let state = self.state.lock();
+        let set = &state.set;
+        match side {
+            Side::Output => {
+                let (width, height) = sizes::coded(Codec::H264, set.width, set.height);
+                Format {
+                    width,
+                    height,
+                    fourcc: abi_v::V4L2_PIX_FMT_H264,
+                    size: u32::try_from(sizes::stream(Codec::H264, width, height))
+                        .unwrap_or(u32::MAX),
+                    line: 0,
+                    colorspace: state.colorspace,
+                    color: state.color,
+                }
+            }
+            Side::Capture => {
+                let (stride, lines, bytes) = picture(set);
+                Format {
+                    width: stride,
+                    height: lines,
+                    fourcc: abi_v::V4L2_PIX_FMT_NV12,
+                    size: bytes,
+                    line: stride,
+                    colorspace: state.colorspace,
+                    color: state.color,
+                }
+            }
+        }
+    }
+
+    fn try_format(&self, side: Side, f: &mut Format) {
+        match side {
+            Side::Output => {
+                // A program that does not know the stream says nothing of its size.
+                let (w, h) = if f.width == 0 || f.height == 0 {
+                    FIRST
+                } else {
+                    (f.width, f.height)
+                };
+                let (width, height) =
+                    sizes::coded(Codec::H264, w.clamp(LEAST, MOST), h.clamp(LEAST, MOST));
+                *f = Format {
+                    width,
+                    height,
+                    fourcc: abi_v::V4L2_PIX_FMT_H264,
+                    size: u32::try_from(sizes::stream(Codec::H264, width, height))
+                        .unwrap_or(u32::MAX),
+                    line: 0,
+                    ..*f
+                };
+            }
+            // The pictures are as the stream has them.
+            Side::Capture => *f = self.format(side),
+        }
+    }
+
+    fn set_format(&self, side: Side, f: &mut Format) -> Result<(), Errno> {
+        self.try_format(side, f);
+        if side == Side::Output {
+            let mut state = self.state.lock();
+            if state.stream_on || state.session.is_some() {
+                return Err(Errno::EBUSY);
+            }
+            state.set.width = f.width;
+            state.set.height = f.height;
+            state.colorspace = f.colorspace;
+            state.color = f.color;
+        }
+        Ok(())
+    }
+
+    fn visible(&self) -> Rect {
+        let state = self.state.lock();
+        let set = &state.set;
+        let [left, top, right, bottom] = if state.known { set.crop } else { [0; 4] };
+        Rect {
+            left,
+            top,
+            width: set.width.saturating_sub(left).saturating_sub(right),
+            height: set.height.saturating_sub(top).saturating_sub(bottom),
+        }
+    }
+
+    fn min_buffers(&self, side: Side) -> u32 {
+        match side {
+            Side::Output => 1,
+            Side::Capture => {
+                let state = self.state.lock();
+                if state.known {
+                    state.set.pictures
+                } else {
+                    PICTURES
+                }
+            }
+        }
+    }
+
+    fn lend(
+        &self,
+        side: Side,
+        length: u32,
+        ranges: &[(u64, u64)],
+        pages: Arc<dyn Any + Send + Sync>,
+    ) -> Result<Box<dyn Lease>, Errno> {
+        let me = self.me.upgrade().ok_or(Errno::ENXIO)?;
+        let tag = &self.shared.tag;
+        let domain = tag.domain().ok_or(Errno::ENXIO)?;
+        let lent =
+            Lent::new(domain, ranges, true, tag.constraints(), pages).map_err(|_| Errno::ENOMEM)?;
+        if side == Side::Capture {
+            self.lent.fetch_add(1, Ordering::AcqRel);
+            self.state.lock().picture_bytes = length;
+        }
+        Ok(Box::new(Lend {
+            ctx: me,
+            side,
+            lent: Some(lent),
+            ranges: ranges.to_vec(),
+            memory: tag.memory(),
+        }))
+    }
+
+    fn start(&self, s: &Sleepable, side: Side) -> Result<(), Errno> {
+        let v = self.video()?;
+        let _turn = self.turn.lock(s);
+        match side {
+            Side::Output => {
+                let (session, width, height) = {
+                    let state = self.state.lock();
+                    (state.session.clone(), state.set.width, state.set.height)
+                };
+                let session = match session {
+                    Some(session) => session,
+                    None => {
+                        let session = v
+                            .open(s, Codec::H264)
+                            .map_err(|e| self.fail("a session", &e))?;
+                        if let Some(me) = self.me.upgrade() {
+                            session.watch(Some(me));
+                        }
+                        self.state.lock().session = Some(Arc::clone(&session));
+                        session
+                    }
+                };
+                session
+                    .start_stream(v, s, width, height)
+                    .map_err(|e| self.fail("the stream's port", &e))?;
+                self.state.lock().stream_on = true;
+                Ok(())
+            }
+            Side::Capture => {
+                self.state.lock().capture_on = true;
+                self.begin_pictures(s)
+            }
+        }
+    }
+
+    fn stop(&self, s: &Sleepable, side: Side) {
+        let Ok(v) = self.video() else {
+            return;
+        };
+        let _turn = self.turn.lock(s);
+        let (session, port, runs) = {
+            let mut state = self.state.lock();
+            let (port, runs) = match side {
+                Side::Output => {
+                    state.drain = Drain::No;
+                    (Port::Stream, core::mem::take(&mut state.stream_on))
+                }
+                Side::Capture => {
+                    state.capture_on = false;
+                    state.held.clear();
+                    (Port::Pictures, core::mem::take(&mut state.pictures_on))
+                }
+            };
+            (state.session.clone(), port, runs)
+        };
+        if let (Some(session), true) = (session, runs)
+            && let Err(e) = session.stop(v, s, port)
+        {
+            let _ = self.fail("the stop of a port", &e);
+        }
+    }
+
+    fn give(&self, _: &Sleepable, side: Side, b: &Given) -> Result<(), Errno> {
+        let v = self.video()?;
+        let session = {
+            let mut state = self.state.lock();
+            if side == Side::Capture && !state.pictures_on {
+                state.held.push(*b);
+                return Ok(());
+            }
+            state.session.clone().ok_or(Errno::EINVAL)?
+        };
+        match side {
+            Side::Output if b.used == 0 => {
+                // Nothing for the firmware in it.
+                self.file.done(
+                    side,
+                    &Done {
+                        index: b.index,
+                        used: 0,
+                        stamp_ns: 0,
+                        flags: 0,
+                    },
+                );
+                Ok(())
+            }
+            Side::Output => session
+                .queue_stream(v, b.index, b.address, b.length, b.used, b.stamp_ns)
+                .map_err(|e| self.fail("a stream buffer", &e)),
+            Side::Capture => session
+                .queue_picture(v, b.index, b.address, b.length)
+                .map_err(|e| self.fail("a picture's buffer", &e)),
+        }
+    }
+
+    fn command(&self, s: &Sleepable, c: Command) -> Result<(), Errno> {
+        let v = self.video()?;
+        let _turn = self.turn.lock(s);
+        let (session, drain, pictures_on) = {
+            let state = self.state.lock();
+            if !state.stream_on {
+                return Err(Errno::EBUSY);
+            }
+            (state.session.clone(), state.drain, state.pictures_on)
+        };
+        let session = session.ok_or(Errno::EBUSY)?;
+        match (c, drain) {
+            (Command::Stop, Drain::No | Drain::Done) if pictures_on => {
+                if drain == Drain::Done {
+                    session
+                        .resume(v)
+                        .map_err(|e| self.fail("the resumption", &e))?;
+                }
+                session
+                    .begin_drain(v)
+                    .map_err(|e| self.fail("the drain", &e))?;
+                self.state.lock().drain = Drain::Running;
+                Ok(())
+            }
+            (Command::Stop, Drain::No) => {
+                self.state.lock().drain = Drain::Wanted;
+                Ok(())
+            }
+            (Command::Stop, _) => Err(Errno::EBUSY),
+            (Command::Start, Drain::Done) => {
+                session
+                    .resume(v)
+                    .map_err(|e| self.fail("the resumption", &e))?;
+                self.state.lock().drain = Drain::No;
+                Ok(())
+            }
+            (Command::Start, _) => Ok(()),
+        }
+    }
+
+    fn closed(&self) {
+        let session = {
+            let mut state = self.state.lock();
+            state.closed = true;
+            state.session.clone()
+        };
+        let Some(session) = session else {
+            return;
+        };
+        session.watch(None);
+        if let (Ok(v), Some(me)) = (self.video(), self.me.upgrade()) {
+            v.closing.lock().push(me);
+        }
+        self.dev.queue.wake_all();
+    }
+}
+
+impl Video {
+    /// Whether the driver's thread has something to do for the decoder's files.
+    pub(crate) fn wants_thread(&self) -> bool {
+        !self.closing.lock().is_empty() || !self.attention.lock().is_empty()
+    }
+
+    /// What the decoder's files need of a thread that may wait for the firmware: the
+    /// pictures' port of one whose stream's settings came, and the close of a session.
+    pub(crate) fn attend(&self, s: &Sleepable) {
+        let attention = core::mem::take(&mut *self.attention.lock());
+        for ctx in attention {
+            ctx.attend(s);
+        }
+        let closing = core::mem::take(&mut *self.closing.lock());
+        for ctx in closing {
+            ctx.finish(s);
+        }
+    }
+}

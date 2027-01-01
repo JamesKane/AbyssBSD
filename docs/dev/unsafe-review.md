@@ -585,6 +585,9 @@ None is known to be a memory error that current code can reach unless stated.
 ### sys/usb/src/ugen/fs/tests.rs
 - Host test: `Sleepable::assume`.
 
+### sys/v4l2/src/tests.rs
+- Host tests: `Sleepable::assume`; `HeapPages` lends no address and has no page tables (`unmap` is a no-op).
+
 ### sys/vfs/src/cache.rs
 - Bucket lists are changed under the bucket's lock and read under it or inside a section of the cache's epoch; an unlinked node keeps its `next` and is freed only by `free_after_grace`, after `EPOCH.synchronize`.
   What `Reader::find` returns borrows the reader's section.

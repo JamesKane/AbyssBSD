@@ -82,5 +82,6 @@ pub mod ucred;
 pub mod uio;
 pub mod umtx;
 pub mod usb;
+pub mod v4l2;
 pub mod vdso;
 pub mod watchdog;

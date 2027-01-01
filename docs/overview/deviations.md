@@ -218,6 +218,7 @@ stock's NIC driver is the `realtek-re-kmod` port). These wait until work on a fe
 | `bge` link | `bge_tick` polls the PHY only while the link is down; afterwards a loss comes only through the chip's link-change attention | The PHY is polled every second, up or down, as well | Whether the 57766 raises the attention with autopoll off is not known; polling loses nothing if it never comes |
 | `bge` one-shot MSI and ASF | One-shot MSI enabled once at attach, never after the resets of each `bge_init_locked`; ASF firmware handshaken with when the configuration says so | One-shot MSI enabled after every reset; ASF firmware detected and reported, not handed off to | The reset's effect on `BGE_MSI_MODE` is unknown; the Mac Pro's configuration has no ASF (`tests/corpus/macpro61`) |
 | `bge` waits | `bge_stop_block` up to 10 s per block; an EEPROM byte up to 10 s | 1 s each | A chip that has not answered in a second will not |
+| Hardware video codecs | No kernel interface; video devices come from `webcamd`, a user-level daemon that serves Video for Linux 2 | `/dev/videoN` from the kernel (`sys/v4l2`): the Video for Linux 2 memory-to-memory interface, with FreeBSD's request encoding | The programs in FreeBSD's packages that use a hardware codec speak this interface already, through the `v4l_compat` headers ([video codecs](../devices/video-codecs.md)) |
 
 ## 5. System calls and process behavior
 

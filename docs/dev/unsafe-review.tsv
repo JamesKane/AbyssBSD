@@ -289,6 +289,7 @@ sys/sched/src/thread.rs	d1e1d3f5b2fb5587	16	80e61b08+	review agent (Claude Sonne
 sys/sync/src/lib.rs	222ee6319b52cdfb	20	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/sync/src/percpu.rs	635ffc4076af507a	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/usb/src/ugen/fs/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+sys/v4l2/src/tests.rs	00d70696dc916d3d	2	975e2e44+	the change's author (Claude Fable 5.2), reading: the same two sites as sys/drm's host tests; tested
 sys/vfs/src/cache.rs	32943b13e1006f6d	7	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vfs/src/lockf.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/vfs/src/mount.rs	7341f8cfa54b979f	1	78903c69+	a review agent (Claude Opus 5.6), reading only, one round; fixes by the author, tested

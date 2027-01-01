@@ -913,6 +913,7 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
         let mut wake = || {
             d.ask.load(Ordering::Acquire) != ASK_NOTHING
                 || d.exit.load(Ordering::Acquire)
+                || d.video.as_ref().is_some_and(video::Video::wants_thread)
                 || (!watching && (!d.closed.lock().is_empty() || !d.pending.lock().is_empty()))
         };
         let limit = if watching { WATCH_NS } else { u64::MAX / 2 };
@@ -921,6 +922,9 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             return;
         }
         d.settle(s);
+        if let Some(video) = &d.video {
+            video.attend(s);
+        }
         // The memory of scan-out buffers that have gone.
         drm::gem::reclaim_runs(s);
         if watching && !woken {
@@ -1184,6 +1188,8 @@ pub struct Msm {
     render: SpinLock<Option<Arc<render::Render>>>,
     card: SpinLock<Option<Arc<drm::card::Card>>>,
     thread: SpinLock<Option<Arc<Thread>>>,
+    /// The video decoder's node for programs.
+    decoder: SpinLock<Option<Arc<v4l2::Unit>>>,
 }
 
 impl core::fmt::Debug for Msm {
@@ -1382,6 +1388,7 @@ impl Driver for Msm {
             render: SpinLock::new(None),
             card: SpinLock::new(None),
             thread: SpinLock::new(None),
+            decoder: SpinLock::new(None),
         })
     }
 
@@ -1404,6 +1411,18 @@ impl Driver for Msm {
             .spawn(move |s| worker(&d, s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
+        // The decoder for programs. Nothing of the codec is touched until one opens it.
+        if self.dev.video.is_some() {
+            let decoder = Arc::new(video::program::Decoder(Arc::clone(&self.dev)));
+            match v4l2::register(decoder) {
+                Ok(unit) => {
+                    self.dev
+                        .log(format_args!("video decoder at /dev/{}", unit.name()));
+                    *self.decoder.lock() = Some(unit);
+                }
+                Err(e) => self.dev.log(format_args!("no video decoder node: {e:?}")),
+            }
+        }
         // The card: a render node, and the display firmware left running, if the driver can
         // go on with it. Nothing of the graphics processor is touched until a program asks.
         let display = self.take_display(cx);
@@ -1705,6 +1724,12 @@ impl Driver for Msm {
             p.quiet(&display::Regs(window));
         }
         drop(render);
+        // The decoder's files end here: their queues stop, and their sessions are closed
+        // below, when the thread that would do it is gone.
+        let decoder = self.decoder.lock().take();
+        if let Some(unit) = decoder {
+            unit.unregister(cx.sleepable());
+        }
         self.dev.exit.store(true, Ordering::Release);
         self.dev.queue.wake_all();
         let thread = self.thread.lock().take();
@@ -1712,6 +1737,7 @@ impl Driver for Msm {
             t.join(cx.sleepable());
         }
         if let Some(video) = &self.dev.video {
+            video.attend(cx.sleepable());
             video.stop();
         }
         // Nothing more runs: what is in the ring fails, and the files' tables go with the

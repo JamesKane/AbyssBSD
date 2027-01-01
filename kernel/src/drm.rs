@@ -82,3 +82,22 @@ pub(crate) fn init() {
         run_free: |_, first| crate::mm::run::give(first),
     });
 }
+
+impl v4l2::UserMemory for UserCopies {
+    fn copy_in(&self, dst: &mut [u8], src: u64) -> Result<(), Errno> {
+        crate::uaccess::copy_in(dst, src).map_err(|_| Errno::EFAULT)
+    }
+
+    fn copy_out(&self, dst: u64, src: &[u8]) -> Result<(), Errno> {
+        crate::uaccess::copy_out(dst, src).map_err(|_| Errno::EFAULT)
+    }
+}
+
+/// Gives the video device core (`sys/v4l2`) its environment; before a codec registers.
+pub(crate) fn init_video() {
+    v4l2::init(v4l2::Env {
+        user: &UserCopies,
+        pages: crate::mm::space::page_ops(),
+        now_ns: crate::timers::now,
+    });
+}

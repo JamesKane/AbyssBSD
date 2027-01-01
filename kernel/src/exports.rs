@@ -411,6 +411,8 @@ pub(crate) fn keep() {
         arc_reset,
         arc_managed,
         arc_card,
+        arc_video_file,
+        arc_video_unit,
         arc_gem,
         arc_syncobj,
         arc_fence,
@@ -455,6 +457,7 @@ pub(crate) fn keep() {
     mbuf::exports();
     event::exports();
     vfs::exports();
+    v4l2::exports();
     security::exports();
     vm::exports();
     drm::exports();
@@ -557,6 +560,8 @@ drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
 drop_slow!(arc_dma_owner, vm::dma::DmaOwner, "vm::dma::owner::DmaOwner");
 drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
+drop_slow!(arc_video_file, v4l2::Handle);
+drop_slow!(arc_video_unit, v4l2::Unit);
 drop_slow!(arc_pager, dyn vm::object::Pager);
 drop_slow!(arc_pci_child, pci::bus::PciChild);
 drop_slow!(arc_unit, ());

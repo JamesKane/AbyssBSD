@@ -36,6 +36,7 @@ intmap = { path = "../lib/base/intmap" }
 bootproto = { path = "../boot/bootproto" }
 bus = { path = "../sys/bus" }
 drm = { path = "../sys/drm" }
+v4l2 = { path = "../sys/v4l2" }
 drm-fourcc = { path = "../drivers/gpu/common/drm-fourcc" }
 amd-kms = { path = "../drivers/gpu/amd/kms" }
 asmc = { path = "../platform/apple/mac/smc" }

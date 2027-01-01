@@ -40,7 +40,7 @@ carry no history: git has it.
 | Drivers | [model](drivers/model.md), [writing drivers](drivers/writing-drivers.md), [layout and modules](drivers/modules.md), [IOMMU](drivers/iommu.md) |
 | Storage | [VFS](storage/vfs.md), [ZFS](storage/zfs.md), [ZFS-Lite](storage/zfs-lite.md) (designed), [FUSE](storage/fusefs.md) |
 | Network | [stack](net/networking.md), [interfaces on interfaces](net/interfaces.md), [pf](net/pf.md) |
-| Devices | [USB, input, terminals](devices/usb-input-vt.md), [audio](devices/audio.md) |
+| Devices | [USB, input, terminals](devices/usb-input-vt.md), [audio](devices/audio.md), [video codecs](devices/video-codecs.md) |
 | Graphics | [overview](graphics/overview.md), [Sky1 display](graphics/sky1-display.md), [panthor](graphics/panthor.md), [Radeon](graphics/radeon.md), [Southern Islands](graphics/southern-islands.md), [Intel UHD 630](graphics/intel-uhd630.md) |
 | System | [installing](system/installing.md), [loader and installer](system/installer.md), [packaged base system](designs/pkgbase.md), [the Sway desktop](designs/sway.md), [Swift](system/swift.md) |
 

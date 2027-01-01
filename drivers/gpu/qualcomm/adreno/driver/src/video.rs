@@ -29,6 +29,7 @@ use sync::SpinLock;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
 mod decode;
+pub(crate) mod program;
 mod session;
 
 use crate::engine;
@@ -134,6 +135,12 @@ pub(crate) struct Video {
     opened: AtomicU32,
     sending: SpinLock<()>,
     answered: WaitQueue,
+    /// A program's open is starting the firmware.
+    starting: AtomicBool,
+    /// The decoder's files that need the driver's thread: to start their pictures, and to
+    /// close their sessions.
+    attention: SpinLock<alloc::vec::Vec<Arc<program::Ctx>>>,
+    closing: SpinLock<alloc::vec::Vec<Arc<program::Ctx>>>,
 }
 
 impl Video {
@@ -182,6 +189,9 @@ impl Video {
             opened: AtomicU32::new(1),
             sending: SpinLock::new(()),
             answered: WaitQueue::new(),
+            starting: AtomicBool::new(false),
+            attention: SpinLock::new(alloc::vec::Vec::new()),
+            closing: SpinLock::new(alloc::vec::Vec::new()),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
             global,

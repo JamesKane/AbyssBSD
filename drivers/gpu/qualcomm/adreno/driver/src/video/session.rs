@@ -67,10 +67,8 @@ impl Trouble {
 
 /// A picture the firmware has filled, or given back empty.
 #[derive(Clone, Copy, Debug)]
-#[expect(dead_code, reason = "all of it is for the interface to programs")]
 pub(crate) struct Done {
     pub index: u32,
-    pub address: u64,
     pub data_at: u32,
     pub bytes: u32,
     pub stamp: u64,
@@ -129,11 +127,22 @@ pub(crate) struct Session {
     own: SpinLock<Vec<Own>>,
     /// What was done once: the pictures' port subscribed, the stream's port started.
     steps: SpinLock<Steps>,
+    /// Who is told, in the interrupt thread, that the firmware sent something.
+    watcher: SpinLock<Option<Arc<dyn Watcher>>>,
+}
+
+/// A session's user that takes what the firmware sends as it comes.
+pub(crate) trait Watcher: Send + Sync {
+    /// Something came for `session`: in the codec's interrupt thread, with no lock held.
+    /// Nothing here may wait for the firmware.
+    fn came(&self, session: &Session);
 }
 
 #[derive(Default)]
 struct Steps {
     stream_started: bool,
+    /// The stream's port runs now.
+    stream_running: bool,
     pictures_subscribed: bool,
     pictures_started: bool,
     /// How many rounds of working buffers were given: their index for the firmware.
@@ -177,7 +186,7 @@ impl Video {
     }
 
     /// The memory shared with a firmware that runs.
-    fn running(&self) -> Result<Arc<Shared>, Trouble> {
+    pub(super) fn running(&self) -> Result<Arc<Shared>, Trouble> {
         let runs = *self.state.lock() == State::Running && self.answers.lock().version.is_some();
         if !runs {
             return Err(Trouble::Firmware("the firmware does not run".into()));
@@ -207,14 +216,20 @@ impl Video {
         else {
             return;
         };
-        let mut seen = session.seen.lock();
-        // What comes with a buffer comes in the buffer's own message.
-        seen.damaged = false;
-        seen.picture_kind = 0;
-        for pass in 0..4 {
-            for p in message.packets().filter(|p| rank(p.kind) == pass) {
-                seen.take(&p);
+        {
+            let mut seen = session.seen.lock();
+            // What comes with a buffer comes in the buffer's own message.
+            seen.damaged = false;
+            seen.picture_kind = 0;
+            for pass in 0..4 {
+                for p in message.packets().filter(|p| rank(p.kind) == pass) {
+                    seen.take(&p);
+                }
             }
+        }
+        let watcher = session.watcher.lock().clone();
+        if let Some(w) = watcher {
+            w.came(&session);
         }
     }
 
@@ -240,6 +255,7 @@ impl Video {
             }),
             own: SpinLock::new(Vec::new()),
             steps: SpinLock::new(Steps::default()),
+            watcher: SpinLock::new(None),
         });
         {
             let mut all = self.sessions.lock();
@@ -300,7 +316,6 @@ impl Seen {
                 let last = b.flags & (session::LAST_OF_DRAIN | session::LAST_BEFORE_CHANGE) != 0;
                 let done = Done {
                     index: b.index,
-                    address: b.address,
                     data_at: b.data_at,
                     bytes: b.data_bytes,
                     stamp: b.stamp,
@@ -324,6 +339,11 @@ impl Seen {
 }
 
 impl Session {
+    /// Sets who is told of what the firmware sends, or nobody.
+    pub(crate) fn watch(&self, watcher: Option<Arc<dyn Watcher>>) {
+        *self.watcher.lock() = watcher;
+    }
+
     /// Waits until `done` says so of what the firmware sent, for at most `ns`. True if it
     /// did; an error if the firmware or the session failed meanwhile.
     fn wait(
@@ -549,7 +569,9 @@ impl Session {
             session::START,
             Port::Stream,
             "the start of the stream's port",
-        )
+        )?;
+        self.steps.lock().stream_running = true;
+        Ok(())
     }
 
     /// Gives the firmware a stream buffer of `bytes` at `address`, its first `used` bytes
@@ -684,8 +706,26 @@ impl Session {
         self.answer(v, s, session::DRAIN, Port::Stream, "the drain")
     }
 
+    /// The same, without waiting for the answer: the firmware gives it only when it has a
+    /// buffer for the last picture, which the user may not have given yet. The user takes
+    /// the answer by [`Session::take_drained`].
+    pub(crate) fn begin_drain(&self, v: &Video) -> Result<(), Trouble> {
+        let m = v.running()?;
+        v.send(&m, |n| {
+            n.command(self.id, session::DRAIN, session::ANSWER_KEEP, Port::Stream)
+        })
+    }
+
+    /// Whether the firmware has answered a drain since this was last asked.
+    pub(crate) fn take_drained(&self) -> bool {
+        let want = (session::DRAIN, Port::Stream as u32);
+        let mut seen = self.seen.lock();
+        let before = seen.answered.len();
+        seen.answered.retain(|a| *a != want);
+        seen.answered.len() != before
+    }
+
     /// Goes on after a drain.
-    #[expect(dead_code, reason = "for the interface to programs")]
     pub(crate) fn resume(&self, v: &Video) -> Result<(), Trouble> {
         let m = v.running()?;
         for port in [Port::Stream, Port::Pictures] {
@@ -702,7 +742,7 @@ impl Session {
             let mut steps = self.steps.lock();
             match port {
                 Port::Pictures if !core::mem::take(&mut steps.pictures_started) => return Ok(()),
-                Port::Stream if !steps.stream_started => return Ok(()),
+                Port::Stream if !core::mem::take(&mut steps.stream_running) => return Ok(()),
                 _ => {}
             }
         }

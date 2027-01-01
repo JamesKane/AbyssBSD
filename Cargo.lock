@@ -100,6 +100,7 @@ dependencies = [
  "sched",
  "sync",
  "sysctl",
+ "v4l2",
  "vfs",
  "vm",
 ]
@@ -1183,6 +1184,7 @@ dependencies = [
  "umtx",
  "usbus",
  "ustar",
+ "v4l2",
  "vfs",
  "vgapci",
  "virtio-random",
@@ -2376,6 +2378,19 @@ dependencies = [
 [[package]]
 name = "ustar"
 version = "0.0.0"
+
+[[package]]
+name = "v4l2"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "addr",
+ "export",
+ "sched",
+ "sync",
+ "vfs",
+ "vm",
+]
 
 [[package]]
 name = "vfs"

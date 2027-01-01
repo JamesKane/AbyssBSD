@@ -361,6 +361,7 @@ pub(crate) fn init(s: &Sleepable) {
     crate::signal::sigio::init();
     crate::iic::init();
     crate::drm::init();
+    crate::drm::init_video();
     crate::cam::init();
     let _ = uart::TERMINALS.set(&crate::tty::serial::HOST);
     // `vt` takes the framebuffer; keyboards type into its windows.
