@@ -23,6 +23,23 @@ Offsets from MDSS `0xae00000` (ACPI `GPU0` resource 0, 2 MB): MDP `+0x1000`, and
 
 ## 2. Native KMS (msmfb)
 
+What `msm` does of this: it reads the pipeline firmware left running (`qcom_dpu::adopt`) and goes on with it, in
+firmware's mode. The mode comes from the DisplayPort controller's registers and its rate from counted frame interrupts.
+A flip is the three writes below; the frame interrupt (bit 17 for INTF6) completes it once the flush bit has cleared.
+Scan-out buffers are runs of consecutive frames below 4 GiB from the page allocator, taken when a buffer is made
+(blocks of up to 16 MiB; no pool is reserved), write-combined in every mapping. Firmware's framebuffer is shown again
+when the last program closes the card, at a panic and at detach. The rest of this section is not built.
+
+Where the board differs from `specs/qcom-mdss-dpu` (read on 2026-12-31, firmware's 1680x1050):
+
+- `HW_VERSION` reads `0x80000000`.
+- The display processor's interrupt enable is at `+0x10` and its status at `+0x14` (firmware leaves 0 and `0x20400`).
+- The DisplayPort controller's mode registers are four bytes up: totals `+0x41c` (`0x044108c0`), start from sync `+0x420`
+  (`0x00240118`), pulse widths `+0x424` (`0x000680b0`), picture `+0x428` (`0x041a0690`).
+- Firmware's control path names no mixer in `CTL_LAYER_ACTIVE`-style registers (`+0xe4`, `+0xe8` read 0); the pipe is in
+  `CTL_FETCH_PIPE_ACTIVE` (`+0xfc` = `0x40000`) and the mixer's stage register (`+0x8` = `0x01000140` for LM2).
+- The pipe's format reads `0x000237ff` (bit 8 set) for firmware's four-byte framebuffer.
+
 Takes over UEFI's pipeline rather than porting DPU/DP drivers.
 
 - **Flip:** write `SSPP_SRC0_ADDR`/`YSTRIDE0` and `CTL_FLUSH` bit 2; effective at vsync, when the bit clears.

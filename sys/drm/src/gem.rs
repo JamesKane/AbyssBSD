@@ -229,6 +229,61 @@ impl Gem {
         }))
     }
 
+    /// A buffer of `size` bytes over a run of its own: consecutive frames of system memory,
+    /// all below physical address `below`, zeroed, and write-combined in every mapping. It is
+    /// what a display scans out of that reads memory by a short address register, with no
+    /// translation and without looking in the processor's caches. `tag` makes the buffer's
+    /// tag from the run's first frame. To the core the buffer is as one in a device's own
+    /// memory: only the driver knows its frames. The run goes back to the kernel after the
+    /// buffer has gone and the last mapping of its pages with it.
+    ///
+    /// # Errors
+    ///
+    /// `ENXIO` before the kernel's environment is set, `EINVAL` for a zero size, `ENOMEM`
+    /// without such memory.
+    pub fn new_run(
+        s: &sched::Sleepable,
+        size: u64,
+        offset: PageIndex,
+        below: u64,
+        tag: &dyn Fn(vm::Pfn) -> Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Result<Arc<Self>, Errno> {
+        let env = crate::env().ok_or(Errno::ENXIO)?;
+        if size == 0 {
+            return Err(Errno::EINVAL);
+        }
+        let size = size
+            .checked_next_multiple_of(PAGE_SIZE)
+            .ok_or(Errno::EINVAL)?;
+        reclaim_runs(s);
+        let first = (env.run)(s, size / PAGE_SIZE, below).ok_or(Errno::ENOMEM)?;
+        let object = Object::device_at_kept(
+            env.pages,
+            first,
+            offset,
+            size / PAGE_SIZE,
+            vm::object::MemAttr::WriteCombining,
+            Arc::new(RunOwner(first)),
+        );
+        Ok(Arc::new(Self {
+            object,
+            size,
+            placement: Placement {
+                backing: Backing::DeviceLocal,
+                cache: CacheMode::WriteCombine,
+                coherent: false,
+            },
+            offset,
+            resv: sync::SpinLock::new(crate::resv::Reservation::default()),
+            range: Some(tag(first)),
+            hidden: false,
+            metadata: sync::SpinLock::new(Vec::new()),
+            handles: AtomicU32::new(0),
+            name: AtomicU32::new(0),
+            _live: Live::new(),
+        }))
+    }
+
     /// As [`Gem::new_device`], for memory past the device's window. `base` is where it would be if
     /// the window went on, which is another device's or nothing: no program can map the buffer, and
     /// its frames are only for the driver to count from.
@@ -471,6 +526,36 @@ impl Gem {
             core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         }
         Ok(())
+    }
+}
+
+/// The first frames of the runs ([`Gem::new_run`]) whose buffers have gone and that no program
+/// maps any more. Giving one back changes how its frames are cached, which waits for the
+/// other CPUs, so it is done from a thread: when the next run is made, or by
+/// [`reclaim_runs`].
+static GONE: sync::SpinLock<Vec<vm::Pfn>> = sync::SpinLock::new(Vec::new());
+
+/// Owns a run: held by the buffer's object, which lives as long as the buffer or any mapping
+/// of its pages.
+struct RunOwner(vm::Pfn);
+
+impl Drop for RunOwner {
+    fn drop(&mut self) {
+        GONE.lock().push(self.0);
+    }
+}
+
+/// Gives the kernel back the runs of buffers that have gone.
+pub fn reclaim_runs(s: &sched::Sleepable) {
+    let Some(env) = crate::env() else {
+        return;
+    };
+    let gone = core::mem::take(&mut *GONE.lock());
+    for first in gone {
+        // One the kernel cannot take now is offered again.
+        if !(env.run_free)(s, first) {
+            GONE.lock().push(first);
+        }
     }
 }
 

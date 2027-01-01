@@ -233,6 +233,8 @@ fn setup() {
             firmware: |_, _| Err(Errno::ENOENT),
             memory: || 1 << 30,
             tunable: |_| None,
+            run: |_, _, _| None,
+            run_free: |_, _| false,
             import_dmabuf: |_, fd| {
                 let t = DESCRIPTORS.lock().unwrap();
                 let i = usize::try_from(fd - 101).map_err(|_| Errno::EBADF)?;

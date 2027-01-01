@@ -78,5 +78,7 @@ pub(crate) fn init() {
         firmware: crate::firmware_files::read,
         memory: || crate::vmmeter::pages().0 * 4096,
         tunable: |name| crate::boot::value(name).and_then(|v| v.parse().ok()),
+        run: |_, pages, below| crate::mm::run::take(pages, below),
+        run_free: |_, first| crate::mm::run::give(first),
     });
 }

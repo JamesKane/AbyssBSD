@@ -206,6 +206,33 @@ impl IoctlCx<'_> {
         Ok((handle, gem))
     }
 
+    /// Makes a buffer of at least `size` bytes over a run of memory of its own, all below
+    /// physical address `below` ([`Gem::new_run`]), tagged with what `tag` makes of the run's
+    /// first frame, with no handle yet.
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for size 0, `ENOMEM`.
+    pub fn unnamed_run_gem(
+        &self,
+        size: u64,
+        below: u64,
+        tag: &dyn Fn(vm::Pfn) -> Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Result<Arc<Gem>, Errno> {
+        let pages = size.div_ceil(addr::PAGE_SIZE);
+        let offset = self.file.card.alloc_offset(pages)?;
+        Gem::new_run(self.s, size, offset, below, tag)
+    }
+
+    /// Names `gem` in this file, and returns the handle.
+    ///
+    /// # Errors
+    ///
+    /// `ENOSPC` for too many handles.
+    pub fn name_gem(&self, gem: &Arc<Gem>) -> Result<u32, Errno> {
+        self.file.handles.lock().insert(Arc::clone(gem))
+    }
+
     /// As [`IoctlCx::new_device_gem`], for memory past the device's window ([`Gem::new_hidden`]).
     ///
     /// # Errors
@@ -397,6 +424,13 @@ pub trait DrmDriver: Send + Sync {
         Placement::SYSTEM_COHERENT
     }
 
+    /// Makes a dumb buffer of `size` bytes by itself, with no handle yet: for a display that
+    /// takes only buffers of its own making (one run of memory). `None` leaves it to the core,
+    /// which makes one of system pages placed as [`DrmDriver::dumb_placement`] says.
+    fn dumb_gem(&self, cx: &IoctlCx<'_>, size: u64) -> Option<Result<Arc<Gem>, Errno>> {
+        let _ = (cx, size);
+        None
+    }
     /// Cleans the processor's caches for `range` (bytes) of `gem`, so a
     /// device that does not snoop reads what was written. Called for
     /// buffers whose placement is not coherent, before a commit shows

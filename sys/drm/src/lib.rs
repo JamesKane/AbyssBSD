@@ -180,6 +180,13 @@ pub struct Env {
     pub memory: fn() -> u64,
     /// The integer value of a loader tunable, if it is set.
     pub tunable: fn(&str) -> Option<i32>,
+    /// A run of at least so many consecutive frames of system memory, all below the physical
+    /// address given, zeroed, and write-combined in every mapping; its first frame. Asked on a
+    /// thread that may wait for the other CPUs.
+    pub run: fn(&sched::Sleepable, u64, u64) -> Option<vm::Pfn>,
+    /// Takes back the run of [`Env::run`] with that first frame, which nothing maps any more.
+    /// False, and nothing done, for no such run, or where the kernel cannot take it now.
+    pub run_free: fn(&sched::Sleepable, vm::Pfn) -> bool,
 }
 
 /// See [`Env::sysctl`].

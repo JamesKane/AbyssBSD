@@ -1,0 +1,12 @@
+[package]
+name = "qcom-dpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "qcom_dpu"
+
+[lints]
+workspace = true

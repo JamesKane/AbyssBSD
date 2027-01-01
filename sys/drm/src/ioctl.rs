@@ -159,7 +159,7 @@ const TABLE: &[Def] = &[
         DrmSetClientName,
         set_client_name
     ),
-    def!(
+    defs!(
         DRM_IOCTL_MODE_CREATE_DUMB,
         "MODE_CREATE_DUMB",
         DrmModeCreateDumb,
@@ -656,7 +656,7 @@ fn set_client_name(f: &Open, a: &mut DrmSetClientName) -> Result<usize, Errno> {
 }
 
 /// `MODE_CREATE_DUMB`: width, height, bpp in; handle, pitch, size out.
-fn create_dumb(f: &Open, a: &mut DrmModeCreateDumb) -> Result<usize, Errno> {
+fn create_dumb(f: &Open, s: &Sleepable, a: &mut DrmModeCreateDumb) -> Result<usize, Errno> {
     let env = crate::env().ok_or(Errno::ENXIO)?;
     let limits = f.card.driver().dumb().ok_or(Errno::ENOTTY)?;
     let (width, height, bpp) = (a.width, a.height, a.bpp);
@@ -672,9 +672,18 @@ fn create_dumb(f: &Open, a: &mut DrmModeCreateDumb) -> Result<usize, Errno> {
     if size > limits.max_size.min(u64::from(u32::MAX)) {
         return Err(Errno::EINVAL);
     }
-    let pages = size.div_ceil(PAGE_SIZE);
-    let offset = f.card.alloc_offset(pages)?;
-    let gem = Gem::new(env.pages, size, offset, f.card.driver().dumb_placement())?;
+    let cx = crate::IoctlCx {
+        file: f,
+        s,
+        nonblock: false,
+    };
+    let gem = match f.card.driver().dumb_gem(&cx, size) {
+        Some(made) => made?,
+        None => {
+            let offset = f.card.alloc_offset(size.div_ceil(PAGE_SIZE))?;
+            Gem::new(env.pages, size, offset, f.card.driver().dumb_placement())?
+        }
+    };
     a.size = gem.size();
     a.handle = f.handles.lock().insert(Arc::clone(&gem))?;
     a.pitch = u32::try_from(pitch).map_err(|_| Errno::EINVAL)?;

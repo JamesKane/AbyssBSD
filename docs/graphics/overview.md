@@ -235,7 +235,7 @@ Designed, not built: FreeBSD's `backlight(9)` devices (`/dev/backlight/backlight
 | `amdgpu` (Southern Islands) | Mac Pro 2013 FirePro D700 | built ([Southern Islands](southern-islands.md)) |
 | `i915` | Intel UHD 630 | built ([Intel](intel-uhd630.md)) |
 | `nvgpu` | RTX 4070 | identified; video BIOS and firmware read; GSP boot not built ([platforms](../hardware/platforms.md)) |
-| `msm` | Adreno 690, Radxa Dragon Q8B | designed, not built |
+| `msm` | Adreno 690 and the display processor, Radxa Dragon Q8B | rendering built; the display is firmware's, taken over in its mode ([platforms](../hardware/platforms.md)) |
 
 `drivers/gpu/vgapci` attaches display-class PCI functions and adds the child driver (`drmn`), as FreeBSD's `vgapci` carries `drmn0`. It maps the BARs each family needs (AMD RDNA2: registers, doorbells, video memory; Southern Islands: registers BAR 2, video memory, 40-bit DMA tag, one MSI; Intel: BAR 0 registers and page table) and enables one MSI message (`hw.vgapci.msi`), calling the sink the GPU driver registers.
 

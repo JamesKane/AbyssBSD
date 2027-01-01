@@ -132,6 +132,7 @@ members = [
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "drivers/gpu/qualcomm/adreno/hw",
+    "drivers/gpu/qualcomm/dpu/hw",
     "lib/data/elf",
     "lib/fs/cd9660",
     "lib/fs/fat",
@@ -330,6 +331,7 @@ default-members = [
     "drivers/gpu/nvidia/nvgpu",
     "drivers/gpu/arm/panthor/hw",
     "drivers/gpu/qualcomm/adreno/hw",
+    "drivers/gpu/qualcomm/dpu/hw",
     "lib/data/elf",
     "lib/fs/cd9660",
     "lib/fs/fat",
@@ -516,6 +518,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.qcom-cmddb]
+opt-level = 2
+
+[profile.dev.package.qcom-dpu]
 opt-level = 2
 
 [profile.dev.package.module-fusefs]

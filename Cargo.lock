@@ -85,9 +85,12 @@ dependencies = [
  "bus",
  "devtree",
  "drm",
+ "drm-fourcc",
  "hal",
+ "kms-check",
  "pt",
  "qcom-cmddb",
+ "qcom-dpu",
  "qcom-scm",
  "regs",
  "sched",
@@ -1671,6 +1674,10 @@ dependencies = [
 
 [[package]]
 name = "qcom-cmddb"
+version = "0.0.0"
+
+[[package]]
+name = "qcom-dpu"
 version = "0.0.0"
 
 [[package]]

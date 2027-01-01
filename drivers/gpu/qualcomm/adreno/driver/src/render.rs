@@ -320,16 +320,25 @@ impl Device {
 
     /// Puts `gem` at `at` in `file`'s table.
     fn map(&self, file: &mut File, gem: &Arc<Gem>, at: u64) -> Result<Vec<u64>, Errno> {
-        let read_only = gem
+        let scanout = gem
+            .tag()
+            .and_then(|t| t.downcast_ref::<crate::display::Scanout>());
+        let made = gem
             .tag()
             .and_then(|t| t.downcast_ref::<Made>())
-            .is_some_and(|m| m.0 & u::BO_GPU_READONLY != 0);
+            .map(|m| m.0)
+            .or(scanout.map(|sc| sc.flags));
+        let read_only = made.is_some_and(|f| f & u::BO_GPU_READONLY != 0);
         let page = smmu::page(smmu::Map {
             privileged: false,
             read_only,
             cached: false,
         });
-        let pages = gem.phys_pages()?;
+        // A scan-out buffer's frames are the driver's to know: they follow one another.
+        let pages = match scanout {
+            Some(sc) => (0..gem.pages()).map(|i| sc.base() + i * 0x1000).collect(),
+            None => gem.phys_pages()?,
+        };
         let mut mem = TableMem {
             tag: &self.tag,
             pages: &mut file.table.pages,
@@ -583,7 +592,11 @@ fn packets(ring: &ring::Ring, seq: u32, table: Table, buffers: &[(Buffer, bool)]
 }
 
 /// The card's driver side.
-pub(crate) struct Render(pub(crate) Arc<Device>);
+pub(crate) struct Render(
+    pub(crate) Arc<Device>,
+    /// The display firmware left running, if the card shows on it.
+    pub(crate) Option<crate::display::Display>,
+);
 
 /// The time left until the absolute time of the monotonic clock at `at` in `arg`, in
 /// nanoseconds.
@@ -629,6 +642,43 @@ impl DrmDriver for Render {
         true
     }
 
+    fn kms(&self) -> Option<&drm::kms::Kms> {
+        self.1.as_ref().map(|d| &d.kms)
+    }
+
+    fn dumb(&self) -> Option<drm::DumbLimits> {
+        self.1.as_ref().map(|_| drm::DumbLimits::default())
+    }
+
+    fn dumb_gem(&self, cx: &IoctlCx<'_>, size: u64) -> Option<Result<Arc<Gem>, Errno>> {
+        self.1
+            .as_ref()
+            .map(|_| crate::display::scanout_gem(cx, size, 0))
+    }
+
+    // A scan-out buffer is drawn into and shown by this card alone.
+    fn shares_in_place(&self) -> bool {
+        self.1.is_some()
+    }
+
+    fn last_close(&self) {
+        // Nobody drives the display: the console's picture, not the last of the program
+        // that quit. Its buffers stay held until the display has left them.
+        if let Some(d) = &self.1 {
+            d.show_firmware();
+        }
+    }
+
+    fn release_display(&self, _: &Sleepable) -> bool {
+        self.1.as_ref().is_none_or(crate::display::Display::release)
+    }
+
+    fn panic_restore(&self) {
+        if let Some(d) = &self.1 {
+            d.show_firmware();
+        }
+    }
+
     fn ioctl_cx(&self, cx: &IoctlCx<'_>, nr: u8, arg: &mut [u8]) -> Result<usize, Errno> {
         let d = &self.0;
         if d.exit.load(Ordering::Acquire) {
@@ -649,7 +699,13 @@ impl DrmDriver for Render {
                 if !matches!(cache, u::BO_CACHED | u::BO_WC | u::BO_UNCACHED) {
                     return Err(Errno::EINVAL);
                 }
-                let (handle, _) = cx.new_tagged_gem(size, WC, Arc::new(Made(flags)))?;
+                // What is to be shown is made as the display reads it: in one run of memory.
+                let handle = if flags & u::BO_SCANOUT != 0 && self.1.is_some() {
+                    let gem = crate::display::scanout_gem(cx, size, flags)?;
+                    cx.name_gem(&gem)?
+                } else {
+                    cx.new_tagged_gem(size, WC, Arc::new(Made(flags)))?.0
+                };
                 u::put_u32(arg, 12, handle);
                 Ok(0)
             }

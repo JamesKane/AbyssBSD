@@ -122,7 +122,7 @@ fn grow(order: u32) -> bool {
 }
 
 /// Makes a block write-back again and frees it.
-fn give_back(pa: addr::PhysAddr, size: Order) {
+pub(super) fn give_back(pa: addr::PhysAddr, size: Order) {
     // Whole leaves map it since its type was first set: no table is needed.
     // What was written through the combining buffers is in memory first.
     fence(Ordering::SeqCst);

@@ -890,6 +890,14 @@ None is known to be a memory error that current code can reach unless stated.
 - `DAEMON` and `LAUNDRY_THREAD` are set once, each by its own thread, which never exits. Only the NMI report follows them; elsewhere they are compared with the caller's own thread.
 - A low-memory hook must not deregister itself or another: deregistration waits for the daemon.
 
+### kernel/src/mm/run.rs
+- Invariants: a run is one block of the buddy allocator, `take`'s alone from the allocation until `give`; it is zeroed
+  through the direct map, which maps all of it writable, before anyone else has its address.
+- `give` takes only a block the list of runs holds, so a wrong frame frees nothing. Its one caller is `sys/drm`'s
+  `reclaim_runs`, with the frames of run owners that were dropped: an owner is held by the buffer's object, which
+  lives as long as the buffer and every mapping of its pages, so nothing maps a run that is given back. That no
+  device reads it any more is the driver's to keep: it holds the buffer while its display or graphics processor may.
+
 ### kernel/src/mm/space.rs
 - Object pages are RAM reached through the direct map, fresh ones used by no one else. A resolved page stays its object's while the map lock from `resolve` is held (the daemon's `revoke_all` takes each map lock before pages are freed).
 - `resolve` also returns device-object pages, which have no direct-map address: `debug_rw` and `peek` refuse a mapping with a device object in its chain.

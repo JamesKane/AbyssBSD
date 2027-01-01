@@ -28,6 +28,7 @@
 
 extern crate alloc;
 
+mod display;
 mod engine;
 mod render;
 mod unit;
@@ -57,6 +58,9 @@ use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
 use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag};
 
+/// Of the device's memory resources, the display subsystem's.
+const DISPLAY_WINDOW: usize = 0;
+
 /// Of the device's memory resources, the one with the management unit and, further in, the
 /// graphics clock controller (01 §1).
 const UNIT_WINDOW: usize = 3;
@@ -75,6 +79,16 @@ const SMMU_ID2: usize = 0x28;
 const FAULT_LINES: [usize; 2] = [6, 7];
 /// The 3D core's interrupt.
 const CORE_LINE: usize = 3;
+/// The display subsystem's interrupt.
+const DISPLAY_LINE: usize = 0;
+/// How long frames are counted for to learn how long one lasts, in nanoseconds, and what a
+/// frame is taken to last where none is counted: a sixtieth of a second.
+const MEASURE_NS: u64 = 250_000_000;
+const ASSUMED_FRAME_NS: u64 = 16_666_667;
+/// How many interrupts of the display in a row may be for nothing the driver knows.
+const STRAY_INTERRUPTS: u64 = 64;
+/// The shortest frame believed, in nanoseconds: 500 a second.
+const SHORTEST_FRAME_NS: u64 = 2_000_000;
 /// Of its memory resources, the zap shader's memory, which the platform description adds
 /// after firmware's ten.
 const ZAP_WINDOW: usize = 10;
@@ -281,6 +295,13 @@ struct Device {
     domains: MmioGrant<Bytes>,
     core: MmioGrant<Bytes>,
     command_db: Option<MmioGrant<Bytes>>,
+    /// The display subsystem's registers, where firmware describes them.
+    display: Option<MmioGrant<Bytes>>,
+    /// The display pipeline taken over from firmware, while the card shows on it.
+    pipeline: SpinLock<Option<qcom_dpu::Pipeline>>,
+    /// Frames counted while one is timed: how many, and when the first and the last began;
+    /// and how many of the display's interrupts in a row were for nothing known.
+    frames: [AtomicU64; 4],
     /// The management unit's buffers, from its first start on.
     memory: SpinLock<Option<Arc<unit::Memory>>>,
     running: SpinLock<Option<Running>>,
@@ -876,6 +897,8 @@ fn worker(d: &Arc<Device>, s: &Sleepable) {
             return;
         }
         d.settle(s);
+        // The memory of scan-out buffers that have gone.
+        drm::gem::reclaim_runs(s);
         if watching && !woken {
             watch(d, s, &mut seen, &mut grants);
         } else if !watching {
@@ -998,6 +1021,47 @@ fn fault_thread(m: &Msm, line: usize, _: &Sleepable) {
     });
 }
 
+/// The display subsystem's interrupt, in its thread.
+fn display_thread(m: &Msm, _: usize, s: &Sleepable) {
+    let d = &m.dev;
+    let (Some(window), Some(p)) = (&d.display, *d.pipeline.lock()) else {
+        return;
+    };
+    let io = display::Regs(window);
+    let ev = p.interrupt(&io);
+    // An interrupt that is nothing the driver knows would come again at once, for ever: after
+    // a few in a row the display processor's are all turned off, and frames are timed.
+    if ev == qcom_dpu::Events::default() {
+        if d.frames[3].fetch_add(1, Ordering::AcqRel) == STRAY_INTERRUPTS {
+            p.quiet(&io);
+            d.log(format_args!(
+                "the display's interrupt came {STRAY_INTERRUPTS} times for nothing: its \
+                 interrupts are off"
+            ));
+        }
+        return;
+    }
+    d.frames[3].store(0, Ordering::Release);
+    // A DisplayPort controller's interrupts have no handler yet: one that raises any has
+    // them turned off, or the line would stay raised.
+    for n in 0..qcom_dpu::regs::DISPLAYPORT.len() {
+        if ev.others & (1 << (qcom_dpu::regs::MDSS_INTR_DISPLAYPORT_SHIFT as usize + n)) != 0 {
+            qcom_dpu::quiet_displayport(&io, n);
+            d.log(format_args!(
+                "DisplayPort controller {n} raised an interrupt: its interrupts are off"
+            ));
+        }
+    }
+    if ev.frame {
+        let now = sched::now_ns();
+        display::count_frame(d, now);
+        let render = m.render.lock().clone();
+        if let Some(display) = render.as_ref().and_then(|r| r.1.as_ref()) {
+            display.frame(s, now);
+        }
+    }
+}
+
 /// The 3D core's interrupt, in its thread. Its registers are read only while the core is
 /// started, which the lock held here keeps true for as long.
 fn core_thread(m: &Msm, _: usize, _: &Sleepable) {
@@ -1049,6 +1113,9 @@ pub struct Msm {
     lines: SpinLock<Vec<IrqLine>>,
     /// The core's, until it has its own.
     core_line: SpinLock<Option<IrqLine>>,
+    display_line: SpinLock<Option<IrqLine>>,
+    /// The card's driver side, for the display's interrupt.
+    render: SpinLock<Option<Arc<render::Render>>>,
     card: SpinLock<Option<Arc<drm::card::Card>>>,
     thread: SpinLock<Option<Arc<Thread>>>,
 }
@@ -1058,6 +1125,62 @@ impl core::fmt::Debug for Msm {
         f.debug_struct("Msm")
             .field("power", &*self.dev.power.lock())
             .finish_non_exhaustive()
+    }
+}
+
+impl Msm {
+    /// Takes over the display pipeline firmware left running, if there is one the driver can
+    /// go on with: reads it, turns its interrupts off but the frame's, and times a frame.
+    fn take_display(&self, cx: &mut StartCx<'_, Self>) -> Option<display::Display> {
+        let d = &self.dev;
+        let window = d.display.as_ref()?;
+        let io = display::Regs(window);
+        let pipeline = match qcom_dpu::adopt(&io) {
+            Ok(p) => p,
+            Err(e) => {
+                d.log(format_args!("no display: {e}"));
+                return None;
+            }
+        };
+        pipeline.quiet(&io);
+        *d.pipeline.lock() = Some(pipeline);
+        let line = self.display_line.lock().take();
+        let mut frame = None;
+        if let Some(line) = line
+            && cx.interrupt(line, None, Some(display_thread), 0).is_ok()
+        {
+            pipeline.frame_interrupt(&io, true);
+            let waited = WaitQueue::new();
+            bus::manager().wait_timeout(cx.sleepable(), &waited, &mut || false, MEASURE_NS);
+            pipeline.frame_interrupt(&io, false);
+            // Frames that come faster than any display's are an interrupt that does not
+            // clear: timed frames, then, and the interrupt left off.
+            frame = display::frame_ns(d).filter(|&ns| ns >= SHORTEST_FRAME_NS);
+            if frame.is_none() {
+                pipeline.quiet(&io);
+            }
+        }
+        let mode = display::mode_of(&pipeline.timing, frame.unwrap_or(ASSUMED_FRAME_NS));
+        d.log(format_args!(
+            "display: {}x{}, {} kHz ({}), pipe {} on interface {}",
+            mode.hdisplay,
+            mode.vdisplay,
+            mode.clock_khz,
+            match frame {
+                Some(ns) => format!("a frame lasts {ns} ns"),
+                None => "no frame interrupt: 60 Hz assumed".into(),
+            },
+            pipeline.pipe().name,
+            pipeline.interface,
+        ));
+        match display::Display::new(d, pipeline, mode, frame.is_some()) {
+            Ok(display) => Some(display),
+            Err(e) => {
+                d.log(format_args!("no display: {e:?}"));
+                *d.pipeline.lock() = None;
+                None
+            }
+        }
     }
 }
 
@@ -1103,6 +1226,8 @@ impl Driver for Msm {
         let command_db = cx
             .mmio_bytes_at(unit::COMMAND_DB.0, unit::COMMAND_DB.1)
             .ok();
+        // Firmware's display runs there; mapped, and read only when asked.
+        let display = cx.mmio_bytes_shared(DISPLAY_WINDOW).ok();
         // The SMMU's tables and the management unit's memory: below what the SMMU puts out,
         // and not cached by the CPU, as nothing that reads them looks in its caches.
         let tag = cx.dma_tag(DmaConstraints {
@@ -1113,6 +1238,7 @@ impl Driver for Msm {
         })?;
         let lines = alloc::vec![cx.irq(FAULT_LINES[0])?, cx.irq(FAULT_LINES[1])?];
         let core_line = cx.irq(CORE_LINE)?;
+        let display_line = cx.irq(DISPLAY_LINE).ok();
         // The zap shader is signed for a maker's boards: a board without a name for it, or
         // without the memory, starts its core without one, and the core says how that went.
         let zap_window = cx.mmio_bytes(ZAP_WINDOW).ok().map(engine::Window);
@@ -1132,6 +1258,9 @@ impl Driver for Msm {
                 domains,
                 core,
                 command_db,
+                display,
+                pipeline: SpinLock::new(None),
+                frames: [const { AtomicU64::new(0) }; 4],
                 memory: SpinLock::new(None),
                 running: SpinLock::new(None),
                 sequencer_set: AtomicBool::new(false),
@@ -1157,6 +1286,8 @@ impl Driver for Msm {
             }),
             lines: SpinLock::new(lines),
             core_line: SpinLock::new(Some(core_line)),
+            display_line: SpinLock::new(display_line),
+            render: SpinLock::new(None),
             card: SpinLock::new(None),
             thread: SpinLock::new(None),
         })
@@ -1177,13 +1308,24 @@ impl Driver for Msm {
             .spawn(move |s| worker(&d, s))
             .map_err(|_| AttachError::NoMemory)?;
         *self.thread.lock() = Some(thread);
-        // The render node. Nothing of the hardware is touched until a program asks.
-        match drm::register(Arc::new(render::Render(Arc::clone(&self.dev)))) {
+        // The card: a render node, and the display firmware left running, if the driver can
+        // go on with it. Nothing of the graphics processor is touched until a program asks.
+        let display = self.take_display(cx);
+        let shows = display.is_some();
+        let render = Arc::new(render::Render(Arc::clone(&self.dev), display));
+        match drm::register(Arc::clone(&render) as Arc<dyn drm::DrmDriver>) {
             Ok(card) => {
-                card.publish_bus_info(cx.sleepable(), "platform:msm", false);
+                card.publish_bus_info(cx.sleepable(), "platform:msm", shows);
                 *self.card.lock() = Some(card);
+                *self.render.lock() = Some(render);
+                // The screen is the one firmware's framebuffer card stands for: that card
+                // goes (docs/graphics/overview.md §7.5).
+                if shows && drm::retire_firmware_cards(cx.sleepable()) > 0 {
+                    self.dev
+                        .log(format_args!("took over from the firmware framebuffer card"));
+                }
             }
-            Err(e) => self.dev.log(format_args!("no render node: {e:?}")),
+            Err(e) => self.dev.log(format_args!("no card: {e:?}")),
         }
         let unit = self.dev.unit;
         let smmu_dev = Arc::clone(&self.dev);
@@ -1268,6 +1410,7 @@ impl Driver for Msm {
                 }),
             );
             let render_status = Arc::clone(&smmu_dev);
+        let shows = Arc::clone(&smmu_dev);
             let (core_show, core_set, core_status) = (
                 Arc::clone(&smmu_dev),
                 Arc::clone(&smmu_dev),
@@ -1331,6 +1474,16 @@ impl Driver for Msm {
             let _ = t.add_value(
                 node,
                 sysctl::Number::Auto,
+                "display",
+                "The display pipeline firmware left running, and its registers",
+                sysctl::Value::Str(Box::new(move |out| match &shows.display {
+                    Some(window) => out.push_str(&display::describe(&display::Regs(window))),
+                    None => out.push_str("no registers"),
+                })),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
                 "gmu_status",
                 "How the management unit's last start or stop went",
                 sysctl::Value::Str(Box::new(move |out| {
@@ -1362,6 +1515,19 @@ impl Driver for Msm {
         if let Some(card) = card {
             card.unregister(cx.sleepable());
         }
+        // The display goes on as firmware left it, reading firmware's framebuffer, with its
+        // interrupts off.
+        let render = self.render.lock().take();
+        if let Some(display) = render.as_ref().and_then(|r| r.1.as_ref())
+            && !display.release()
+        {
+            cx.still_running("the display did not let go of a program's buffer");
+        }
+        let pipeline = self.dev.pipeline.lock().take();
+        if let (Some(p), Some(window)) = (pipeline, &self.dev.display) {
+            p.quiet(&display::Regs(window));
+        }
+        drop(render);
         self.dev.exit.store(true, Ordering::Release);
         self.dev.queue.wake_all();
         let thread = self.thread.lock().take();
@@ -1371,6 +1537,7 @@ impl Driver for Msm {
         // Nothing more runs: what is in the ring fails, and the files' tables go with the
         // device's state.
         self.dev.abandon();
+        drm::gem::reclaim_runs(cx.sleepable());
         // As firmware left it, for whatever starts next: the unit, the SMMU and the power, in
         // that order.
         let _ = self.dev.set_power(false);

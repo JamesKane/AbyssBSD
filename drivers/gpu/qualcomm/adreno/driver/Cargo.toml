@@ -14,8 +14,11 @@ acpi = { path = "../../../../../sys/acpi" }
 adreno = { path = "../hw" }
 bus = { path = "../../../../../sys/bus" }
 drm = { path = "../../../../../sys/drm" }
+drm-fourcc = { path = "../../../common/drm-fourcc" }
+kms-check = { path = "../../../common/kms-check" }
 hal = { path = "../../../../../arch/hal" }
 devtree = { path = "../../../../../lib/firmware/devtree" }
+qcom-dpu = { path = "../../dpu/hw" }
 qcom-cmddb = { path = "../../../../../platform/qualcomm/cmddb" }
 qcom-scm = { path = "../../../../../platform/qualcomm/scm" }
 pt = { path = "../../../../../lib/cpu/pt" }

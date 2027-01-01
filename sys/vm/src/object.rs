@@ -2456,6 +2456,23 @@ impl Object {
         Arc::new(o)
     }
 
+    /// [`Self::device_at`], for memory that `keep` owns: it lives until the last mapping has
+    /// gone.
+    #[must_use]
+    pub fn device_at_kept(
+        ops: &'static dyn PageOps,
+        base: Pfn,
+        first: PageIndex,
+        pages: PageIndex,
+        attr: MemAttr,
+        keep: Arc<dyn core::any::Any + Send + Sync>,
+    ) -> Arc<Self> {
+        let o = Self::device_at(ops, base, first, pages, attr);
+        let mut o = Arc::into_inner(o).unwrap_or_else(|| unreachable!("a new object"));
+        o.keep = Some(keep);
+        Arc::new(o)
+    }
+
     /// Whether its pages are a device's or not write-back: they are no other
     /// object's to take.
     fn is_typed(&self) -> bool {
