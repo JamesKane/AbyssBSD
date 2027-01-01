@@ -45,6 +45,16 @@ pub const GX_FOLLOWER: &str = "mx.lvl";
 pub const CX_RAIL: &str = "cx.lvl";
 pub const CX_FOLLOWER: &str = "mx.lvl";
 
+/// The rails' levels and the bus resources' addresses as the Command DB of the Radxa Dragon
+/// Q8B gives them (02 §7.1), for a machine whose Command DB cannot be read.
+pub const Q8B_GFX: [u16; 9] = [0, 64, 128, 192, 224, 256, 320, 384, 416];
+pub const Q8B_CX: [u16; 9] = [0, 16, 64, 128, 192, 256, 384, 416, 480];
+pub const Q8B_MX: [u16; 10] = [0, 16, 128, 192, 224, 256, 320, 384, 416, 480];
+pub const Q8B_BUS: crate::hfi::BusResources = crate::hfi::BusResources {
+    memory: [0x0005_0004, 0x0005_0000, 0x0005_00AC],
+    config: 0x0005_003C,
+};
+
 /// Why a table of votes cannot be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

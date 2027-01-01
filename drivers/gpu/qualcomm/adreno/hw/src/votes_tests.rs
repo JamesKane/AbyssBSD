@@ -4,9 +4,9 @@
 use crate::hfi::Level;
 use crate::votes::{Error, SC8280XP_CX, SC8280XP_GX, levels, vote};
 
-const GFX: [u16; 9] = [0, 64, 128, 192, 224, 256, 320, 384, 416];
-const CX: [u16; 9] = [0, 16, 64, 128, 192, 256, 384, 416, 480];
-const MX: [u16; 10] = [0, 16, 128, 192, 224, 256, 320, 384, 416, 480];
+const GFX: [u16; 9] = crate::votes::Q8B_GFX;
+const CX: [u16; 9] = crate::votes::Q8B_CX;
+const MX: [u16; 10] = crate::votes::Q8B_MX;
 
 #[test]
 fn the_cores_votes_on_the_board() {

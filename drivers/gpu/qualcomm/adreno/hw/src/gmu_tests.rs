@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::vec::Vec;
 
-use crate::gmu::{self, Buffers, Error, Hold, Io, Reg, Start};
+use crate::gmu::{self, Buffers, Core, Error, Hold, Io, Reg, Start};
 use crate::gmu_fw::Buffer;
 use crate::hfi::{self, BusResources, Header, Level, Shared};
 
@@ -408,7 +408,7 @@ fn a_stop_has_the_unit_slumber_and_the_sequencer_sleep() {
     let f = image(0x2001_0004);
     let (mut messages, _) = gmu::start(&m, &m, &m, &params(&f)).unwrap();
     let before = m.writes().len();
-    gmu::stop(&m, &m, &mut messages).unwrap();
+    gmu::stop(&m, &m, &mut messages, Core::Started).unwrap();
     assert_eq!(m.0.borrow().taken.last(), Some(&33));
     let w = m.writes()[before..].to_vec();
     assert_eq!(
@@ -443,7 +443,7 @@ fn a_stop_has_the_unit_slumber_and_the_sequencer_sleep() {
     m.set(|s| {
         s.regs.insert(U(0x1_43B0), 0xF);
     });
-    gmu::stop(&m, &m, &mut gmu::Messages::default()).unwrap();
+    gmu::stop(&m, &m, &mut gmu::Messages::default(), Core::Started).unwrap();
     assert!(!m.writes().iter().any(|&(r, _)| matches!(r, Reg::Core(_))));
 
     // One that does not answer is reported, for the forced way.
@@ -451,11 +451,11 @@ fn a_stop_has_the_unit_slumber_and_the_sequencer_sleep() {
     let (mut messages, _) = gmu::start(&m, &m, &m, &params(&f)).unwrap();
     m.set(|s| s.silent = Some(33));
     assert_eq!(
-        gmu::stop(&m, &m, &mut messages),
+        gmu::stop(&m, &m, &mut messages, Core::Started),
         Err(Error::Timeout("an answer"))
     );
     let before = m.writes().len();
-    gmu::force_off(&m, &m, true);
+    gmu::force_off(&m, &m, Core::Hung);
     let w = m.writes()[before..].to_vec();
     assert_eq!(w[0], (U(0x1_430C), 0));
     let reset = w.iter().position(|&x| x == (U(0x1_4000), 1)).unwrap();
@@ -470,6 +470,18 @@ fn a_stop_has_the_unit_slumber_and_the_sequencer_sleep() {
             (Reg::Core(0x10C), 1),
         ]
     );
+}
+
+#[test]
+fn a_core_never_started_is_not_touched() {
+    let m = Model::new();
+    let f = image(0x2001_0004);
+    let (mut messages, _) = gmu::start(&m, &m, &m, &params(&f)).unwrap();
+    gmu::stop(&m, &m, &mut messages, Core::Untouched).unwrap();
+    assert_eq!(m.0.borrow().taken.last(), Some(&33));
+    gmu::force_off(&m, &m, Core::Untouched);
+    assert_eq!(m.writes().last(), Some(&(U(0x1_4000), 1)));
+    assert!(!m.writes().iter().any(|&(r, _)| matches!(r, Reg::Core(_))));
 }
 
 #[test]

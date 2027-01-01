@@ -9,4 +9,5 @@ module::module!(
     name: "msm",
     version: 1,
     drivers: [adreno_driver::DRIVER],
+    depends: ["drmn"],
 );

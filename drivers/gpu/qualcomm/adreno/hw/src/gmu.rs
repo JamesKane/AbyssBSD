@@ -508,12 +508,27 @@ fn quiet(io: &dyn Io, m: &impl Shared) {
     io.write(TO_HOST_MASK, u32::MAX);
 }
 
+/// What the host did with the core since the unit's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Core {
+    /// Nothing: none of its registers is touched, as it may be without power.
+    Untouched,
+    Started,
+    /// Started, and it stopped answering.
+    Hung,
+}
+
 /// Stops a unit that answers (02 §4.3). The always-on domain and its clocks stay on.
 ///
 /// # Errors
 ///
 /// [`Error`] if it did not go along; [`force_off`] is then the way.
-pub fn stop(io: &dyn Io, m: &impl Shared, messages: &mut Messages) -> Result<(), Error> {
+pub fn stop(
+    io: &dyn Io,
+    m: &impl Shared,
+    messages: &mut Messages,
+    core: Core,
+) -> Result<(), Error> {
     let state = io.read(POWER_STATE);
     if state == u32::MAX {
         return Err(Error::Absent);
@@ -522,7 +537,9 @@ pub fn stop(io: &dyn Io, m: &impl Shared, messages: &mut Messages) -> Result<(),
         poll(io, POWER_STATE, ANSWER_US, "the unit to be active", |v| {
             v == POWER_STATE_ACTIVE
         })?;
-        halt_core_bus(io, false)?;
+        if core != Core::Untouched {
+            halt_core_bus(io, core == Core::Hung)?;
+        }
         io.write(POWER_COUNTER_ENABLE, 0);
         messages.exchange(io, m, hfi::prepare_slumber)?;
         io.write(FENCE_CTRL, 0);
@@ -537,7 +554,7 @@ pub fn stop(io: &dyn Io, m: &impl Shared, messages: &mut Messages) -> Result<(),
 
 /// Takes a unit that is hung, or did not go along with [`stop`], out of the way (02 §4.4): its
 /// processor is held in reset and the core reset with it. Waits that run out are passed over.
-pub fn force_off(io: &dyn Io, m: &impl Shared, core_hung: bool) {
+pub fn force_off(io: &dyn Io, m: &impl Shared, core: Core) {
     io.write(KEEPALIVE, 0);
     quiet(io, m);
     for (i, at) in COMMAND_SETS.into_iter().enumerate() {
@@ -550,7 +567,10 @@ pub fn force_off(io: &dyn Io, m: &impl Shared, core_hung: bool) {
     io.write(FENCE_CTRL, 0);
     io.barrier();
     io.write(SYSRESET, 1);
-    let _ = halt_core_bus(io, core_hung);
+    if core == Core::Untouched {
+        return;
+    }
+    let _ = halt_core_bus(io, core == Core::Hung);
     io.write(CORE_RESET, 1);
     let _ = io.read(CORE_RESET);
     io.delay_us(1);

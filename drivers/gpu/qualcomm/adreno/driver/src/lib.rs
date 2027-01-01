@@ -4,8 +4,10 @@
 //!
 //! Firmware leaves the whole of it without power. So far the driver can bring up the domain
 //! that holds the management unit, the graphics clock controller and the graphics SMMU
-//! (`dev.msm.N.power`), and program that SMMU for the core and the management unit, with tables
-//! that map nothing yet (`dev.msm.N.smmu`). It does each only when its sysctl is written, never
+//! (`dev.msm.N.power`), program that SMMU for the core and the management unit
+//! (`dev.msm.N.smmu`), and start the management unit from its firmware and ask it for the
+//! core's highest level (`dev.msm.N.gmu`, which does the other two as well;
+//! `dev.msm.N.gmu_status` says how it went). It does each only when its sysctl is written, never
 //! at attach: a wrong access to this hardware resets the machine, and a driver that did that at
 //! attach would keep an installed kernel from starting.
 //!
@@ -15,7 +17,7 @@
 //! to the device by the platform description.
 //!
 //! Behavior reference: the clean-room specification in
-//! `~/Projects/OS/chinese-wall/specs/adreno-a690` (chapter 01); Arm IHI 0062 for where an SMMU's
+//! `~/Projects/OS/chinese-wall/specs/adreno-a690` (chapters 01 and 02); Arm IHI 0062 for where an SMMU's
 //! context banks are. FreeBSD has no driver.
 
 #![no_std]
@@ -23,16 +25,19 @@
 
 extern crate alloc;
 
+mod unit;
+
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use adreno::power::{self, GLOBAL_WINDOWS, Io, Reg};
 use adreno::smmu;
+use adreno::{gmu, gmu_fw, hfi};
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, IrqLine, MmioGrant, StartCx, StopCx,
     StopReason,
@@ -40,9 +45,9 @@ use bus::{
 use devtree::ids::AcpiId;
 use pt::indirect::Tables;
 use regs::Bytes;
-use sched::Sleepable;
+use sched::{Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
-use vm::dma::{DmaCoherent, DmaConstraints, DmaTag};
+use vm::dma::{Coherency, DmaCoherent, DmaConstraints, DmaTag};
 
 /// Of the device's memory resources, the one with the management unit and, further in, the
 /// graphics clock controller (01 §1).
@@ -60,6 +65,19 @@ const SMMU_ID2: usize = 0x28;
 /// Of the device's interrupts, the SMMU's fault interrupts for the core's bank and the
 /// management unit's: those the platform description adds after firmware's six.
 const FAULT_LINES: [usize; 2] = [6, 7];
+
+/// Of the device's memory resources: the core, the domain controller's part for it, and the
+/// block that sequences the management unit's power requests.
+const CORE_WINDOW: usize = 2;
+const DOMAINS_WINDOW: usize = 4;
+const SEQUENCER_WINDOW: usize = 7;
+
+/// The core's level asked for once the unit runs: the highest, 690 MHz. There is no governor.
+const LEVEL: u32 = 8;
+
+/// What the worker is asked.
+const ASK_NOTHING: u32 = 0;
+const ASK_START: u32 = 1;
 
 /// The registers the power sequence uses.
 struct Clocks {
@@ -195,8 +213,15 @@ impl PageTables {
 struct Translating {
     unit: smmu::Unit,
     /// The management unit's table, and the core's upper one: held while the unit walks them.
-    /// Their mappings come with the management unit's start.
     tables: [PageTables; 2],
+    /// The management unit's buffers are in its table.
+    unit_mapped: bool,
+}
+
+/// A management unit that runs.
+struct Running {
+    messages: gmu::Messages,
+    version: gmu_fw::Version,
 }
 
 /// Whether the always-on domain has power, as far as the driver made it so.
@@ -222,6 +247,21 @@ struct Device {
     changing: AtomicBool,
     /// What was read once the domain was on.
     found: SpinLock<String>,
+    sequencer: MmioGrant<Bytes>,
+    domains: MmioGrant<Bytes>,
+    core: MmioGrant<Bytes>,
+    command_db: Option<MmioGrant<Bytes>>,
+    /// The management unit's buffers, from its first start on.
+    memory: SpinLock<Option<Arc<unit::Memory>>>,
+    running: SpinLock<Option<Running>>,
+    /// The sequencer has its one-time programming; lost with the domain's power.
+    sequencer_set: AtomicBool,
+    /// How the unit's last start or stop went.
+    status: SpinLock<String>,
+    /// What the worker is to do, and what wakes it.
+    ask: AtomicU32,
+    queue: WaitQueue,
+    exit: AtomicBool,
 }
 
 impl Device {
@@ -234,13 +274,21 @@ impl Device {
         if self.changing.swap(true, Ordering::Acquire) {
             return Err(Errno::EBUSY);
         }
+        let r = self.power_held(on);
+        self.changing.store(false, Ordering::Release);
+        r
+    }
+
+    /// [`Device::set_power`], with `changing` held.
+    fn power_held(&self, on: bool) -> Result<(), Errno> {
         let now = *self.power.lock();
-        let r = match (now, on) {
+        match (now, on) {
             (Power::On, true) | (Power::Off | Power::Failed(_), false) => Ok(()),
             (Power::On, false) => {
                 // The SMMU loses what it was told with the domain's power.
                 let _ = self.set_smmu(false);
                 power::down(&self.clocks);
+                self.sequencer_set.store(false, Ordering::Release);
                 *self.power.lock() = Power::Off;
                 self.log(format_args!("always-on domain off"));
                 Ok(())
@@ -257,9 +305,7 @@ impl Device {
                     Err(Errno::EIO)
                 }
             },
-        };
-        self.changing.store(false, Ordering::Release);
-        r
+        }
     }
 
     /// Reads what tells that the domain is on and what the SMMU is. The domain must be on.
@@ -290,6 +336,8 @@ impl Device {
         }
         let io = &self.smmu;
         if !on {
+            // The management unit reaches its memory through it.
+            self.stop_unit();
             // Out of use before its tables go.
             let Some(was) = self.translating.lock().take() else {
                 return Ok(());
@@ -339,6 +387,7 @@ impl Device {
         *self.translating.lock() = Some(Translating {
             unit,
             tables: [for_unit, kernel],
+            unit_mapped: false,
         });
         // The handlers are installed, and find the unit above.
         smmu::report_faults(io, &unit, smmu::CORE_BANK);
@@ -358,6 +407,196 @@ impl Device {
         let r = self.set_smmu(on);
         self.changing.store(false, Ordering::Release);
         r
+    }
+}
+
+impl Device {
+    fn unit_regs(&self) -> unit::Regs<'_> {
+        unit::Regs {
+            window: &self.clocks.unit,
+            sequencer: &self.sequencer,
+            domains: &self.domains,
+            core: &self.core,
+        }
+    }
+
+    /// Puts the unit's buffers in its table, once per programming of the SMMU.
+    fn map_unit(&self, memory: &unit::Memory) -> Result<(), &'static str> {
+        // Out of the lock while it changes: mapping allocates. Nothing faults meanwhile, as
+        // the unit does not run.
+        let Some(mut t) = self.translating.lock().take() else {
+            return Err("the SMMU does not translate");
+        };
+        let mut r = Ok(());
+        if !t.unit_mapped {
+            let table = &mut t.tables[0];
+            let mut mem = TableMem {
+                tag: &self.tag,
+                pages: &mut table.pages,
+            };
+            for (at, pa, len, privileged) in memory.mappings() {
+                let page = smmu::page(smmu::Map {
+                    privileged,
+                    read_only: false,
+                    cached: false,
+                });
+                let (at, len) = (u64::from(at), u64::from(len).next_multiple_of(0x1000));
+                if pt::indirect::map(&mut mem, table.root, smmu::VA_BITS, at, pa, len, page)
+                    .is_err()
+                {
+                    r = Err("the unit's buffers could not be mapped");
+                    break;
+                }
+            }
+            t.unit_mapped = r.is_ok();
+        }
+        *self.translating.lock() = Some(t);
+        r
+    }
+
+    /// Starts the management unit, with everything it needs first. Called with `changing`
+    /// held, from the worker.
+    fn start_unit(&self, s: &Sleepable) -> Result<String, String> {
+        if let Some(r) = self.running.lock().as_ref() {
+            return Ok(format!("running already, firmware {:#x}", r.version.0));
+        }
+        self.power_held(true)
+            .map_err(|e| format!("no power: {e:?}"))?;
+        self.set_smmu(true).map_err(|e| format!("no SMMU: {e:?}"))?;
+        let image = drm::read_firmware(s, gmu_fw::NAME)
+            .map_err(|e| format!("no firmware {}: {e:?}", gmu_fw::NAME))?;
+        let memory = match self.memory.lock().clone() {
+            Some(m) => m,
+            None => {
+                let m = Arc::new(
+                    unit::Memory::new(&self.tag).ok_or("no memory for the unit's buffers")?,
+                );
+                *self.memory.lock() = Some(Arc::clone(&m));
+                m
+            }
+        };
+        if let Err(e) = self.map_unit(&memory) {
+            // A table half filled is not filled again: a new one next time.
+            let _ = self.set_smmu(false);
+            return Err(e.into());
+        }
+        let told = unit::told(self.command_db.as_ref()).ok_or("no levels for the unit")?;
+        let io = self.unit_regs();
+        if !self.sequencer_set.load(Ordering::Acquire) {
+            gmu::setup(&io).map_err(|e| format!("sequencer setup: {e:?}"))?;
+            self.sequencer_set.store(true, Ordering::Release);
+        }
+        memory.clear_queues();
+        let queues = unit::Queues(&memory.queues);
+        hfi::init(&queues, unit::QUEUES_AT);
+        let start = gmu::Start {
+            image: &image,
+            queues_at: unit::QUEUES_AT,
+            log_at: unit::LOG_AT,
+            core_levels: &told.core,
+            unit_levels: &told.unit,
+            bus: told.bus,
+        };
+        let (mut messages, version) = gmu::start(&io, &*memory, &queues, &start).map_err(|e| {
+            let mut head = [0u8; 48];
+            memory.log_head(&mut head);
+            format!(
+                "start failed: {e:?}; alarms {:#x}, log {head:02x?}",
+                gmu::take_alarms(&io)
+            )
+        })?;
+        // The unit's interrupts stay masked: what they would report is read with the status.
+        let level = gmu::set_level(&io, &queues, &mut messages, LEVEL);
+        let text = format!(
+            "running, firmware {}.{}.{} ({:#x}), levels from {}, level {LEVEL}: {level:?}; {} \
+             reports, {} stale answers",
+            version.major(),
+            version.minor(),
+            version.step(),
+            version.0,
+            told.from,
+            messages.faults,
+            messages.stale,
+        );
+        *self.running.lock() = Some(Running { messages, version });
+        Ok(text)
+    }
+
+    /// Stops the management unit if it runs, by force if it does not go along. Called with
+    /// `changing` held.
+    fn stop_unit(&self) {
+        let Some(mut was) = self.running.lock().take() else {
+            return;
+        };
+        let Some(memory) = self.memory.lock().clone() else {
+            return;
+        };
+        let (io, queues) = (self.unit_regs(), unit::Queues(&memory.queues));
+        // The core was never started: the driver cannot yet.
+        let how = match gmu::stop(&io, &queues, &mut was.messages, gmu::Core::Untouched) {
+            Ok(()) => "stopped".into(),
+            Err(e) => {
+                gmu::force_off(&io, &queues, gmu::Core::Untouched);
+                format!("forced off after {e:?}")
+            }
+        };
+        self.log(format_args!("management unit {how}"));
+        *self.status.lock() = how;
+    }
+
+    /// The unit's state for `gmu_status`: how its last change went, and, while it runs, what
+    /// its masked interrupts would have reported.
+    fn unit_status(&self) -> String {
+        let mut text = self.status.lock().clone();
+        if self.changing.swap(true, Ordering::Acquire) {
+            return text;
+        }
+        if self.running.lock().is_some() && *self.power.lock() == Power::On {
+            let io = self.unit_regs();
+            let (alarms, events) = (gmu::take_alarms(&io), gmu::take_events(&io));
+            text.push_str(&format!(
+                "; alarms {alarms:#x}{}, events {events:#x}{}",
+                if alarms & gmu::AO_WATCHDOG != 0 {
+                    " (watchdog: dead)"
+                } else {
+                    ""
+                },
+                if events & gmu::TO_HOST_FAULT != 0 {
+                    " (fault: dead)"
+                } else {
+                    ""
+                },
+            ));
+        }
+        self.changing.store(false, Ordering::Release);
+        text
+    }
+}
+
+/// The driver's thread: it does what needs a thread that may sleep, the unit's start, which
+/// reads a file.
+fn worker(d: &Arc<Device>, s: &Sleepable) {
+    loop {
+        let mut wake =
+            || d.ask.load(Ordering::Acquire) != ASK_NOTHING || d.exit.load(Ordering::Acquire);
+        bus::manager().wait_timeout(s, &d.queue, &mut wake, u64::MAX / 2);
+        if d.exit.load(Ordering::Acquire) {
+            return;
+        }
+        if d.ask.swap(ASK_NOTHING, Ordering::AcqRel) != ASK_START {
+            continue;
+        }
+        if d.changing.swap(true, Ordering::Acquire) {
+            *d.status.lock() = "not started: another change was under way".into();
+            continue;
+        }
+        let text = match d.start_unit(s) {
+            Ok(t) => t,
+            Err(t) => t,
+        };
+        d.changing.store(false, Ordering::Release);
+        d.log(format_args!("management unit: {text}"));
+        *d.status.lock() = text;
     }
 }
 
@@ -395,6 +634,7 @@ pub struct Msm {
     dev: Arc<Device>,
     /// The fault interrupts, until they have their handlers.
     lines: SpinLock<Vec<IrqLine>>,
+    thread: SpinLock<Option<Arc<Thread>>>,
 }
 
 impl core::fmt::Debug for Msm {
@@ -425,10 +665,22 @@ impl Driver for Msm {
             cx.mmio_bytes_at(u64::from(b.0), u64::from(b.1))?,
         ];
         let smmu = Smmu(cx.mmio_bytes_at(smmu::BASE, SMMU_LEN)?);
-        // The SMMU's tables: below what it puts out.
+        let (core, domains, sequencer) = (
+            cx.mmio_bytes(CORE_WINDOW)?,
+            cx.mmio_bytes(DOMAINS_WINDOW)?,
+            cx.mmio_bytes(SEQUENCER_WINDOW)?,
+        );
+        // Firmware's table of power resources, where it may be mapped; there are the board's
+        // values otherwise.
+        let command_db = cx
+            .mmio_bytes_at(unit::COMMAND_DB.0, unit::COMMAND_DB.1)
+            .ok();
+        // The SMMU's tables and the management unit's memory: below what the SMMU puts out,
+        // and not cached by the CPU, as nothing that reads them looks in its caches.
         let tag = cx.dma_tag(DmaConstraints {
             addr_bits: 36,
             align: 0x1000,
+            coherency: Coherency::NonCoherent,
             ..DmaConstraints::UNLIMITED
         })?;
         let lines = alloc::vec![cx.irq(FAULT_LINES[0])?, cx.irq(FAULT_LINES[1])?];
@@ -443,8 +695,20 @@ impl Driver for Msm {
                 power: SpinLock::new(Power::Off),
                 changing: AtomicBool::new(false),
                 found: SpinLock::new(String::new()),
+                sequencer,
+                domains,
+                core,
+                command_db,
+                memory: SpinLock::new(None),
+                running: SpinLock::new(None),
+                sequencer_set: AtomicBool::new(false),
+                status: SpinLock::new("not started".into()),
+                ask: AtomicU32::new(ASK_NOTHING),
+                queue: WaitQueue::new(),
+                exit: AtomicBool::new(false),
             }),
             lines: SpinLock::new(lines),
+            thread: SpinLock::new(None),
         })
     }
 
@@ -453,6 +717,12 @@ impl Driver for Msm {
         for (bank, line) in lines.into_iter().enumerate() {
             cx.interrupt(line, None, Some(fault_thread), bank)?;
         }
+        let d = Arc::clone(&self.dev);
+        let thread = sched::Builder::new("msm")
+            .priority(sched::Priority::KERNEL)
+            .spawn(move |s| worker(&d, s))
+            .map_err(|_| AttachError::NoMemory)?;
+        *self.thread.lock() = Some(thread);
         let unit = self.dev.unit;
         let smmu_dev = Arc::clone(&self.dev);
         let (show, set, found) = (
@@ -499,6 +769,48 @@ impl Driver for Msm {
                     _ => Err(Errno::EINVAL),
                 }),
             );
+            let (unit_show, unit_set, unit_status) = (
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+                Arc::clone(&smmu_dev),
+            );
+            let _ = t.add_writable(
+                node,
+                sysctl::Number::Auto,
+                "gmu",
+                "Whether the management unit runs (write 1 to start it, with the domain's power \
+                 and the SMMU if they are off; 0 to stop it); gmu_status says how a start went",
+                0,
+                sysctl::Value::Int(Box::new(move || {
+                    i32::from(unit_show.running.lock().is_some())
+                })),
+                sysctl::int_writer(move |v| match v {
+                    0 => {
+                        if unit_set.changing.swap(true, Ordering::Acquire) {
+                            return Err(Errno::EBUSY);
+                        }
+                        unit_set.stop_unit();
+                        unit_set.changing.store(false, Ordering::Release);
+                        Ok(())
+                    }
+                    1 => {
+                        *unit_set.status.lock() = "starting".into();
+                        unit_set.ask.store(ASK_START, Ordering::Release);
+                        unit_set.queue.wake_all();
+                        Ok(())
+                    }
+                    _ => Err(Errno::EINVAL),
+                }),
+            );
+            let _ = t.add_value(
+                node,
+                sysctl::Number::Auto,
+                "gmu_status",
+                "How the management unit's last start or stop went",
+                sysctl::Value::Str(Box::new(move |out| {
+                    out.push_str(&unit_status.unit_status())
+                })),
+            );
             let _ = t.add_value(
                 node,
                 sysctl::Number::Auto,
@@ -517,8 +829,16 @@ impl Driver for Msm {
         Ok(())
     }
 
-    fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
-        // As firmware left it, for whatever starts next. A change under way has the registers.
+    fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
+        // The thread first: a start under way finishes before what it uses goes.
+        self.dev.exit.store(true, Ordering::Release);
+        self.dev.queue.wake_all();
+        let thread = self.thread.lock().take();
+        if let Some(t) = thread {
+            t.join(cx.sleepable());
+        }
+        // As firmware left it, for whatever starts next: the unit, the SMMU and the power, in
+        // that order.
         let _ = self.dev.set_power(false);
     }
 }

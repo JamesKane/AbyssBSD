@@ -515,6 +515,9 @@ opt-level = 2
 [profile.dev.package.adreno]
 opt-level = 2
 
+[profile.dev.package.qcom-cmddb]
+opt-level = 2
+
 [profile.dev.package.module-fusefs]
 opt-level = 2
 
