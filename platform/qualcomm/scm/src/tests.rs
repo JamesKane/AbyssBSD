@@ -246,7 +246,9 @@ fn the_video_codecs_protected_addresses() {
         all: (0, 0x2580_0000),
         not_pictures: (0x0100_0000, 0x2480_0000),
     };
-    assert_eq!(protect_video(&f, p), Ok(0));
+    assert_eq!(protect_video(&f, p), Ok(()));
+    // Its own status counts.
+    assert!(protect_video(&Fake::new(&[result(1)]), p).is_err());
     let asked = f.asked.borrow();
     assert_eq!(
         asked[0][..6],

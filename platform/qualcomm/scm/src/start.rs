@@ -119,12 +119,11 @@ pub struct VideoProtection {
 }
 
 /// Tells the secure world which of the video codec's bus addresses are for protected content,
-/// once its processor was started: four values. Returns the call's own answer, of which the
-/// specification says nothing.
+/// after each start of its processor: four values.
 ///
 /// # Errors
-/// The firmware's status.
-pub fn protect_video(m: &dyn Monitor, p: VideoProtection) -> Result<u64, Error> {
+/// The firmware's status, or the call's own.
+pub fn protect_video(m: &dyn Monitor, p: VideoProtection) -> Result<(), Error> {
     let v = |x: u32| Arg::Value(u64::from(x));
     let args = [
         v(p.all.0),
@@ -132,5 +131,5 @@ pub fn protect_video(m: &dyn Monitor, p: VideoProtection) -> Result<u64, Error> 
         v(p.not_pictures.0),
         v(p.not_pictures.1),
     ];
-    call(m, Call::ProtectVideo, &args).map(|[own, ..]| own)
+    call_checked(m, Call::ProtectVideo, &args)
 }

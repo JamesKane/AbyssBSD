@@ -39,6 +39,11 @@ const FIRMWARE_WINDOW: usize = 11;
 /// looked at meanwhile, in microseconds.
 const ANSWER_US: u64 = 1_000_000;
 const ANSWER_STEP_US: u64 = 1000;
+/// The boundary the queues start on: the size the firmware is told they have.
+const QUEUE_ALIGN: u64 = 0x40_0000;
+/// The bandwidth voted for the codec's traffic to memory while its firmware only idles, in
+/// kB/s (Iris specification 01 §2).
+const BANDWIDTH_KBPS: u64 = 1000;
 
 /// The memory shared with the firmware, as the codec reaches it through the main SMMU.
 struct Shared {
@@ -92,11 +97,16 @@ pub(crate) struct Video {
     node: DeviceId,
     /// Memory for the device by physical address: what the codec's is derived from.
     tag: DmaTag,
+    /// The same, for the queues.
+    queue_tag: DmaTag,
     /// The memory shared with the firmware, from the first stage that needs it on. It stays:
     /// a firmware that was started may write it at any time.
     shared: SpinLock<Option<Arc<Shared>>>,
     /// Where the secure world loads the firmware, until it has.
     firmware: SpinLock<Option<engine::Window>>,
+    /// Whether the firmware was started since the machine was. It is then loaded for good,
+    /// and starting it a second time needs a handshake this driver does not make.
+    started: AtomicBool,
 }
 
 impl Video {
@@ -124,10 +134,20 @@ impl Video {
                 ..DmaConstraints::UNLIMITED
             })
             .map_err(|_| "no memory can be had for it")?;
+        // The queues start on a boundary of the size the firmware is told they have.
+        let queue_tag = cx
+            .dma_tag_pass_through(DmaConstraints {
+                addr_bits: 32,
+                align: QUEUE_ALIGN,
+                ..DmaConstraints::UNLIMITED
+            })
+            .map_err(|_| "no memory can be had for it")?;
         Ok(Self {
             node: cx.node(),
             tag,
+            queue_tag,
             shared: SpinLock::new(None),
+            started: AtomicBool::new(false),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
             global,
@@ -153,6 +173,9 @@ impl Video {
         let (state, text) = match (now, on) {
             (State::On | State::Running, true) => return "on already".into(),
             (State::Off, false) => return "off already".into(),
+            (State::Running, false) => {
+                return "its firmware is loaded: it stays on until the machine restarts".into();
+            }
             (_, true) => self.up(s),
             (_, false) => match self.down(now) {
                 Ok(()) => (State::Off, "off".into()),
@@ -168,13 +191,14 @@ impl Video {
         text
     }
 
-    /// A codec whose firmware was started is quieted first.
+    /// Switches the codec off. One whose firmware the secure world has loaded is left as it
+    /// is: the Radxa Dragon Q8B resets when its power is taken without the secure world's
+    /// shutdown call first, which this driver does not make.
     fn down(&self, now: State) -> Result<(), power::Stuck> {
-        if now == State::Running {
-            boot::stop(self)
-        } else {
-            power::down(self)
+        if now == State::Running || self.started.load(Ordering::Acquire) {
+            return Ok(());
         }
+        power::down(self)
     }
 
     /// The memory shared with the firmware, made the first time: the codec's two streams are
@@ -190,11 +214,14 @@ impl Video {
         let Some(Context::Translated(domain)) = context else {
             return Err("no SMMU is described for its streams".into());
         };
-        let tag = self.tag.through(domain);
+        let tag = self.tag.through(domain.clone());
         if tag.backend() != Backend::Iommu {
             return Err("its memory would not go through the SMMU".into());
         }
-        let queues = tag.coherent::<u32>(hfi::BYTES / 4);
+        let queues = self
+            .queue_tag
+            .through(domain.clone())
+            .coherent::<u32>(hfi::BYTES / 4);
         let failure = tag.coherent::<u8>(hfi::FAILURE_BYTES);
         let (Ok(queues), Ok(failure)) = (queues, failure) else {
             return Err("no memory for its queues".into());
@@ -234,7 +261,19 @@ impl Video {
     pub(crate) fn run(&self, s: &Sleepable, file: Result<alloc::vec::Vec<u8>, String>) -> String {
         let now = *self.state.lock();
         if now == State::Running {
-            return "its firmware was started already".into();
+            // The first message again, to a firmware that runs.
+            let Some(m) = self.shared.lock().clone() else {
+                return "its firmware was started already".into();
+            };
+            let text = match self.greet(&m) {
+                Ok(version) => format!("firmware running: {version}"),
+                Err(why) => format!("firmware running; first message: {why}"),
+            };
+            return self.settle(State::Running, text);
+        }
+        if self.started.load(Ordering::Acquire) {
+            let text = "its firmware was started and stopped; restart the machine first";
+            return self.settle(now, text.into());
         }
         // Nothing is touched for a firmware that is not there.
         let file = match file {
@@ -264,13 +303,24 @@ impl Video {
         for byte in 0..m.failure.len() {
             m.failure.write(byte, 0);
         }
-        hfi::init(&*m, queues);
-        if let Err(why) = self.load(s, &file) {
-            return self.settle(State::On, format!("on; firmware not started: {why}"));
+        // The failure buffer begins with its own size (`hfi::FAILURE_BYTES`).
+        for (byte, v) in 0x1000u32.to_le_bytes().into_iter().enumerate() {
+            m.failure.write(byte, v);
         }
-        // From here on the codec has a processor that runs, or may: it is quieted before
-        // its power goes.
+        hfi::init(&*m, queues);
+        // The codec's own traffic to memory: the one bus vote no other device shares.
+        if let Err(e) = qcom_rpmh::video_bandwidth(s, BANDWIDTH_KBPS) {
+            bus::manager().log(format_args!(
+                "msm: video codec: no bus bandwidth vote ({e:?}); gone on without"
+            ));
+        }
+        // From here on the secure world has, or may have, a firmware in the codec: its power
+        // stays as it is until the machine restarts.
+        self.started.store(true, Ordering::Release);
         *self.state.lock() = State::Running;
+        if let Err(why) = self.load(s, &file) {
+            return self.settle(State::Running, format!("on; firmware not started: {why}"));
+        }
         let memory = boot::Memory {
             queues,
             queues_bytes: hfi::BYTES_32,
@@ -278,7 +328,11 @@ impl Video {
         };
         if let Err(e) = boot::start(self, &memory) {
             let why = match e {
-                Failed::Status(v) => format!("it failed with status {v:#x}: {}", self.reason(&m)),
+                Failed::Status(v) => format!(
+                    "it failed with status {v:#x}: {}; it wrote: {}",
+                    self.reason(&m),
+                    self.said(&m)
+                ),
                 Failed::Silent(v) => format!("it said nothing in time (status {v:#x})"),
             };
             return self.settle(
@@ -337,15 +391,31 @@ impl Video {
             all: boot::PROTECTED,
             not_pictures: boot::PROTECTED_NOT_PICTURES,
         };
-        match secure.protect_video(s, protection) {
-            Ok(0) => Ok(()),
-            Ok(own) => {
-                bus::manager().log(format_args!(
-                    "msm: video codec: the secure world answered {own:#x} to the protected addresses"
-                ));
-                Ok(())
+        secure
+            .protect_video(s, protection)
+            .map_err(|e| format!("its protected addresses were refused: {e:?}"))
+    }
+
+    /// The first of what the firmware wrote to its debug queue, as text.
+    fn said(&self, m: &Shared) -> String {
+        let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
+        match hfi::receive(m, Queue::Debug, &mut words) {
+            Ok(Some(got)) => {
+                let bytes: alloc::vec::Vec<u8> = words[..got.words.min(40)]
+                    .iter()
+                    .flat_map(|w| w.to_le_bytes())
+                    .map(|b| {
+                        if b.is_ascii_graphic() || b == b' ' {
+                            b
+                        } else {
+                            b'.'
+                        }
+                    })
+                    .collect();
+                String::from_utf8_lossy(&bytes).into_owned()
             }
-            Err(e) => Err(format!("its protected addresses were refused: {e:?}")),
+            Ok(None) => "nothing".into(),
+            Err(e) => format!("a queue that cannot be read: {e:?}"),
         }
     }
 
@@ -396,7 +466,15 @@ impl Video {
             }
             bus::manager().delay_us(ANSWER_STEP_US);
         }
-        Err(format!("no version in {seen} messages within a second"))
+        let (status, waiting) = boot::status(self);
+        Err(format!(
+            "no version in {seen} messages within a second; status {status:#x}, interrupts \
+             {waiting:#x}, queues (read, write) {:?} {:?} {:?}; it wrote: {}",
+            hfi::positions(m, Queue::Command),
+            hfi::positions(m, Queue::Message),
+            hfi::positions(m, Queue::Debug),
+            self.said(m)
+        ))
     }
 
     /// Raises the two rails the codec needs, and touches nothing of the codec. Says what did
@@ -413,6 +491,7 @@ impl Video {
                     Error::Hardware(_) => "the request was not carried out",
                     Error::Failed => "an earlier request went unanswered",
                     Error::Absent => "no power manager to vote at",
+                    Error::NoManager(_) => "the Command DB lacks a bus manager",
                 };
                 return Err(format!("{name}: {why}"));
             }
@@ -461,6 +540,13 @@ impl Video {
     /// Takes the power the driver gave, before it goes.
     pub(crate) fn stop(&self) {
         let now = *self.state.lock();
+        if self.started.load(Ordering::Acquire) {
+            // The firmware may still write to what it shares: that memory stays.
+            if let Some(m) = self.shared.lock().take() {
+                core::mem::forget(m);
+            }
+            return;
+        }
         if now != State::Off {
             let _ = self.down(now);
             *self.state.lock() = State::Off;

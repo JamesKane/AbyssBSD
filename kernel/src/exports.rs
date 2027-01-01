@@ -386,6 +386,7 @@ pub(crate) fn keep() {
         acpi::properties::integer,
         acpi::properties::string,
         qcom_rpmh::raise,
+        qcom_rpmh::video_bandwidth,
         qcom_rpmh::table,
         qcom_scm::secure,
         qcom_scm::image::parse,

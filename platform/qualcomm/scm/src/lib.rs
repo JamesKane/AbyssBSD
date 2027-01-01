@@ -68,8 +68,8 @@ pub trait Secure: Sync {
 
     /// Tells the secure world which of the video codec's bus addresses are for protected
     /// content, after its processor was started. Only addresses of the codec's own address
-    /// space are named, none of the kernel's memory. Returns the call's own answer.
-    fn protect_video(&self, s: &Sleepable, p: VideoProtection) -> Result<u64, Error>;
+    /// space are named, none of the kernel's memory.
+    fn protect_video(&self, s: &Sleepable, p: VideoProtection) -> Result<(), Error>;
 }
 
 static SECURE: Once<&'static dyn Secure> = Once::new();

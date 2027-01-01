@@ -51,6 +51,8 @@ pub enum Error {
     Failed,
     /// `qcom_rpmh0` is not attached.
     Absent,
+    /// The Command DB has no such bus clock manager.
+    NoManager(&'static str),
 }
 
 static COORDINATOR: SpinLock<Option<Arc<Coordinator>>> = SpinLock::new(None);
@@ -62,6 +64,15 @@ fn coordinator() -> Option<Arc<Coordinator>> {
 /// Has `rail` at `level` or above, and returns when it is. The vote stays for good.
 pub fn raise(s: &Sleepable, rail: Rail, level: u16) -> Result<(), Error> {
     coordinator().ok_or(Error::Absent)?.raise(s, rail, level)
+}
+
+/// Votes `kbps` of bandwidth, average and peak, for the video codec's traffic to memory, at
+/// the one bus clock manager the codec alone uses ([`bandwidth::VIDEO_OWN`]); 0 takes the vote
+/// back. Returns when the power manager has answered.
+pub fn video_bandwidth(s: &Sleepable, kbps: u64) -> Result<(), Error> {
+    coordinator()
+        .ok_or(Error::Absent)?
+        .bandwidth(s, bandwidth::VIDEO_OWN, kbps)
 }
 
 /// The Command DB's bytes, while `qcom_rpmh0` is attached.
@@ -100,6 +111,35 @@ struct Coordinator {
 }
 
 impl Coordinator {
+    fn bandwidth(&self, s: &Sleepable, path: &[bandwidth::Ask], kbps: u64) -> Result<(), Error> {
+        let table = qcom_cmddb::Table::new(&self.table).map_err(|_| Error::Absent)?;
+        let find = |name: &str| bandwidth::Manager::find(&table, name);
+        let commands = bandwidth::commands(path, kbps, kbps, &find)
+            .map_err(|unknown| Error::NoManager(unknown.0))?;
+        let mut state = self.state.lock(s);
+        if state.failed {
+            return Err(Error::Failed);
+        }
+        let sent = hw::send(&self.regs, &commands);
+        for c in &commands {
+            bus::manager().log(format_args!(
+                "qcom_rpmh{}: bus bandwidth of {kbps} kB/s: {:#x} to {:#x}: {}",
+                self.unit,
+                c.data,
+                c.addr,
+                match sent {
+                    Ok(()) => "done",
+                    Err(hw::Error::Silent) => "no answer; no more requests are sent",
+                    Err(_) => "not sent",
+                },
+            ));
+        }
+        sent.map_err(|e| {
+            state.failed |= e == hw::Error::Silent;
+            Error::Hardware(e)
+        })
+    }
+
     fn raise(&self, s: &Sleepable, rail: Rail, level: u16) -> Result<(), Error> {
         let mut state = self.state.lock(s);
         if state.failed {

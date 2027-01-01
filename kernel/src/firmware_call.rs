@@ -212,7 +212,7 @@ impl qcom_scm::Secure for Qualcomm {
         &self,
         s: &Sleepable,
         p: qcom_scm::VideoProtection,
-    ) -> Result<u64, qcom_scm::Error> {
+    ) -> Result<(), qcom_scm::Error> {
         let _turn = STARTED.lock(s);
         qcom_scm::start::protect_video(&Monitor(s), p)
     }

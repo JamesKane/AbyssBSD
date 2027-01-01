@@ -9,9 +9,16 @@ ends with its version read; the memory it shares with its firmware, through the 
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
 for programs. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
-(matches 10 and 11, bank 8), and the queues are at `0x25801000`. The firmware stage has not run there. Bus bandwidth votes are worked
-out (`qcom_rpmh::bandwidth`) and not sent: the codec's registers answer with the votes as UEFI leaves them, and most
-bus managers on its paths carry the CPUs' and the display's traffic too, whose votes a lone one would replace.
+(matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`; it
+does not read the command queue after the first message and the doorbell, so nothing is answered yet. The queues must start on
+a 4 MiB boundary and be told as 4 MiB long, or the firmware refuses them (status `0x4`). Of the bus bandwidth votes
+(`qcom_rpmh::bandwidth`) one is sent, before the firmware is loaded: 1000 kB/s at `MM1`, the manager the codec alone uses.
+The others carry the CPUs' and the display's traffic too, a write replaces the system's whole vote, and UEFI's cannot be
+read; the codec's registers answer with them as UEFI leaves them. A non-zero status of the protected-addresses call's own
+fails the start. Once the secure world has loaded the firmware the codec's power stays as it is until the machine restarts:
+`video=0` is refused, and a driver stop leaves the codec and the memory it shares alone. Taking its power without the secure
+world's shutdown call resets the board; neither that call nor the handshake that Linux makes for a power-off with the image kept
+is made. `video=4` again sends the first message again.
 
 ## 1. Hardware
 
@@ -48,7 +55,7 @@ so they come from Linux (`sc8280xp.dtsi`):
 | Layer | What |
 |---|---|
 | Driver | `qcom-iris`, ~17,800 lines GPL-2.0 (HFI gen1/gen2, VPU 2.0/3.x, V4L2 stateful, videobuf2-dma-contig). Radxa's kernel (`linux-7.0.11`) has `sc8280xp_data`; upstream 7.3 binds it as SM8250 (gen1) |
-| Firmware | `qcom/vpu/vpu20_p4_gen2_s6.mbn` (gen2 HFI), from Radxa's `radxa-firmware` 0.2.42; also `qcom/sc8280xp/qcvss8280.mbn`. No stated terms: build locally, do not mirror |
+| Firmware | `qcom/vpu/vpu20_p4_gen2_s6.mbn` (gen2 HFI), from Radxa's `radxa-firmware` 0.2.42; also `qcom/sc8280xp/qcvss8280.mbn`. Fetched from Radxa's releases for a local image; not in this repository |
 
 **Firmware and driver platform data must match:** gen2 firmware with gen1 HFI fails at `SYS_INIT`.
 

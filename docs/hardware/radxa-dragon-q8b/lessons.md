@@ -26,6 +26,9 @@ crash dump**.
 
 - **A CPU access to a physical address with nothing behind it**, such as a PCI address used without its bridge's
   translation. The firmware then reports `PM: Reset by PSHOLD`.
+- **Taking the power of a block whose firmware the secure world has loaded**, without the secure world's shutdown call
+  first: the video codec's domains and clocks switched off after PAS 9 had started its image reset the machine at the
+  next restart. Left powered and untouched, it restarts cleanly.
 
 After such a reset the firmware can stop in its crash-dump mode: a dark screen, and `usb: qusb_dci_platform` as the last
 line on serial. Only holding the power button gets it out.

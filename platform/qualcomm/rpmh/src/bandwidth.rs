@@ -2,11 +2,12 @@
 //! Votes for the buses' bandwidth, without hardware: what a path through the SoC's buses asks of
 //! each bus clock manager it crosses (SC8280XP specification 03 §4.3; Iris specification 01 §2).
 //!
-//! Nothing sends these. The power manager keeps one vote a manager for this system, and boot
-//! firmware's cannot be read back: most managers on the video codec's paths carry the CPUs' and
-//! the display's traffic too, and a vote worked out from the codec's needs alone would replace
-//! what holds those up. On the Radxa Dragon Q8B the codec's registers answer with the votes as
-//! firmware leaves them (docs/hardware/radxa-dragon-q8b/vpu.md).
+//! The power manager keeps one vote a manager for this system, each write replaces the last,
+//! and boot firmware's cannot be read back. Most managers on the video codec's paths carry the
+//! CPUs' and the display's traffic too, and a vote worked out from the codec's needs alone would
+//! lower what holds those up: so only [`VIDEO_OWN`] is ever sent, the one manager that the codec
+//! alone uses. On the Radxa Dragon Q8B the codec's registers answer with the votes as firmware
+//! leaves them (docs/hardware/radxa-dragon-q8b/vpu.md).
 
 use alloc::vec::Vec;
 
@@ -71,6 +72,21 @@ pub const VIDEO_MEMORY: &[Ask] = &[
     Ask::Mask {
         manager: "ACV",
         bits: 1 << 3,
+    },
+];
+
+/// The part of [`VIDEO_MEMORY`] that no other device shares: the display goes through another
+/// manager of the multimedia bus.
+pub const VIDEO_OWN: &[Ask] = &[
+    Ask::Port {
+        manager: "MM1",
+        width: 32,
+        channels: 1,
+    },
+    Ask::Port {
+        manager: "MM1",
+        width: 32,
+        channels: 2,
     },
 ];
 

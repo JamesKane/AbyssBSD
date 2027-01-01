@@ -115,6 +115,13 @@ fn indexes(m: &dyn Shared, q: Queue) -> Result<(u32, u32), Error> {
     Ok((r, w))
 }
 
+/// Where a queue's reader and writer are, as the shared memory has them: for a report.
+#[must_use]
+pub fn positions(m: &dyn Shared, q: Queue) -> (u32, u32) {
+    let h = header(q);
+    (m.read(h + Q_READ), m.read(h + Q_WRITE))
+}
+
 /// Puts `message` in the command ring. Returns whether the firmware asked for the doorbell,
 /// which the caller then rings.
 pub fn send(m: &dyn Shared, message: &[u32]) -> Result<bool, Error> {
