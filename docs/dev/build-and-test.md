@@ -325,6 +325,7 @@ These pass through `--remote`. Apart from `ABYSS_SWTPM`, none is for a milestone
 | `ABYSS_BOOT_SECS` | The kernel-test cases' time limit |
 | `ABYSS_NTP=MINUTES` | Network cases and `freebsd-net` then run `ntpd` that long and require it locked (`TIME_OK`, `STA_PLL`) |
 | `ABYSS_ROOT_FREE=6g` | Extra free space in a development root image (FreeBSD host) |
+| `ABYSS_ROOT_TREE=DIR` | A tree laid over the root of a development image, owned by root: unpacked packages under `usr/local`, a board's firmware. With `--remote`, a directory on the server |
 | `ABYSS_ZFS_CORPUS` | Another directory of ZFS pool images |
 | `ABYSS_SWTPM=PATH` | Software TPM for the `-tpm` cases |
 

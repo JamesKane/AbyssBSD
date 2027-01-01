@@ -817,6 +817,20 @@ fn ufs_root(
         stage_installer(arch, &disk[at..at + ESP_BYTES], ours, &stage)?;
         stage_live(arch, &dir, &stage)?;
     }
+    // `ABYSS_ROOT_TREE=DIR`: a tree laid over the root of a development image (packages
+    // unpacked under `usr/local`, firmware a board needs), all of it root's.
+    if let Some(tree) = std::env::var_os("ABYSS_ROOT_TREE").filter(|t| !t.is_empty()) {
+        let tree = PathBuf::from(tree);
+        if !tree.is_dir() {
+            return Err(format!("ABYSS_ROOT_TREE: {} is not a directory", tree.display()).into());
+        }
+        util::run(
+            std::process::Command::new("cp")
+                .arg("-R")
+                .arg(tree.join("."))
+                .arg(&stage),
+        )?;
+    }
     // Owners and modes for what the base's specification lacks.
     let known = spec_names(&base_spec);
     // Entries without flags get none: makefs would otherwise copy the

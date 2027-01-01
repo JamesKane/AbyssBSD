@@ -116,6 +116,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
         "ABYSS_PERF_CMDLINE",
         "ABYSS_NTP",
         "ABYSS_ROOT_FREE",
+        "ABYSS_ROOT_TREE",
     ]
     .iter()
     .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={} ", quote(&v))))

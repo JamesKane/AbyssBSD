@@ -949,10 +949,9 @@ impl Render {
         {
             return Err(Errno::EINVAL);
         }
+        // A submission may have no commands: Turnip sends such to have a fence that comes
+        // after all it sent before. It takes its place in the ring like any other.
         let (bos, cmds) = (u::u32_at(arg, 8), u::u32_at(arg, 12));
-        if cmds == 0 {
-            return Err(Errno::EINVAL);
-        }
         let queue = u::u32_at(arg, 36);
         let bo_list = Self::array(
             cx,

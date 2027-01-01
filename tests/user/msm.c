@@ -286,6 +286,17 @@ main(void)
 	CHECK(submit(bos, 1, 0, 0, &fence) == 0, "on the file's own queue");
 	CHECK(wait_for(fence, 0, 5) == 0, "fence %u", fence);
 
+	/* A submission of no commands (Turnip's way to a fence after all before it). */
+	{
+		struct submit none = { .flags = PIPE_3D0 };
+		uint32_t before = fence;
+
+		CHECK(ioctl(fd, GEM_SUBMIT, &none) == 0, "a submission of nothing");
+		fence = none.fence;
+		CHECK(fence == before + 1, "its fence %u after %u", fence, before);
+		CHECK(wait_for(fence, 0, 5) == 0, "fence %u", fence);
+	}
+
 	printf("msm: ok, %u submissions\n", fence - first + 1);
 	return (0);
 }
