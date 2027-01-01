@@ -8,7 +8,8 @@ brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, 
 ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
-for programs. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
+for programs. A decoder session's messages and buffer sizes are written (`qcom_iris::session`, `sizes`) and tested on the
+host against figures worked out by hand; no session has been opened on the board. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
 (matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
 sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
 with its version, `video-firmware.2.4.2`, which the driver reads in the codec's interrupt (the device's sixth, GSIV 206). The queues must start on
