@@ -665,11 +665,23 @@ impl Driver for Msm {
             cx.mmio_bytes_at(u64::from(b.0), u64::from(b.1))?,
         ];
         let smmu = Smmu(cx.mmio_bytes_at(smmu::BASE, SMMU_LEN)?);
+        // Firmware's own code names registers in some of these. It runs none of that code here
+        // while the driver has the device: the methods are the device's own power methods.
         let (core, domains, sequencer) = (
-            cx.mmio_bytes(CORE_WINDOW)?,
-            cx.mmio_bytes(DOMAINS_WINDOW)?,
-            cx.mmio_bytes(SEQUENCER_WINDOW)?,
+            cx.mmio_bytes_shared(CORE_WINDOW)?,
+            cx.mmio_bytes_shared(DOMAINS_WINDOW)?,
+            cx.mmio_bytes_shared(SEQUENCER_WINDOW)?,
         );
+        bus::manager().log(format_args!(
+            "msm{}: core {:#x} {:?}, domain controller {:#x} {:?}, sequencer {:#x} {:?}",
+            cx.unit(),
+            core.phys(),
+            core.sharing(),
+            domains.phys(),
+            domains.sharing(),
+            sequencer.phys(),
+            sequencer.sharing(),
+        ));
         // Firmware's table of power resources, where it may be mapped; there are the board's
         // values otherwise.
         let command_db = cx
