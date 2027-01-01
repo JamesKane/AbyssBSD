@@ -13,7 +13,7 @@
 use alloc::format;
 use alloc::string::String;
 use core::fmt::Write;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use alloc::sync::Arc;
 use bus::iommu::{Context, Want};
@@ -107,6 +107,9 @@ pub(crate) struct Video {
     /// Whether the firmware was started since the machine was. It is then loaded for good,
     /// and starting it a second time needs a handshake this driver does not make.
     started: AtomicBool,
+    /// The next message's number, and the next packet's.
+    messages: AtomicU32,
+    packets: AtomicU32,
 }
 
 impl Video {
@@ -148,6 +151,8 @@ impl Video {
             queue_tag,
             shared: SpinLock::new(None),
             started: AtomicBool::new(false),
+            messages: AtomicU32::new(0),
+            packets: AtomicU32::new(0),
             firmware: SpinLock::new(cx.mmio_bytes(FIRMWARE_WINDOW).ok().map(engine::Window)),
             regs,
             global,
@@ -429,11 +434,23 @@ impl Video {
     /// Sends the first message and waits for the firmware's version in answer. Its queues
     /// are looked at by the clock, not by its interrupt.
     fn greet(&self, m: &Shared) -> Result<String, String> {
-        let message = hfi::system_init(1, 1);
-        let ring = hfi::send(m, &message).map_err(|e| format!("not sent: {e:?}"))?;
-        // Rung whether asked for or not: the first message finds a firmware that waits.
-        let _ = ring;
-        boot::ring(self);
+        // Three messages one after the other, the doorbell after each whether asked for or
+        // not, and numbered on from the last.
+        let first = self.messages.fetch_add(3, Ordering::AcqRel);
+        let packet = self
+            .packets
+            .fetch_add(hfi::SYSTEM_INIT_PACKETS + 2, Ordering::AcqRel);
+        let after = packet + hfi::SYSTEM_INIT_PACKETS;
+        let all: [&[u32]; 3] = [
+            &hfi::system_init(first, packet),
+            &hfi::version_request(first + 1, after),
+            &hfi::collapse_between_frames(first + 2, after + 1),
+        ];
+        for message in all {
+            hfi::send(m, message).map_err(|e| format!("not sent: {e:?}"))?;
+            boot::ring(self);
+        }
+        let mut answered = false;
         let mut words = alloc::boxed::Box::new([0u32; hfi::LONGEST]);
         let mut seen = 0u32;
         for _ in 0..ANSWER_US / ANSWER_STEP_US {
@@ -457,6 +474,7 @@ impl Video {
                     if p.kind == hfi::SYSTEM_ERROR {
                         return Err(format!("it answered with an error, flags {:#x}", p.flags));
                     }
+                    answered |= hfi::COMMANDS.contains(&p.kind) && p.flags & hfi::SUCCESS != 0;
                     if p.kind == hfi::IMAGE_VERSION && p.payload_is == hfi::PAYLOAD_STRING {
                         let mut text = [0u8; 160];
                         let n = p.text(&mut text);
@@ -468,7 +486,7 @@ impl Video {
         }
         let (status, waiting) = boot::status(self);
         Err(format!(
-            "no version in {seen} messages within a second; status {status:#x}, interrupts \
+            "no version in {seen} messages within a second (the first answered: {answered}); status {status:#x}, interrupts \
              {waiting:#x}, queues (read, write) {:?} {:?} {:?}; it wrote: {}",
             hfi::positions(m, Queue::Command),
             hfi::positions(m, Queue::Message),

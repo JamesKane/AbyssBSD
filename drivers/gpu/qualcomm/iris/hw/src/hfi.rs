@@ -46,6 +46,7 @@ impl Queue {
 const Q_STATUS: usize = 0;
 const Q_ADDR: usize = 1;
 const Q_TYPE: usize = 2;
+const HEADER_KIND: u32 = 0x0101;
 const Q_SIZE: usize = 3;
 const Q_RX_WATERMARK: usize = 6;
 const Q_TX_WATERMARK: usize = 7;
@@ -79,11 +80,10 @@ pub fn init(m: &dyn Shared, addr: u32) {
     }
     for q in Queue::ALL {
         let (h, n) = (header(q), q as u32);
-        // The direction as the host sees it, then the queue's number.
-        let direction = [1u32, 2, 0][q as usize];
         m.write(h + Q_STATUS, 1);
         m.write(h + Q_ADDR, addr.wrapping_add(headers + n * 4 * RING_WORDS));
-        m.write(h + Q_TYPE, direction << 24 | n << 16);
+        // Two halves: the queue's number, and the kind of header, the same for all.
+        m.write(h + Q_TYPE, HEADER_KIND << 16 | n);
         m.write(h + Q_SIZE, RING_WORDS);
         m.write(h + Q_RX_WATERMARK, 1);
         m.write(h + Q_TX_WATERMARK, 1);
@@ -217,6 +217,12 @@ pub const SYSTEM_ERROR: u32 = 0x0800_0001;
 /// A packet's flags from the host: an answer wanted, an interrupt with it, and not to be
 /// dropped.
 const ANSWER_INTERRUPT_KEEP: u32 = 0x7;
+/// An answer wanted, an interrupt with it, and the property's value asked for.
+const ANSWER_INTERRUPT_GET: u32 = 0xB;
+/// The property that lets the core's power go between frames.
+const COLLAPSE_BETWEEN_FRAMES: u32 = 0x0300_0002;
+/// The kinds of packet that are commands: the answer to one has its kind.
+pub const COMMANDS: core::ops::Range<u32> = 0x0100_0000..0x0200_0000;
 /// A packet's flags from the firmware.
 pub const SUCCESS: u32 = 1 << 0;
 pub const SESSION_ERROR: u32 = 1 << 2;
@@ -267,6 +273,44 @@ pub fn system_init(message: u32, packet: u32) -> [u32; SYSTEM_INIT_WORDS] {
     }
     out
 }
+
+/// The second message: asks for the firmware's version, which comes as the property
+/// [`IMAGE_VERSION`] (02 §3.2).
+#[must_use]
+pub fn version_request(message: u32, packet: u32) -> [u32; MESSAGE_WORDS + PACKET_WORDS] {
+    let mut out = [0u32; MESSAGE_WORDS + PACKET_WORDS];
+    out[0] = 64;
+    out[2] = message;
+    out[7] = 1;
+    let p = &mut out[MESSAGE_WORDS..];
+    p[0] = 32;
+    p[1] = IMAGE_VERSION;
+    p[2] = ANSWER_INTERRUPT_GET;
+    p[5] = packet;
+    out
+}
+
+/// The third message: the firmware may let the core's power go between frames.
+#[must_use]
+pub fn collapse_between_frames(
+    message: u32,
+    packet: u32,
+) -> [u32; MESSAGE_WORDS + ONE_WORD_PACKET] {
+    let mut out = [0u32; MESSAGE_WORDS + ONE_WORD_PACKET];
+    out[0] = 68;
+    out[2] = message;
+    out[7] = 1;
+    let p = &mut out[MESSAGE_WORDS..];
+    p[0] = ONE_WORD_PACKET_BYTES;
+    p[1] = COLLAPSE_BETWEEN_FRAMES;
+    p[3] = PAYLOAD_U32;
+    p[5] = packet;
+    p[8] = 1;
+    out
+}
+
+/// How many packets [`system_init`] numbers.
+pub const SYSTEM_INIT_PACKETS: u32 = 8;
 
 /// A packet of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

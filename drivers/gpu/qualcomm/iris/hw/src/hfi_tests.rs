@@ -61,9 +61,9 @@ fn the_table_is_the_specifications() {
     let table: Vec<u32> = (0..6).map(|i| b.at(4 * i)).collect();
     assert_eq!(table, [0, 456, 288, 56, 3, 3]);
     let expect = [
-        (0x120, 0x2580_01c8, 0x0100_0000, 1),
-        (0x158, 0x2590_01c8, 0x0201_0000, 1),
-        (0x190, 0x25a0_01c8, 0x0002_0000, 0),
+        (0x120, 0x2580_01c8, 0x0101_0000, 1),
+        (0x158, 0x2590_01c8, 0x0101_0001, 1),
+        (0x190, 0x25a0_01c8, 0x0101_0002, 0),
     ];
     for (h, addr, kind, wants_interrupt) in expect {
         assert_eq!(b.at(h), 1, "active");
@@ -261,4 +261,15 @@ fn packets_that_cannot_be_end_the_list() {
     m[7] = 9;
     m[16] = 32;
     assert_eq!(Message::parse(&m).unwrap().packets().count(), 2);
+}
+
+#[test]
+fn the_two_messages_after_the_first() {
+    let v = hfi::version_request(1, 8);
+    assert_eq!((v[0], v[2], v[7]), (64, 1, 1));
+    assert_eq!(v[8..14], [32, 0x0300_0001, 0xB, 0, 0, 8]);
+    let c = hfi::collapse_between_frames(2, 9);
+    assert_eq!((c[0], c[2], c[7]), (68, 2, 1));
+    assert_eq!(c[8..14], [36, 0x0300_0002, 0, 1, 0, 9]);
+    assert_eq!(c[16], 1);
 }

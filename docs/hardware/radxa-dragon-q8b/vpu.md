@@ -9,8 +9,9 @@ ends with its version read; the memory it shares with its firmware, through the 
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message. There is no interface
 for programs. On the board the power stage works, and so does the memory stage: the hypervisor takes both stream matches
-(matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`; it
-does not read the command queue after the first message and the doorbell, so nothing is answered yet. The queues must start on
+(matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
+sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
+with its version, `video-firmware.2.4.2`. The queues must start on
 a 4 MiB boundary and be told as 4 MiB long, or the firmware refuses them (status `0x4`). Of the bus bandwidth votes
 (`qcom_rpmh::bandwidth`) one is sent, before the firmware is loaded: 1000 kB/s at `MM1`, the manager the codec alone uses.
 The others carry the CPUs' and the display's traffic too, a write replaces the system's whole vote, and UEFI's cannot be
