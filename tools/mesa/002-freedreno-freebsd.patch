@@ -1,0 +1,57 @@
+freedreno: build on FreeBSD
+
+The Adreno drivers (freedreno, Turnip) need three things to compile for FreeBSD with libc++: the
+header that declares std::underlying_type_t, a stand-in for ENODATA, which FreeBSD lacks, and the
+thread identifier for the debug log from pthread_getthreadid_np instead of Linux's gettid system call.
+FreeBSD's port builds neither driver; ours for the Adreno 690 does.
+
+--- a/src/freedreno/common/freedreno_common.h
++++ b/src/freedreno/common/freedreno_common.h
+@@ -12,6 +12,7 @@
+ #ifdef __cplusplus
+ 
+ #include <tuple>
++#include <type_traits>
+ 
+ #define __FD_GPU_GENS A6XX, A7XX, A8XX
+ 
+--- a/src/freedreno/drm/msm/msm_bo.c
++++ b/src/freedreno/drm/msm/msm_bo.c
+@@ -167,6 +167,9 @@
+     * layout defaults instead of trusting a partial/zeroed struct.
+     */
+    if (req.len < metadata_size)
++#ifndef ENODATA
++#define ENODATA ENOATTR
++#endif
+       return -ENODATA;
+ 
+    return 0;
+--- a/src/gallium/drivers/freedreno/freedreno_util.h
++++ b/src/gallium/drivers/freedreno/freedreno_util.h
+@@ -96,11 +96,24 @@
+ #include <unistd.h>
+ #include <sys/types.h>
+ #include <sys/syscall.h>
++#ifdef __FreeBSD__
++#include <pthread_np.h>
++#endif
++
++static inline int
++fd_gettid(void)
++{
++#ifdef __FreeBSD__
++   return pthread_getthreadid_np();
++#else
++   return (pid_t)syscall(SYS_gettid);
++#endif
++}
+ 
+ #define DBG(fmt, ...)                                                          \
+    do {                                                                        \
+       if (FD_DBG(MSGS))                                                        \
+-         mesa_logd("%5d: %s:%d: " fmt, ((pid_t)syscall(SYS_gettid)),           \
++         mesa_logd("%5d: %s:%d: " fmt, fd_gettid(),           \
+                                         __func__, __LINE__,                    \
+                                         ##__VA_ARGS__);                        \
+    } while (0)

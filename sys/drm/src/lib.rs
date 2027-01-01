@@ -195,6 +195,13 @@ pub fn init(env: Env) {
     let _ = ENV.set(env);
 }
 
+/// Nanoseconds of uptime, on the clock programs read as `CLOCK_MONOTONIC`: what a driver
+/// measures a request's absolute timeout against. 0 before the core has its environment.
+#[must_use]
+pub fn uptime_ns() -> u64 {
+    env().map_or(0, |env| (env.now_ns)())
+}
+
 pub(crate) fn env() -> Option<&'static Env> {
     ENV.get()
 }

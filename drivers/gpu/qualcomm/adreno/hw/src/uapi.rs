@@ -16,18 +16,18 @@ pub const MAJOR: i32 = 1;
 pub const MINOR: i32 = 12;
 
 /// The requests, from `DRM_COMMAND_BASE`.
-pub const GET_PARAM: u8 = 0x00;
-pub const SET_PARAM: u8 = 0x01;
-pub const GEM_NEW: u8 = 0x02;
-pub const GEM_INFO: u8 = 0x03;
-pub const GEM_CPU_PREP: u8 = 0x04;
-pub const GEM_CPU_FINI: u8 = 0x05;
-pub const GEM_SUBMIT: u8 = 0x06;
-pub const WAIT_FENCE: u8 = 0x07;
-pub const GEM_MADVISE: u8 = 0x08;
-pub const SUBMITQUEUE_NEW: u8 = 0x0A;
-pub const SUBMITQUEUE_CLOSE: u8 = 0x0B;
-pub const SUBMITQUEUE_QUERY: u8 = 0x0C;
+pub const GET_PARAM: u8 = 0x40;
+pub const SET_PARAM: u8 = 0x41;
+pub const GEM_NEW: u8 = 0x42;
+pub const GEM_INFO: u8 = 0x43;
+pub const GEM_CPU_PREP: u8 = 0x44;
+pub const GEM_CPU_FINI: u8 = 0x45;
+pub const GEM_SUBMIT: u8 = 0x46;
+pub const WAIT_FENCE: u8 = 0x47;
+pub const GEM_MADVISE: u8 = 0x48;
+pub const SUBMITQUEUE_NEW: u8 = 0x4A;
+pub const SUBMITQUEUE_CLOSE: u8 = 0x4B;
+pub const SUBMITQUEUE_QUERY: u8 = 0x4C;
 
 /// The sizes of their arguments.
 pub const PARAM_SIZE: usize = 24;

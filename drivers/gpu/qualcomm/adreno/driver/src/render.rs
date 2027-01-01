@@ -540,7 +540,7 @@ fn time_left(arg: &[u8], at: usize) -> u64 {
             u64::MAX / 2
         };
     }
-    (sec * 1_000_000_000 + nsec).saturating_sub(sched::now_ns())
+    (sec * 1_000_000_000 + nsec).saturating_sub(drm::uptime_ns())
 }
 
 /// Waits for `fence`, as long as a job may take.

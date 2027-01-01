@@ -235,6 +235,7 @@ pub(crate) fn keep() {
         drm::resv::Reservation::blocking,
         drm::resv::Reservation::users,
         drm::read_firmware,
+        drm::uptime_ns,
         drm::tunable,
         <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::Deref>::deref,
         <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::DerefMut>::deref_mut,
