@@ -278,12 +278,19 @@ impl Inotify {
     /// Adds a watch on `v` for `mask`, or changes this descriptor's watch
     /// on it (`vn_inotify_add_watch`); returns its number. The caller has
     /// checked `mask` and the caller's access.
+    ///
+    /// A watch on a layered file system's vnode is a watch on the vnode below it (nullfs
+    /// passes `VOP_INOTIFY_ADD_WATCH` down): it hears what is done to the file through either.
     pub fn add_watch(
         self: &Arc<Self>,
         s: &Sleepable,
         v: &Arc<Vnode>,
         mask: u32,
     ) -> Result<i32, Errno> {
+        let mut v = v;
+        while let Some(lower) = v.lower() {
+            v = lower;
+        }
         self.reap();
         // A directory's entries are looked up now, so that events on them
         // find the watch through their names.
@@ -454,7 +461,12 @@ fn log(v: &Vnode, name: &[u8], mask: u32, cookie: u32) {
 /// `mask` happened to `v` itself: a read, a write, an open or close, a
 /// change of attributes (`INOTIFY`, then `cache_vop_inotify`, which finds
 /// a watched directory holding it through its name).
+///
+/// What is done to a layered file system's vnode is told to the watches of the one below it,
+/// where they are kept (nullfs passes `VOP_INOTIFY` down). The layer's own call below may tell
+/// the same again; a record like the last one queued is not queued twice.
 pub fn event(v: &Vnode, mask: u32) {
+    let v = v.lowest();
     let flags = v.inotify_flags();
     if flags == 0 {
         return;

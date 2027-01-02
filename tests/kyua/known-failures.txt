@@ -19,9 +19,6 @@ usr.sbin/jail/jail_basic_test:setaudit          # setaudit_addr: no security eve
 sys/kern/fdgrowtable_test:free_oldtables                # kvm_open of the live kernel (/dev/mem, a symbol table libkvm can read): none, by design
 sys/kern/fdgrowtable_test:oldtables_shared_via_process  # kvm_open of the live kernel (/dev/mem, a symbol table libkvm can read): none, by design
 sys/kern/fdgrowtable_test:oldtables_shared_via_threads  # kvm_open of the live kernel (/dev/mem, a symbol table libkvm can read): none, by design
-sys/kern/inotify_test:inotify_nullfs                    # inotify: a watch does not reach through nullfs
-sys/kern/inotify_test:inotify_nullfs_remove             # inotify: a watch does not reach through nullfs
-sys/kern/inotify_test:inotify_nullfs_rename             # inotify: a watch does not reach through nullfs
 sys/kern/sendfile_test:io_fail_async                    # needs the gnop GEOM class (kldload geom_nop)
 sys/kern/sendfile_test:io_fail_sync                     # needs the gnop GEOM class (kldload geom_nop)
 sys/kern/sendfile_test:io_success                       # needs the gnop GEOM class (kldload geom_nop)

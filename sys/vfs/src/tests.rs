@@ -1655,6 +1655,72 @@ fn null_mount(
     m
 }
 
+/// `inotify_nullfs` and its neighbours in FreeBSD's sys/kern/inotify_test: a watch placed
+/// through the layer hears what is done below, one placed below hears what is done through
+/// the layer, and each thing is told once.
+#[test]
+fn inotify_reaches_through_nullfs() {
+    use abi::inotify::*;
+    let s = s();
+    let ns = tmp();
+    mk(&ns, b"/lower", NewNode::Directory).unwrap();
+    mk(&ns, b"/mnt", NewNode::Directory).unwrap();
+    null_mount(&ns, b"/lower", b"/mnt", nullfs::Options::default(), 0);
+    let all = |sc: &inotify::Inotify| inotify_records(&sc.read(1 << 16).unwrap_or_default());
+    let upper = lookup(&ns, b"/mnt", true).unwrap();
+    let lower = lookup(&ns, b"/lower", true).unwrap();
+
+    // Watched through the layer, changed below.
+    let sc = inotify::Inotify::new(0, 0);
+    let wd = sc.add_watch(&s, &upper, IN_ALL_EVENTS).unwrap();
+    let f = mk(&ns, b"/lower/f", NewNode::Regular).unwrap();
+    write_all(&f, 0, b"x");
+    assert_eq!(
+        all(&sc),
+        [
+            (wd, IN_CREATE, 0, b"f".to_vec()),
+            (wd, IN_MODIFY, 0, b"f".to_vec()),
+        ]
+    );
+    // The same watch, by either name of the directory.
+    assert_eq!(sc.add_watch(&s, &lower, IN_ALL_EVENTS).unwrap(), wd);
+    sc.close();
+
+    // Watched below, changed through the layer: once each.
+    let sc = inotify::Inotify::new(0, 0);
+    let wd = sc.add_watch(&s, &lower, IN_ALL_EVENTS).unwrap();
+    let g = mk(&ns, b"/mnt/g", NewNode::Regular).unwrap();
+    write_all(&g, 0, b"y");
+    inotify::event(&g, IN_OPEN);
+    rm(&ns, b"/mnt/g", false).unwrap();
+    assert_eq!(
+        all(&sc),
+        [
+            (wd, IN_CREATE, 0, b"g".to_vec()),
+            (wd, IN_MODIFY, 0, b"g".to_vec()),
+            (wd, IN_OPEN, 0, b"g".to_vec()),
+            (wd, IN_DELETE, 0, b"g".to_vec()),
+        ]
+    );
+    sc.close();
+
+    // A file watched through the layer and removed below: its watch ends.
+    let sc = inotify::Inotify::new(0, 0);
+    let uf = lookup(&ns, b"/mnt/f", true).unwrap();
+    let wd = sc.add_watch(&s, &uf, IN_DELETE_SELF).unwrap();
+    drop(uf);
+    drop(f);
+    rm(&ns, b"/lower/f", false).unwrap();
+    assert_eq!(
+        all(&sc),
+        [
+            (wd, IN_DELETE_SELF, 0, Vec::new()),
+            (wd, IN_IGNORED, 0, Vec::new()),
+        ]
+    );
+    sc.close();
+}
+
 #[test]
 fn nullfs_shows_the_lower_tree_and_changes_it() {
     let ns = tmp();

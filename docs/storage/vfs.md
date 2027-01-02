@@ -364,6 +364,10 @@ every operation down.
 - **Mount and unmount.** `from` or `target`, of the covered vnode's kind; a nullfs vnode covering its own lower vnode
   is `EDEADLK`. A busy layer unmounts only if forced. The lower mount does not unmount while a layer is on it, forced
   or not. `MNT_UPDATE` accepts only `export`. Jails need `allow.mount.nullfs`.
+- **inotify.** A watch placed on a nullfs vnode is kept on the lower vnode, and what is done to a nullfs vnode is told
+  to the lower vnode's watches (`sys/vfs/src/inotify.rs`), as FreeBSD's nullfs passes `VOP_INOTIFY` and
+  `VOP_INOTIFY_ADD_WATCH` down: a watch through the layer hears changes made below, and one below hears changes made
+  through the layer, each once. Such a watch keeps the lower vnode in use, not the layer's.
 
 Locks: an operation holds this layer's vnode locks, then takes the lower ones (parent before child per layer); nothing
 below calls up. A layered load gets the lower vnode from its mount, so the `vget` class nests, always upper first.
