@@ -19,6 +19,8 @@ pub enum Payload {
     None = 0,
     Word = 1,
     Structure = 5,
+    /// A number with sixteen bits of fraction.
+    Fixed = 8,
     Choice = 9,
     Packed = 0xA,
     Words = 0xB,
@@ -203,6 +205,11 @@ impl Numbers {
         self.one(session, property, 0, port, Payload::Packed, &[value])
     }
 
+    /// Sets a property that is a number with sixteen bits of fraction.
+    pub fn fixed(&mut self, session: u32, property: u32, port: Port, value: u32) -> One {
+        self.one(session, property, 0, port, Payload::Fixed, &[value])
+    }
+
     /// A command without a payload: [`START`], [`STOP`], [`DRAIN`], [`PAUSE`], [`CLOSE`].
     pub fn command(&mut self, session: u32, command: u32, flags: u32, port: Port) -> One {
         self.one(session, command, flags, port, Payload::None, &[])
@@ -233,17 +240,16 @@ impl Numbers {
     /// Gives the firmware a buffer, or with `back` asks for one of its working buffers
     /// back.
     pub fn buffer(&mut self, session: u32, b: &Buffer, back: bool) -> One {
+        self.buffer_on(session, b, back, b.kind.port())
+    }
+
+    /// The same on a port that is not the kind's own: an encoder keeps its reference
+    /// frames on the stream's port (02 §6.1).
+    pub fn buffer_on(&mut self, session: u32, b: &Buffer, back: bool, port: Port) -> One {
         let mut d = *b;
         d.flags = NOT_PROTECTED | u32::from(back);
         let flags = if back { ANSWER } else { GIVEN };
-        self.one(
-            session,
-            BUFFER,
-            flags,
-            b.kind.port(),
-            Payload::Structure,
-            &d.words(),
-        )
+        self.one(session, BUFFER, flags, port, Payload::Structure, &d.words())
     }
 }
 
@@ -255,9 +261,13 @@ pub enum Kind {
     Reference = 6,
     Bin = 7,
     Line = 8,
+    /// An encoder's, for as long as the session.
+    Arp = 9,
     Comv = 10,
     NonComv = 11,
     Persist = 12,
+    /// An encoder's scaler.
+    Scaler = 13,
 }
 
 impl Kind {
@@ -265,9 +275,9 @@ impl Kind {
     #[must_use]
     pub const fn port(self) -> Port {
         match self {
-            Self::Persist => Port::None,
+            Self::Persist | Self::Arp => Port::None,
             Self::Stream | Self::Bin | Self::Line | Self::Comv | Self::NonComv => Port::Stream,
-            Self::Picture | Self::Reference => Port::Pictures,
+            Self::Picture | Self::Reference | Self::Scaler => Port::Pictures,
         }
     }
 
@@ -278,9 +288,11 @@ impl Kind {
             6 => Self::Reference,
             7 => Self::Bin,
             8 => Self::Line,
+            9 => Self::Arp,
             10 => Self::Comv,
             11 => Self::NonComv,
             12 => Self::Persist,
+            13 => Self::Scaler,
             _ => return None,
         })
     }

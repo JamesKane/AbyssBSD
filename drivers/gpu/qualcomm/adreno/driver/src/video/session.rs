@@ -21,7 +21,7 @@ use qcom_iris::session::{self, Buffer, Kind, Numbers, One, Port, Settings};
 use qcom_iris::sizes::{self, Codec, Picture};
 use sched::Sleepable;
 use sync::SpinLock;
-use vm::dma::DmaCoherent;
+use vm::dma::{DmaCoherent, Lent};
 
 use super::{Shared, State, Video};
 
@@ -74,6 +74,8 @@ pub(crate) struct Done {
     pub stamp: u64,
     /// The last of a drain, or the last before the stream's settings change.
     pub last: bool,
+    /// The last of a drain.
+    pub drained: bool,
     /// Not to be shown: damaged, or empty with no reason.
     pub bad: bool,
     /// The firmware's picture type (1 IDR, 2 P, 4 B, 8 I, ...), 0 if it did not say.
@@ -91,7 +93,14 @@ struct Seen {
     stream_back: VecDeque<u32>,
     pictures: VecDeque<Done>,
     /// Addresses of the session's own buffers that the firmware has let go.
-    released: VecDeque<u64>,
+    released: VecDeque<(Kind, u32, u64)>,
+    /// An encoder's: what comes back filled is the stream, and what comes back read is a
+    /// picture. The two are kept where a decoder's pictures and stream buffers are.
+    encoder: bool,
+    /// The pictures' port runs, and the firmware has yet to say on it that the stream's
+    /// settings changed: until it has, it is not done with the pictures of the old ones.
+    pictures_run: bool,
+    owed: bool,
     /// What came with the buffer that follows in the same message.
     picture_kind: u32,
     damaged: bool,
@@ -116,10 +125,41 @@ struct Own {
     /// Asked back from the firmware, which has not yet let it go.
     asked_back: bool,
     /// Held for the firmware; freed with the entry.
-    _memory: DmaCoherent<u8>,
+    _memory: Lent,
 }
 
-/// A decoder session.
+/// How long the firmware is given to finish the pictures before a change of settings when
+/// their port is stopped under it.
+const CHANGE_NS: u64 = 500_000_000;
+
+/// The most of a session's own buffer that is asked for as one run of memory.
+const PIECE: u64 = 2 << 20;
+
+/// Zeroed memory of `bytes` for the firmware alone, which sees it as one run from the
+/// address the lease has: runs of at most [`PIECE`], since a working buffer is tens of
+/// megabytes and the memory is not to be had in one run of that.
+fn own_memory(m: &Shared, bytes: u64) -> Result<Lent, Trouble> {
+    let domain = m.tag.domain().ok_or(Trouble::NoMemory)?;
+    let bytes = bytes.max(1).next_multiple_of(0x1000);
+    let mut pieces: Vec<DmaCoherent<u8>> = Vec::new();
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    let mut left = bytes;
+    while left != 0 {
+        let now = left.min(PIECE);
+        let len = usize::try_from(now).map_err(|_| Trouble::NoMemory)?;
+        let piece = m
+            .pieces
+            .coherent::<u8>(len)
+            .map_err(|_| Trouble::NoMemory)?;
+        ranges.push((piece.phys_addr(), now));
+        pieces.push(piece);
+        left -= now;
+    }
+    Lent::new(domain, &ranges, true, m.tag.constraints(), Arc::new(pieces))
+        .map_err(|_| Trouble::NoMemory)
+}
+
+/// A session of the firmware: a decoder's, or an encoder's.
 pub(crate) struct Session {
     pub(crate) id: u32,
     pub(crate) codec: Codec,
@@ -129,6 +169,8 @@ pub(crate) struct Session {
     steps: SpinLock<Steps>,
     /// Who is told, in the interrupt thread, that the firmware sent something.
     watcher: SpinLock<Option<Arc<dyn Watcher>>>,
+    /// It makes a stream from pictures (02 §6).
+    encoder: bool,
 }
 
 /// A session's user that takes what the firmware sends as it comes.
@@ -235,6 +277,21 @@ impl Video {
 
     /// Opens a session for `codec`.
     pub(crate) fn open(&self, s: &Sleepable, codec: Codec) -> Result<Arc<Session>, Trouble> {
+        self.open_as(s, codec, false)
+    }
+
+    /// Opens a session that decodes `codec`, or with `encoder` makes a stream of it.
+    pub(crate) fn open_as(
+        &self,
+        s: &Sleepable,
+        codec: Codec,
+        encoder: bool,
+    ) -> Result<Arc<Session>, Trouble> {
+        let number = if encoder {
+            qcom_iris::encode::number(codec).ok_or(Trouble::Busy("a codec it does not encode"))?
+        } else {
+            codec.number()
+        };
         let m = self.running()?;
         let id = 0x0AB5_0000 | (self.opened.fetch_add(1, Ordering::AcqRel) & 0xFFFF).max(1);
         let session = Arc::new(Session {
@@ -248,6 +305,9 @@ impl Video {
                 stream_back: VecDeque::with_capacity(KEPT),
                 pictures: VecDeque::with_capacity(KEPT),
                 released: VecDeque::with_capacity(KEPT),
+                encoder,
+                pictures_run: false,
+                owed: false,
                 picture_kind: 0,
                 damaged: false,
                 error: None,
@@ -256,6 +316,7 @@ impl Video {
             own: SpinLock::new(Vec::new()),
             steps: SpinLock::new(Steps::default()),
             watcher: SpinLock::new(None),
+            encoder,
         });
         {
             let mut all = self.sessions.lock();
@@ -267,11 +328,7 @@ impl Video {
         let opened = self
             .send(&m, |n| n.open(id))
             .and_then(|()| session.answer(self, s, session::OPEN, Port::None, "the opening"))
-            .and_then(|()| {
-                self.send(&m, |n| {
-                    n.choice(id, session::CODEC, Port::None, codec.number())
-                })
-            });
+            .and_then(|()| self.send(&m, |n| n.choice(id, session::CODEC, Port::None, number)));
         if let Err(e) = opened {
             self.forget(&session);
             return Err(e);
@@ -297,9 +354,16 @@ impl Seen {
                 }
             }
             _ if p.flags & FAILED != 0 => self.error = Some((p.kind, p.flags)),
+            // The firmware says it again on the pictures' port once that is subscribed:
+            // the stream's is the one that counts.
             _ if p.kind == session::SETTINGS_CHANGE => {
-                self.change = true;
-                self.paused = true;
+                if p.port == Port::Stream as u32 {
+                    self.change = true;
+                    self.paused = true;
+                    self.owed = self.pictures_run;
+                } else {
+                    self.owed = false;
+                }
             }
             _ if p.kind == session::BUFFER => self.buffer(p.payload),
             _ => Self::push(&mut self.answered, (p.kind, p.port), &mut self.dropped),
@@ -311,8 +375,13 @@ impl Seen {
             return;
         };
         match b.kind {
-            Kind::Stream => Self::push(&mut self.stream_back, b.index, &mut self.dropped),
-            Kind::Picture => {
+            Kind::Picture if self.encoder => {
+                Self::push(&mut self.stream_back, b.index, &mut self.dropped);
+            }
+            Kind::Stream if !self.encoder => {
+                Self::push(&mut self.stream_back, b.index, &mut self.dropped);
+            }
+            Kind::Picture | Kind::Stream => {
                 let last = b.flags & (session::LAST_OF_DRAIN | session::LAST_BEFORE_CHANGE) != 0;
                 let done = Done {
                     index: b.index,
@@ -320,20 +389,24 @@ impl Seen {
                     bytes: b.data_bytes,
                     stamp: b.stamp,
                     last,
-                    bad: self.damaged
-                        || self.picture_kind & NOT_SHOWN != 0
-                        || (b.data_bytes == 0 && !last),
+                    drained: b.flags & session::LAST_OF_DRAIN != 0,
+                    bad: !self.encoder
+                        && (self.damaged
+                            || self.picture_kind & NOT_SHOWN != 0
+                            || (b.data_bytes == 0 && !last)),
                     kind: self.picture_kind,
                 };
                 self.picture_kind = 0;
                 self.damaged = false;
                 Self::push(&mut self.pictures, done, &mut self.dropped);
             }
-            _ => {
-                if b.flags & session::RELEASED != 0 {
-                    Self::push(&mut self.released, b.address, &mut self.dropped);
-                }
-            }
+            // A buffer of the session's own that comes back is let go, whether it was asked
+            // back or its port stopped (02 §5.3).
+            kind => Self::push(
+                &mut self.released,
+                (kind, b.index, b.address),
+                &mut self.dropped,
+            ),
         }
     }
 }
@@ -439,11 +512,13 @@ impl Session {
         {
             let mut seen = self.seen.lock();
             let mut own = self.own.lock();
-            while let Some(address) = seen.released.pop_front() {
-                if let Some(at) = own
-                    .iter()
-                    .position(|o| o.asked_back && o.buffer.address == address)
-                {
+            // By kind and number as well as address: one that went another way (a
+            // reference, when its port stopped) may have left its address to a new one.
+            while let Some((kind, index, address)) = seen.released.pop_front() {
+                let the_one = |o: &Own| {
+                    o.kind == kind && o.buffer.index == index && o.buffer.address == address
+                };
+                if let Some(at) = own.iter().position(the_one) {
                     gone.push(own.swap_remove(at));
                 }
             }
@@ -460,17 +535,29 @@ impl Session {
         index: u32,
         bytes: u64,
     ) -> Result<(), Trouble> {
-        let len = usize::try_from(bytes).map_err(|_| Trouble::NoMemory)?;
+        self.give_on(v, m, kind, index, bytes, kind.port())
+    }
+
+    /// The same, on a port that is not the kind's own.
+    fn give_on(
+        &self,
+        v: &Video,
+        m: &Shared,
+        kind: Kind,
+        index: u32,
+        bytes: u64,
+        port: Port,
+    ) -> Result<(), Trouble> {
         let size = u32::try_from(bytes).map_err(|_| Trouble::NoMemory)?;
-        let memory = m.tag.coherent::<u8>(len).map_err(|_| Trouble::NoMemory)?;
-        let buffer = Buffer::empty(kind, index, memory.bus_addr(), size);
+        let memory = own_memory(m, bytes)?;
+        let buffer = Buffer::empty(kind, index, memory.addr(), size);
         self.own.lock().push(Own {
             kind,
             buffer,
             asked_back: false,
             _memory: memory,
         });
-        v.send(m, |n| n.buffer(self.id, &buffer, false))
+        v.send(m, |n| n.buffer_on(self.id, &buffer, false, port))
     }
 
     /// Asks the firmware for the session's own buffers of these kinds back.
@@ -559,6 +646,16 @@ impl Session {
             })?;
             self.answer(v, s, session::SUBSCRIBE, Port::Stream, "a subscription")?;
             self.answer(v, s, session::SUBSCRIBE, Port::Stream, "a subscription")?;
+        } else {
+            // A later start, as after a seek: the stream's settings as they are now known,
+            // and working buffers anew (02 §5.4 steps 1 and 4).
+            let set = self.seen.lock().settings;
+            for &property in session::settings(self.codec) {
+                v.send_if(&m, |n| set.message(n, id, property, Port::Stream))?;
+            }
+            self.reap();
+            self.ask_back(v, &m, &[Kind::Bin, Kind::Comv, Kind::NonComv, Kind::Line])?;
+            self.working(v, &m, &set)?;
         }
         v.send(&m, |n| {
             n.command(id, session::START, session::ANSWER, Port::Stream)
@@ -676,6 +773,7 @@ impl Session {
         for i in 0..set.pictures {
             self.give(v, &m, Kind::Reference, i, reference)?;
         }
+        self.seen.lock().pictures_run = true;
         let mut steps = self.steps.lock();
         steps.pictures_started = true;
         steps.format = Some(format);
@@ -746,15 +844,33 @@ impl Session {
                 _ => {}
             }
         }
+        if port == Port::Pictures && !self.encoder {
+            // A program may stop its queue the moment it hears of a change. The firmware
+            // is then still at the pictures of the old settings, and a port stopped under
+            // it gives no pictures when it starts again: it is given the time to say so.
+            let _ = self.wait(v, s, CHANGE_NS, &mut |seen| !seen.owed);
+            let mut seen = self.seen.lock();
+            seen.owed = false;
+            seen.pictures_run = false;
+        }
         v.send(&m, |n| {
             n.command(self.id, session::STOP, session::ANSWER_KEEP, port)
         })?;
         self.answer(v, s, session::STOP, port, "the stop of a port")?;
         let mut seen = self.seen.lock();
-        if port == Port::Pictures {
+        if self.encoder {
+            // An encoder's pictures come back as a decoder's stream buffers do.
+            if port == Port::Pictures {
+                seen.stream_back.clear();
+            } else {
+                seen.pictures.clear();
+            }
+        } else if port == Port::Pictures {
             seen.pictures.clear();
-            drop(seen);
             // The reference pictures are of the size that was; the next start makes new ones.
+            // The firmware gave them back before it answered.
+            seen.released.retain(|r| r.0 != Kind::Reference);
+            drop(seen);
             let mut old = Vec::new();
             let mut own = self.own.lock();
             while let Some(at) = own.iter().position(|o| o.kind == Kind::Reference) {
@@ -805,3 +921,5 @@ impl Session {
         self.seen.lock().dropped
     }
 }
+
+mod encode;

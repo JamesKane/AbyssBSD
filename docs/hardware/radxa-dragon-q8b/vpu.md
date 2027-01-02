@@ -8,7 +8,8 @@ brings the codec up by hand, in stages (`dev.msm.N.video` of `msm`): its power, 
 ends with its version read; the memory it shares with its firmware, through the main SMMU (`smmuv2`, streams `0x2a00`
 and `0x2a07` under the mask `0x400`, memory from `0x25800000` up); and its firmware, loaded by the secure world
 (`qcom_scm`, peripheral 9, then the protected addresses), started, and sent the first message; and a decoder session
-driven from inside the kernel (`video=5`, below). Programs decode H.264, HEVC and VP9 through `/dev/video0` (below). On the board the power stage
+driven from inside the kernel (`video=5`, below). Programs decode H.264, HEVC and VP9 through `/dev/video0` and encode
+H.264 and HEVC through `/dev/video1` (below). On the board the power stage
 works, and so does the memory stage: the hypervisor takes both stream matches
 (matches 10 and 11, bank 8). The firmware stage (2027-01-01) loads and starts the firmware, whose status word reads `0x3`, and
 sends it the three first messages (system initialization, a request for its version, power collapse between frames); it answers
@@ -50,8 +51,62 @@ large and too small), 275 sessions with every picture equal to a software decode
 (`ffmpeg -c:v h264_v4l2m2m`) decodes them and a 640x360 MP4 with B pictures to the same pictures and time stamps as
 its software decoder, and two at once. HEVC and VP9 streams of 320x240 and 1280x720 (8 bits) decode the same way, from
 the test program (raw HEVC, VP9 in IVF; 108 runs in nine orders) and from FFmpeg's `hevc_v4l2m2m` and `vp9_v4l2m2m`
-(MP4 and WebM; 60 runs), every picture and time stamp a software decode's. Not built or not tried: 10 bits, a change of
-settings within a stream, a seek (stop and start of the stream's queue), buffers by descriptor, the encoder.
+(MP4 and WebM; 60 runs), every picture and time stamp a software decode's.
+
+**More of the decoder** (Q8B, 2027-01-01; every picture a software decode's):
+
+- **10 bits.** A stream of more than 8 bits (HEVC Main 10, VP9 profile 2) has its pictures in `P010`: 16 bits a sample,
+  lines of twice the width rounded up to 256 bytes. The capture format becomes that when the stream's settings come,
+  whatever the program chose. Four streams of 320x240 and 1280x720 in three orders of set-up. FFmpeg's `*_v4l2m2m`
+  decoders do not decode such a stream: they ask for NV12, and when the settings come with the size they guessed they
+  do not make their buffers anew, so no picture fits and they wait for ever.
+- **A change of settings within a stream.** The firmware pauses the stream's port, gives the pictures of the old
+  settings, the last flagged, and says the change again on the pictures' port. The driver raises the event at once and
+  passes the flag; the program's new start of its queue takes the stream's working buffers back, gives new ones and
+  resumes the port. A program that stops its queue the moment it hears of the change is waited for (up to 0.5 s) until
+  the firmware has said the change on the pictures' port. H.264 and HEVC streams that go between 320x240 and 1280x720
+  four times, in both manners.
+- **A seek.** The stream's queue, or both, stopped and started again: the firmware gives a stopped port's working
+  buffers back by itself (without the flag that marks an answer to asking for them), and asking for one it has given
+  back is a session error (`0x4000006`). The new start sends the stream's settings as they are known, frees what came
+  back and gives working buffers anew. H.264, HEVC, VP9 and 10-bit streams, sought once pictures had come.
+- **Buffers by descriptor.** Pictures read through descriptors from `VIDIOC_EXPBUF`, and pictures decoded into the
+  graphics card's dumb buffers given with `V4L2_MEMORY_DMABUF`, 8 and 10 bits, streams that change size among them.
+- **Which of its buffers the firmware has let go** is told by kind, number and address together. By address alone, a
+  reference picture that went when its port stopped left its address to a new working buffer, which was then freed
+  under the firmware: it wrote to memory it no longer reached (the SMMU keeps the address, `dev.smmuv2.0.state`,
+  "bank 8: a fault at"), gave no more pictures and then raised its own failure interrupt.
+- **A file closed in mid-stream** (a program killed) keeps its session where its leases find it until the firmware has
+  closed it: the file's buffers go while the driver's thread stops the ports, and a lease given up in that time is
+  kept. Taken away at once, the firmware wrote to them, as above. An encode and a decode killed after three seconds
+  leave the codec working.
+- **A session's own buffers** are made of runs of at most 2 MiB that the SMMU shows the codec as one: an encoder's
+  largest is 24 MiB, and memory below 4 GiB is not to be had in one run of that.
+
+**The encoder** (`driver/src/video/encoder.rs`, `session/encode.rs`; settings and buffer sizes from `qcom_iris::encode`)
+is `/dev/video1` (`Iris Encoder`): NV12 pictures on the output queue, H.264 or HEVC on the capture queue. A picture is
+stored in lines of its width rounded up to 128 and in its height rounded up to 32 lines, the two chroma samples below
+those lines; the crop selection says what part is coded. The session opens and both of the firmware's ports start when
+both queues have started: the pictures' port first, with the size, the crop, the lines and the colour description, then
+the stream's with the coded size and the frame rate; the settings (profile, level, rate control, bit rate, key frame
+distance, quantiser limits, entropy coding, headers before every key frame) go before each. The controls are those of
+the interface for these; the bit rate, the key frame distance and a key frame on request act while pictures are coded.
+The firmware says which buffers are key frames only when asked (a subscription to the picture type on the stream's
+port, which it acts on and never answers). The encoder's stop command drains on the pictures' port; the last buffer is
+flagged. On the Q8B `tests/user/v4l2enc.c` and FFmpeg's `h264_v4l2m2m` and `hevc_v4l2m2m` code sixty pictures of
+320x240, 640x360, 640x480, 1280x720 and 1920x1080 at 2 Mbit/s: every stream decodes in software to the pictures given,
+39 dB (1920x1080) to 55 dB (320x240), and the decoder above decodes them to the same pictures as software. FFmpeg's
+own streams of 320x240 are wrong: it writes lines of the picture's width, not of the line length the format says, so
+only widths that are multiples of 128 come out right from it. FFmpeg's encoder wants a raw stream as its output
+(`-f h264`, `-f hevc`).
+
+**A line length that is not a multiple of 128 was tried once** (the picture's own width, for FFmpeg's sake): that boot
+ended with the firmware's failure and a reset of the machine into its crash-dump mode. The cause was not looked for
+further; the driver gives the firmware only multiples of 128.
+
+Not built or not tried: the compressed picture formats (`QC08C`, `QC10C`), 10-bit encoding, layers, rotation, B
+pictures from the encoder, more than a second or two of encoding at a time, what the bit rate comes to over a long
+stream.
 
 **The test from inside the kernel** (`video=5`, `6`, `7`, with the firmware running; `driver/src/video/decode.rs`) puts
 an H.264 stream from `/boot/firmware/test/` (`one.h264`, `many.h264`, `hd.h264`: our own test data, one access unit

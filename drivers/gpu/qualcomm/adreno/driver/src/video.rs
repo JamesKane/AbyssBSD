@@ -29,6 +29,7 @@ use sync::SpinLock;
 use vm::dma::{Backend, DmaCoherent, DmaConstraints, DmaTag};
 
 mod decode;
+pub(crate) mod encoder;
 pub(crate) mod program;
 mod session;
 
@@ -66,6 +67,9 @@ struct Shared {
     failure: DmaCoherent<u8>,
     /// Where a session's buffers come from: memory the codec reaches.
     tag: DmaTag,
+    /// The same memory by its physical address: the pieces of a buffer too large to be had
+    /// in one run, which the codec is then shown as one.
+    pieces: DmaTag,
 }
 
 impl hfi::Shared for Shared {
@@ -140,7 +144,7 @@ pub(crate) struct Video {
     /// The decoder's files that need the driver's thread: to start their pictures, and to
     /// close their sessions.
     attention: SpinLock<alloc::vec::Vec<Arc<program::Ctx>>>,
-    closing: SpinLock<alloc::vec::Vec<Arc<program::Ctx>>>,
+    closing: SpinLock<alloc::vec::Vec<Arc<dyn program::Closing>>>,
 }
 
 impl Video {
@@ -285,6 +289,7 @@ impl Video {
             queues,
             failure,
             tag,
+            pieces: self.tag.clone(),
         });
         *self.shared.lock() = Some(Arc::clone(&m));
         Ok(m)

@@ -87,6 +87,40 @@ fn errno(e: &Trouble) -> Errno {
     }
 }
 
+/// The memory shared with the codec's firmware, which the first program to come starts and
+/// which then stays.
+pub(super) fn firmware(dev: &Arc<Device>, s: &Sleepable) -> Result<Arc<Shared>, Errno> {
+    let video = dev.video.as_ref().ok_or(Errno::ENXIO)?;
+    if video.running().is_err() {
+        if video.starting.swap(true, Ordering::AcqRel) {
+            return Err(Errno::EBUSY);
+        }
+        let name = qcom_iris::boot::FIRMWARE;
+        let image = drm::read_firmware(s, name).map_err(|e| format!("no {name}: {e:?}"));
+        let text = video.run(s, image);
+        dev.log(format_args!("video codec: {text}"));
+        video.starting.store(false, Ordering::Release);
+    }
+    video.running().map_err(|_| Errno::ENXIO)
+}
+
+/// Who a lease is of: told when it is dropped.
+pub(super) trait Holder: Send + Sync {
+    /// A lease of `side` goes. Returns `lent` if the firmware cannot be using its pages,
+    /// and keeps it otherwise until the session closes.
+    fn let_go(&self, side: Side, lent: Lent) -> Option<Lent>;
+}
+
+/// A file whose session the driver's thread closes.
+pub(crate) trait Closing: Send + Sync {
+    fn finish(&self, s: &Sleepable);
+}
+
+/// The kernel's errno for what went wrong with a session.
+pub(super) fn errno_of(e: &Trouble) -> Errno {
+    errno(e)
+}
+
 /// The device: the codec of one `msm`.
 pub(crate) struct Decoder(pub(crate) Arc<Device>);
 
@@ -100,19 +134,7 @@ impl v4l2::Device for Decoder {
     }
 
     fn open(&self, s: &Sleepable, file: Arc<Handle>) -> Result<Arc<dyn Context>, Errno> {
-        let video = self.0.video.as_ref().ok_or(Errno::ENXIO)?;
-        if video.running().is_err() {
-            // The first program to come starts the firmware, which then stays.
-            if video.starting.swap(true, Ordering::AcqRel) {
-                return Err(Errno::EBUSY);
-            }
-            let name = qcom_iris::boot::FIRMWARE;
-            let image = drm::read_firmware(s, name).map_err(|e| format!("no {name}: {e:?}"));
-            let text = video.run(s, image);
-            self.0.log(format_args!("video codec: {text}"));
-            video.starting.store(false, Ordering::Release);
-        }
-        let m = video.running().map_err(|_| Errno::ENXIO)?;
+        let m = firmware(&self.0, s)?;
         let mut set = Settings::guess(Codec::H264);
         (set.width, set.height) = FIRST;
         let ctx = Arc::new_cyclic(|me| Ctx {
@@ -125,6 +147,7 @@ impl v4l2::Device for Decoder {
             state: SpinLock::new(State {
                 session: None,
                 codec: Codec::H264,
+                format: Picture::Nv12,
                 set,
                 known: false,
                 stream_on: false,
@@ -159,6 +182,8 @@ struct State {
     session: Option<Arc<Session>>,
     /// The codec of the stream's format.
     codec: Codec,
+    /// The pictures' format: the program's choice until the stream's depth is known.
+    format: Picture,
     /// The stream's settings: the firmware's once `known`, a guess from what the program
     /// said of the stream before.
     set: Settings,
@@ -193,13 +218,28 @@ pub(crate) struct Ctx {
     state: SpinLock<State>,
 }
 
-/// The stride, lines and bytes of a picture for a stream of `set`.
-fn picture(set: &Settings) -> (u32, u32, u32) {
-    let (stride, lines) = Picture::Nv12
+/// The width in samples, the lines, the bytes of a line and the bytes of a picture of
+/// `format` for a stream of `set` (03 §2.2).
+fn picture(set: &Settings, format: Picture) -> (u32, u32, u32, u32) {
+    let (width, lines) = format
         .stride_lines(set.width, set.height)
         .unwrap_or((set.width, set.height));
-    let bytes = u32::try_from(Picture::Nv12.bytes(set.width, set.height)).unwrap_or(u32::MAX);
-    (stride, lines, bytes)
+    let line = if format == Picture::P010 {
+        2 * width
+    } else {
+        width
+    };
+    let bytes = u32::try_from(format.bytes(set.width, set.height)).unwrap_or(u32::MAX);
+    (width, lines, line, bytes)
+}
+
+/// The format of pictures for a stream of `depth` bits (03 §2.2).
+const fn format_for(depth: u32) -> Picture {
+    if depth > 8 {
+        Picture::P010
+    } else {
+        Picture::Nv12
+    }
 }
 
 impl Ctx {
@@ -217,9 +257,9 @@ impl Ctx {
     /// the stream's settings are known and the program's buffers fit them. With the turn.
     fn begin_pictures(&self, s: &Sleepable) -> Result<(), Errno> {
         let v = self.video()?;
-        let session = {
+        let (session, format) = {
             let state = self.state.lock();
-            let (_, _, bytes) = picture(&state.set);
+            let (_, _, _, bytes) = picture(&state.set, state.format);
             let fits = state.picture_bytes >= bytes
                 && self.lent.load(Ordering::Acquire) >= state.set.pictures;
             if !state.capture_on || state.pictures_on || !state.known || !fits {
@@ -228,10 +268,10 @@ impl Ctx {
             let Some(session) = state.session.clone() else {
                 return Ok(());
             };
-            session
+            (session, state.format)
         };
         let set = session
-            .start_pictures(v, s, Picture::Nv12)
+            .start_pictures(v, s, format)
             .map_err(|e| self.fail("the pictures' port", &e))?;
         let (held, drain) = {
             let mut state = self.state.lock();
@@ -261,20 +301,25 @@ impl Ctx {
             let _ = self.begin_pictures(s);
         }
     }
+}
 
+impl Closing for Ctx {
     /// Closes the session of a file that is closed, and lets go of what its leases kept.
     fn finish(&self, s: &Sleepable) {
         let _turn = self.turn.lock(s);
-        let (session, yard) = {
-            let mut state = self.state.lock();
-            (state.session.take(), core::mem::take(&mut state.yard))
-        };
-        let Some(session) = session else {
+        // The session stays where the leases look for it until the firmware has closed it:
+        // the file's buffers go while this runs, and the firmware still writes to them.
+        let Some(session) = self.state.lock().session.clone() else {
             return;
         };
         let closed = match self.video() {
             Ok(v) => session.close(v, s),
             Err(_) => Ok(()),
+        };
+        let yard = {
+            let mut state = self.state.lock();
+            state.session = None;
+            core::mem::take(&mut state.yard)
         };
         if let Ok(v) = self.video() {
             v.answered.wake_all();
@@ -288,7 +333,9 @@ impl Ctx {
             core::mem::forget(yard);
         }
     }
+}
 
+impl Ctx {
     fn ask_thread(&self) {
         let Ok(v) = self.video() else {
             return;
@@ -332,7 +379,7 @@ impl Watcher for Ctx {
             if bad {
                 flags |= abi_v::V4L2_BUF_FLAG_ERROR;
             }
-            let ended = p.last && {
+            let ended = p.drained && {
                 let mut state = self.state.lock();
                 let running = state.drain == Drain::Running;
                 if running {
@@ -358,6 +405,7 @@ impl Watcher for Ctx {
                 let mut state = self.state.lock();
                 state.set = set;
                 state.known = true;
+                state.format = format_for(set.depth);
             }
             self.file.notice(Notice::SourceChange);
             self.ask_thread();
@@ -366,8 +414,8 @@ impl Watcher for Ctx {
 }
 
 /// A buffer's pages in the codec's reach.
-struct Lend {
-    ctx: Arc<Ctx>,
+pub(super) struct Lend {
+    ctx: Arc<dyn Holder>,
     side: Side,
     lent: Option<Lent>,
     ranges: Vec<(u64, u64)>,
@@ -375,6 +423,27 @@ struct Lend {
 }
 
 impl Lend {
+    /// A lease of `ranges`, which `holder`'s device reaches through `shared`'s SMMU domain.
+    pub(super) fn new(
+        holder: Arc<dyn Holder>,
+        shared: &Shared,
+        side: Side,
+        ranges: &[(u64, u64)],
+        pages: Arc<dyn Any + Send + Sync>,
+    ) -> Result<Self, Errno> {
+        let tag = &shared.tag;
+        let domain = tag.domain().ok_or(Errno::ENXIO)?;
+        let lent =
+            Lent::new(domain, ranges, true, tag.constraints(), pages).map_err(|_| Errno::ENOMEM)?;
+        Ok(Self {
+            ctx: holder,
+            side,
+            lent: Some(lent),
+            ranges: ranges.to_vec(),
+            memory: tag.memory(),
+        })
+    }
+
     /// Calls `f` for the kernel's address and length of each part of the first `bytes`.
     fn parts(&self, bytes: u64, f: &dyn Fn(*const u8, usize)) {
         let mut left = bytes;
@@ -413,23 +482,28 @@ impl Lease for Lend {
 
 impl Drop for Lend {
     fn drop(&mut self) {
-        if self.side == Side::Capture {
-            self.ctx.lent.fetch_sub(1, Ordering::AcqRel);
+        if let Some(lent) = self.lent.take() {
+            drop(self.ctx.let_go(self.side, lent));
         }
-        let Some(lent) = self.lent.take() else {
-            return;
-        };
-        let mut state = self.ctx.state.lock();
+    }
+}
+
+impl Holder for Ctx {
+    fn let_go(&self, side: Side, lent: Lent) -> Option<Lent> {
+        if side == Side::Capture {
+            self.lent.fetch_sub(1, Ordering::AcqRel);
+        }
+        let mut state = self.state.lock();
         let in_use = state.session.is_some()
-            && match self.side {
+            && match side {
                 Side::Output => state.stream_on,
                 Side::Capture => state.pictures_on,
             };
         if in_use {
             state.yard.push(lent);
+            None
         } else {
-            drop(state);
-            drop(lent);
+            Some(lent)
         }
     }
 }
@@ -442,21 +516,30 @@ impl Context for Ctx {
                 flags: abi_v::V4L2_FMT_FLAG_COMPRESSED | abi_v::V4L2_FMT_FLAG_DYN_RESOLUTION,
                 description: f.2,
             }),
-            Side::Capture => (index == 0).then_some(FormatName {
-                fourcc: abi_v::V4L2_PIX_FMT_NV12,
-                flags: 0,
-                description: "Y/UV 4:2:0",
-            }),
+            Side::Capture => match index {
+                0 => Some(FormatName {
+                    fourcc: abi_v::V4L2_PIX_FMT_NV12,
+                    flags: 0,
+                    description: "Y/UV 4:2:0",
+                }),
+                1 => Some(FormatName {
+                    fourcc: abi_v::V4L2_PIX_FMT_P010,
+                    flags: 0,
+                    description: "10-bit Y/UV 4:2:0",
+                }),
+                _ => None,
+            },
         }
     }
 
     fn sizes(&self, fourcc: u32) -> Option<Sizes> {
-        (fourcc == abi_v::V4L2_PIX_FMT_NV12 || STREAMS.iter().any(|f| f.0 == fourcc)).then_some(
-            Sizes {
-                width: (LEAST, MOST, 1),
-                height: (LEAST, MOST, 1),
-            },
-        )
+        (fourcc == abi_v::V4L2_PIX_FMT_NV12
+            || fourcc == abi_v::V4L2_PIX_FMT_P010
+            || STREAMS.iter().any(|f| f.0 == fourcc))
+        .then_some(Sizes {
+            width: (LEAST, MOST, 1),
+            height: (LEAST, MOST, 1),
+        })
     }
 
     fn format(&self, side: Side) -> Format {
@@ -477,13 +560,17 @@ impl Context for Ctx {
                 }
             }
             Side::Capture => {
-                let (stride, lines, bytes) = picture(set);
+                let (width, lines, line, bytes) = picture(set, state.format);
                 Format {
-                    width: stride,
+                    width,
                     height: lines,
-                    fourcc: abi_v::V4L2_PIX_FMT_NV12,
+                    fourcc: if state.format == Picture::P010 {
+                        abi_v::V4L2_PIX_FMT_P010
+                    } else {
+                        abi_v::V4L2_PIX_FMT_NV12
+                    },
                     size: bytes,
-                    line: stride,
+                    line,
                     colorspace: state.colorspace,
                     color: state.color,
                 }
@@ -518,6 +605,17 @@ impl Context for Ctx {
     }
 
     fn set_format(&self, side: Side, f: &mut Format) -> Result<(), Errno> {
+        if side == Side::Capture {
+            // The program's choice holds until the stream says how deep its samples are.
+            let mut state = self.state.lock();
+            if !state.known {
+                state.format = if f.fourcc == abi_v::V4L2_PIX_FMT_P010 {
+                    Picture::P010
+                } else {
+                    Picture::Nv12
+                };
+            }
+        }
         self.try_format(side, f);
         if side == Side::Output {
             let mut state = self.state.lock();
@@ -569,21 +667,12 @@ impl Context for Ctx {
         pages: Arc<dyn Any + Send + Sync>,
     ) -> Result<Box<dyn Lease>, Errno> {
         let me = self.me.upgrade().ok_or(Errno::ENXIO)?;
-        let tag = &self.shared.tag;
-        let domain = tag.domain().ok_or(Errno::ENXIO)?;
-        let lent =
-            Lent::new(domain, ranges, true, tag.constraints(), pages).map_err(|_| Errno::ENOMEM)?;
+        let lend = Lend::new(me, &self.shared, side, ranges, pages)?;
         if side == Side::Capture {
             self.lent.fetch_add(1, Ordering::AcqRel);
             self.state.lock().picture_bytes = length;
         }
-        Ok(Box::new(Lend {
-            ctx: me,
-            side,
-            lent: Some(lent),
-            ranges: ranges.to_vec(),
-            memory: tag.memory(),
-        }))
+        Ok(Box::new(lend))
     }
 
     fn start(&self, s: &Sleepable, side: Side) -> Result<(), Errno> {

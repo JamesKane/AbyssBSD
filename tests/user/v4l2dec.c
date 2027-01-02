@@ -6,7 +6,7 @@
  * machine has no such device, and, with no stream named, once it has asked the device what it
  * is: only the Radxa Dragon Q8B has one, and opening it starts the codec's firmware.
  *
- *	v4l2dec [-e] [-g WIDTHxHEIGHT] stream.h264 [pictures.nv12]
+ *	v4l2dec [-deix] [-g WIDTHxHEIGHT] [-k N] stream.h264 [pictures.nv12]
  *
  * decodes a stream of the codec its name says: H.264 (any name) or HEVC (.h265, .hevc) in
  * Annex B form, whose pictures each begin with an access unit delimiter, or VP9 in an IVF file
@@ -16,7 +16,13 @@
  * of stream event and then EPIPE. With -e it sets the pictures' queue up before the first
  * stream buffer instead, as a program that knows the stream from its container does, and keeps
  * its buffers when the stream's settings come if they are large and many enough. -g is the size
- * it says the stream has, which may be wrong.
+ * it says the stream has, which may be wrong. With -k it seeks once N pictures have come: it
+ * stops both queues, starts them again and gives the stream from its beginning, and only the
+ * pictures from then on are written. Pictures of more than 8 bits are written as P010. When the
+ * stream's settings change on the way, it takes the pictures up to the one marked last and
+ * then sets the pictures' queue up anew; with -i it does so at once, losing those. With -x
+ * the pictures' buffers are exported and read through their descriptors; with -d they are
+ * buffers of the first graphics card (/dev/dri/card0 to card3), given to the decoder by descriptor.
  *
  * The structures and numbers are those of the interface's header, <linux/videodev2.h>, which
  * is BSD-3-Clause for uses like this one; the system has no copy in its base.
@@ -167,6 +173,26 @@ struct v4l2_decoder_cmd {
 #define	CAPTURE			9	/* V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE */
 #define	OUTPUT			10	/* V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE */
 #define	MEMORY_MMAP		1
+#define	MEMORY_DMABUF		4
+
+struct v4l2_exportbuffer {
+	uint32_t type, index, plane, flags;
+	int32_t fd;
+	uint32_t reserved[11];
+};
+#define	VIDIOC_EXPBUF		_IOWR('V', 16, struct v4l2_exportbuffer)
+
+/* The two requests of a graphics card this needs. */
+struct drm_mode_create_dumb {
+	uint32_t height, width, bpp, flags, handle, pitch;
+	uint64_t size;
+};
+struct drm_prime_handle {
+	uint32_t handle, flags;
+	int32_t fd;
+};
+#define	DRM_IOCTL_PRIME_HANDLE_TO_FD	_IOWR('d', 0x2d, struct drm_prime_handle)
+#define	DRM_IOCTL_MODE_CREATE_DUMB	_IOWR('d', 0xb2, struct drm_mode_create_dumb)
 #define	CAP_M2M_MPLANE		0x00004000
 #define	CAP_STREAMING		0x04000000
 #define	FOURCC(a, b, c, d)	((a) | (b) << 8 | (c) << 16 | (uint32_t)(d) << 24)
@@ -174,6 +200,7 @@ struct v4l2_decoder_cmd {
 #define	PIX_HEVC		FOURCC('H', 'E', 'V', 'C')
 #define	PIX_VP90		FOURCC('V', 'P', '9', '0')
 #define	PIX_NV12		FOURCC('N', 'V', '1', '2')
+#define	PIX_P010		FOURCC('P', '0', '1', '0')
 #define	FLAG_ERROR		0x40
 #define	FLAG_LAST		0x00100000
 #define	EVENT_EOS		2
@@ -193,13 +220,17 @@ struct buffers {
 	unsigned count;
 	void *at[MOST_BUFFERS];
 	size_t length[MOST_BUFFERS];
+	/* How the buffers are had: mapped from the device, exported, or another device's. */
+	enum { MAPPED, EXPORTED, IMPORTED } how;
+	int fds[MOST_BUFFERS];
 };
 
 static struct buffers streams = { .type = OUTPUT }, pictures = { .type = CAPTURE };
-static unsigned stride, lines;
+static unsigned stride, lines, sample = 1;
 static struct v4l2_rect visible;
 static int pictures_on;
 static unsigned picture_bytes;
+static int card = -1;
 
 static void
 ask(unsigned long request, void *arg, const char *name)
@@ -212,7 +243,8 @@ ask(unsigned long request, void *arg, const char *name)
 static void
 make(struct buffers *b, unsigned count)
 {
-	struct v4l2_requestbuffers req = { .count = count, .type = b->type, .memory = MEMORY_MMAP };
+	struct v4l2_requestbuffers req = { .count = count, .type = b->type,
+	    .memory = b->how == IMPORTED ? MEMORY_DMABUF : MEMORY_MMAP };
 
 	ask(VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
 	if (req.count < count || req.count > MOST_BUFFERS)
@@ -220,26 +252,67 @@ make(struct buffers *b, unsigned count)
 	b->count = req.count;
 	for (unsigned i = 0; i < b->count; i++) {
 		struct v4l2_plane plane = { 0 };
-		struct v4l2_buffer buf = { .index = i, .type = b->type, .memory = MEMORY_MMAP,
+		struct v4l2_buffer buf = { .index = i, .type = b->type, .memory = req.memory,
 		    .m.planes = &plane, .length = 1 };
+		int from = fd;
+		off_t offset;
 
-		ask(VIDIOC_QUERYBUF, &buf, "VIDIOC_QUERYBUF");
-		b->length[i] = plane.length;
-		b->at[i] = mmap(NULL, plane.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd,
-		    plane.m.mem_offset);
+		b->fds[i] = -1;
+		if (b->how == IMPORTED) {
+			/* A buffer of the card, of whole pages. */
+			struct drm_mode_create_dumb dumb = { .width = 1024, .bpp = 32,
+			    .height = (picture_bytes + 4095) / 4096 };
+			struct drm_prime_handle prime = { .flags = O_CLOEXEC | O_RDWR };
+
+			/* The first card there is. */
+			for (int n = 0; card < 0 && n < 4; n++) {
+				char name[32];
+
+				snprintf(name, sizeof(name), "/dev/dri/card%d", n);
+				card = open(name, O_RDWR);
+			}
+			if (card < 0)
+				err(1, "/dev/dri/card0 to card3");
+			if (ioctl(card, DRM_IOCTL_MODE_CREATE_DUMB, &dumb) != 0)
+				err(1, "a buffer of the card");
+			prime.handle = dumb.handle;
+			if (ioctl(card, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) != 0)
+				err(1, "a descriptor for the card's buffer");
+			b->fds[i] = from = prime.fd;
+			b->length[i] = dumb.size;
+			offset = 0;
+		} else {
+			ask(VIDIOC_QUERYBUF, &buf, "VIDIOC_QUERYBUF");
+			b->length[i] = plane.length;
+			offset = plane.m.mem_offset;
+			if (b->how == EXPORTED) {
+				struct v4l2_exportbuffer e = { .type = b->type, .index = i,
+				    .flags = O_CLOEXEC | O_RDWR };
+
+				ask(VIDIOC_EXPBUF, &e, "VIDIOC_EXPBUF");
+				b->fds[i] = from = e.fd;
+				offset = 0;
+			}
+		}
+		b->at[i] = mmap(NULL, b->length[i], PROT_READ | PROT_WRITE, MAP_SHARED, from,
+		    offset);
 		if (b->at[i] == MAP_FAILED)
-			err(1, "mmap of buffer %u (%u bytes at %#x)", i, plane.length,
-			    plane.m.mem_offset);
+			err(1, "mmap of buffer %u (%zu bytes at %#jx)", i, b->length[i],
+			    (uintmax_t)offset);
 	}
 }
 
 static void
 unmake(struct buffers *b)
 {
-	struct v4l2_requestbuffers req = { .count = 0, .type = b->type, .memory = MEMORY_MMAP };
+	struct v4l2_requestbuffers req = { .count = 0, .type = b->type,
+	    .memory = b->how == IMPORTED ? MEMORY_DMABUF : MEMORY_MMAP };
 
-	for (unsigned i = 0; i < b->count; i++)
+	for (unsigned i = 0; i < b->count; i++) {
 		munmap(b->at[i], b->length[i]);
+		if (b->fds[i] >= 0)
+			close(b->fds[i]);
+	}
 	b->count = 0;
 	ask(VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS of none");
 }
@@ -248,9 +321,13 @@ static void
 give(struct buffers *b, unsigned index, size_t used, unsigned stamp)
 {
 	struct v4l2_plane plane = { .bytesused = (uint32_t)used, .length = (uint32_t)b->length[index] };
-	struct v4l2_buffer buf = { .index = index, .type = b->type, .memory = MEMORY_MMAP,
+	struct v4l2_buffer buf = { .index = index, .type = b->type,
+	    .memory = b->how == IMPORTED ? MEMORY_DMABUF : MEMORY_MMAP,
 	    .m.planes = &plane, .length = 1, .timestamp = { .tv_sec = stamp / 1000,
 	    .tv_usec = (stamp % 1000) * 1000 } };
+
+	if (b->how == IMPORTED)
+		plane.m.fd = b->fds[index];
 
 	ask(VIDIOC_QBUF, &buf, "VIDIOC_QBUF");
 }
@@ -275,19 +352,22 @@ start_pictures(int keep)
 		ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF of the pictures");
 		unmake(&pictures);
 	}
-	if (f.fmt.pix_mp.pixelformat != PIX_NV12 || f.fmt.pix_mp.num_planes != 1)
+	if ((f.fmt.pix_mp.pixelformat != PIX_NV12 && f.fmt.pix_mp.pixelformat != PIX_P010) ||
+	    f.fmt.pix_mp.num_planes != 1)
 		errx(1, "pictures of format %#x in %u planes", f.fmt.pix_mp.pixelformat,
 		    f.fmt.pix_mp.num_planes);
+	sample = f.fmt.pix_mp.pixelformat == PIX_P010 ? 2 : 1;
 	stride = f.fmt.pix_mp.plane_fmt[0].bytesperline;
 	lines = f.fmt.pix_mp.height;
 	ask(VIDIOC_G_SELECTION, &sel, "VIDIOC_G_SELECTION");
 	visible = sel.r;
-	if (visible.left + visible.width > stride || visible.top + visible.height > lines)
+	if ((visible.left + visible.width) * sample > stride ||
+	    visible.top + visible.height > lines)
 		errx(1, "a visible part of %ux%u at %d,%d in %ux%u", visible.width, visible.height,
 		    visible.left, visible.top, stride, lines);
-	fprintf(stderr, "pictures: %ux%u in %ux%u, %u bytes, at least %d buffers%s\n",
-	    visible.width, visible.height, stride, lines, f.fmt.pix_mp.plane_fmt[0].sizeimage,
-	    least.value, keep ? ", buffers kept" : "");
+	fprintf(stderr, "pictures: %ux%u in %ux%u, %u bytes a sample, %u bytes, at least %d buffers%s\n",
+	    visible.width, visible.height, stride, lines, sample,
+	    f.fmt.pix_mp.plane_fmt[0].sizeimage, least.value, keep ? ", buffers kept" : "");
 	if (keep)
 		return;
 	picture_bytes = f.fmt.pix_mp.plane_fmt[0].sizeimage;
@@ -311,11 +391,12 @@ write_picture(FILE *out, const uint8_t *p, size_t used)
 	if (out == NULL)
 		return;
 	for (unsigned y = 0; y < visible.height; y++)
-		fwrite(p + (size_t)(visible.top + y) * stride + visible.left, 1, visible.width, out);
+		fwrite(p + (size_t)(visible.top + y) * stride + visible.left * sample, 1,
+		    visible.width * sample, out);
 	p += (size_t)stride * lines;
 	for (unsigned y = 0; y < visible.height / 2; y++)
-		fwrite(p + (size_t)(visible.top / 2 + y) * stride + visible.left, 1, visible.width,
-		    out);
+		fwrite(p + (size_t)(visible.top / 2 + y) * stride + visible.left * sample, 1,
+		    visible.width * sample, out);
 }
 
 static uint32_t codec = PIX_H264;
@@ -358,14 +439,24 @@ main(int argc, char **argv)
 	struct v4l2_decoder_cmd stop = { .cmd = DEC_CMD_STOP };
 	int early = 0, type = OUTPUT, ch, stopped = 0, last = 0, ended = 0;
 	unsigned free_streams[STREAM_BUFFERS], nfree = 0, given = 0, got = 0, bad = 0, changes = 0;
-	unsigned width = 0, height = 0;
+	unsigned width = 0, height = 0, seek_after = 0;
+	int at_once = 0, changing = 0, ahead = 0;
+	size_t first = 0;
 	uint8_t *stream;
 	size_t len, at = 0;
 	FILE *in, *out = NULL;
 
-	while ((ch = getopt(argc, argv, "eg:")) != -1) {
+	while ((ch = getopt(argc, argv, "deg:ik:x")) != -1) {
 		if (ch == 'e')
 			early = 1;
+		else if (ch == 'd')
+			pictures.how = IMPORTED;
+		else if (ch == 'i')
+			at_once = 1;
+		else if (ch == 'x')
+			pictures.how = EXPORTED;
+		else if (ch == 'k')
+			seek_after = (unsigned)atoi(optarg);
 		else if (ch == 'g' && sscanf(optarg, "%ux%u", &width, &height) != 2)
 			errx(1, "-g WIDTHxHEIGHT");
 	}
@@ -396,6 +487,7 @@ main(int argc, char **argv)
 		/* The file's own header. */
 		at = len < 32 ? len : 32;
 	}
+	first = at;
 
 	if ((fd = open("/dev/video0", O_RDWR | O_NONBLOCK)) < 0)
 		err(1, "/dev/video0");
@@ -434,6 +526,30 @@ main(int argc, char **argv)
 		struct v4l2_event event;
 		int n;
 
+		if (seek_after != 0 && got >= seek_after && pictures_on) {
+			/* A seek: both queues stop, and the stream comes again from its start. */
+			type = OUTPUT;
+			ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF for the seek");
+			type = CAPTURE;
+			ask(VIDIOC_STREAMOFF, &type, "VIDIOC_STREAMOFF for the seek");
+			seek_after = 0;
+			got = 0;
+			stopped = 0;
+			at = first;
+			nfree = 0;
+			for (unsigned i = 0; i < STREAM_BUFFERS; i++)
+				free_streams[nfree++] = i;
+			if (out != NULL && (fflush(out) != 0 || ftruncate(fileno(out), 0) != 0 ||
+			    fseek(out, 0, SEEK_SET) != 0))
+				err(1, "truncating the pictures");
+			type = OUTPUT;
+			ask(VIDIOC_STREAMON, &type, "VIDIOC_STREAMON after the seek");
+			for (unsigned i = 0; i < pictures.count; i++)
+				give(&pictures, i, 0, 0);
+			type = CAPTURE;
+			ask(VIDIOC_STREAMON, &type, "VIDIOC_STREAMON after the seek");
+		}
+
 		while (at < len && nfree > 0) {
 			size_t skip, end = next_unit(stream, at, len, &skip);
 			unsigned index = free_streams[--nfree];
@@ -466,7 +582,13 @@ main(int argc, char **argv)
 			while (ioctl(fd, VIDIOC_DQEVENT, &event) == 0) {
 				if (event.type == EVENT_SOURCE_CHANGE) {
 					changes++;
-					start_pictures(early && changes == 1);
+					if (ahead)
+						/* Its last picture was taken before it was read. */
+						ahead = 0;
+					else if (pictures_on && !at_once && changes > 1)
+						changing = 1;
+					else
+						start_pictures(early && changes == 1);
 				} else if (event.type == EVENT_EOS)
 					ended = 1;
 			}
@@ -486,7 +608,9 @@ main(int argc, char **argv)
 			struct v4l2_buffer buf = { .type = CAPTURE, .memory = MEMORY_MMAP,
 			    .m.planes = &plane, .length = 1 };
 
-			while (!last && ioctl(fd, VIDIOC_DQBUF, &buf) == 0) {
+			int anew = 0;
+
+			while (!last && !anew && ioctl(fd, VIDIOC_DQBUF, &buf) == 0) {
 				if (buf.flags & FLAG_ERROR)
 					bad++;
 				else if (plane.bytesused != 0) {
@@ -494,12 +618,22 @@ main(int argc, char **argv)
 					write_picture(out, pictures.at[buf.index], plane.bytesused);
 				}
 				if (buf.flags & FLAG_LAST) {
-					if (stopped)
-						last = 1;
+					if (changing || !stopped) {
+						/*
+						 * The last of the old size. It may be taken here before
+						 * the event that tells of the change is read above.
+						 */
+						ahead = !changing;
+						changing = 0;
+						start_pictures(0);
+						anew = 1;
+						continue;
+					}
+					last = 1;
 				} else
 					give(&pictures, buf.index, 0, 0);
 			}
-			if (!last && errno != EAGAIN && errno != EPIPE)
+			if (!last && !anew && errno != EAGAIN && errno != EPIPE)
 				err(1, "VIDIOC_DQBUF of the pictures");
 		}
 	}

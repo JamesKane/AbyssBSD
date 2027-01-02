@@ -1190,6 +1190,8 @@ pub struct Msm {
     thread: SpinLock<Option<Arc<Thread>>>,
     /// The video decoder's node for programs.
     decoder: SpinLock<Option<Arc<v4l2::Unit>>>,
+    /// The video encoder's.
+    encoder: SpinLock<Option<Arc<v4l2::Unit>>>,
 }
 
 impl core::fmt::Debug for Msm {
@@ -1389,6 +1391,7 @@ impl Driver for Msm {
             card: SpinLock::new(None),
             thread: SpinLock::new(None),
             decoder: SpinLock::new(None),
+            encoder: SpinLock::new(None),
         })
     }
 
@@ -1421,6 +1424,15 @@ impl Driver for Msm {
                     *self.decoder.lock() = Some(unit);
                 }
                 Err(e) => self.dev.log(format_args!("no video decoder node: {e:?}")),
+            }
+            let encoder = Arc::new(video::encoder::Encoder(Arc::clone(&self.dev)));
+            match v4l2::register(encoder) {
+                Ok(unit) => {
+                    self.dev
+                        .log(format_args!("video encoder at /dev/{}", unit.name()));
+                    *self.encoder.lock() = Some(unit);
+                }
+                Err(e) => self.dev.log(format_args!("no video encoder node: {e:?}")),
             }
         }
         // The card: a render node, and the display firmware left running, if the driver can
@@ -1724,11 +1736,13 @@ impl Driver for Msm {
             p.quiet(&display::Regs(window));
         }
         drop(render);
-        // The decoder's files end here: their queues stop, and their sessions are closed
+        // The codec's files end here: their queues stop, and their sessions are closed
         // below, when the thread that would do it is gone.
-        let decoder = self.decoder.lock().take();
-        if let Some(unit) = decoder {
-            unit.unregister(cx.sleepable());
+        for node in [&self.decoder, &self.encoder] {
+            let unit = node.lock().take();
+            if let Some(unit) = unit {
+                unit.unregister(cx.sleepable());
+            }
         }
         self.dev.exit.store(true, Ordering::Release);
         self.dev.queue.wake_all();
