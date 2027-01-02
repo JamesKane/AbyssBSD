@@ -111,8 +111,27 @@ fn setup() {
             user: &ARENA,
             pages,
             now_ns: || 5_000_000_123,
+            export: |_, _, _, pages, _, _| Ok(30 + i32::try_from(pages).unwrap()),
+            import: another_devices,
         });
     });
+}
+
+/// The buffers of "another device" by descriptor: 5 and 6 name one of four pages, 7 another
+/// of four, 8 one of a single page.
+fn another_devices(_: &Sleepable, fd: i32) -> Result<crate::Imported, Errno> {
+    let (at, pages, identity) = match fd {
+        5 | 6 => (0x4000_0000, 4, 0x55),
+        7 => (0x5000_0000, 4, 0x77),
+        8 => (0x6000_0000, 1, 0x88),
+        _ => return Err(Errno::EBADF),
+    };
+    Ok(crate::Imported {
+        ranges: alloc::vec![(at, pages * 4096)],
+        bytes: pages * 4096,
+        keep: Arc::new(()),
+        identity,
+    })
 }
 
 /// What the fake device was asked, in order.
@@ -129,7 +148,20 @@ struct Fake {
 struct FakeContext {
     asked: Arc<Mutex<Asked>>,
     formats: Mutex<[Format; 2]>,
+    /// The one control of its own, the time of a frame, and the part of a picture it codes.
+    bitrate: Mutex<i32>,
+    time: Mutex<(u32, u32)>,
+    coded: Mutex<Rect>,
 }
+
+const BITRATE: crate::Control = crate::Control {
+    id: v::V4L2_CID_MPEG_VIDEO_BITRATE,
+    name: "Video Bitrate",
+    kind: crate::ControlKind::Integer,
+    least: 1,
+    most: 100,
+    default: 10,
+};
 
 struct FakeLease(
     u64,
@@ -188,6 +220,14 @@ impl Device for Fake {
         Ok(Arc::new(FakeContext {
             asked: Arc::clone(&self.asked),
             formats: Mutex::new([stream, pictures]),
+            bitrate: Mutex::new(BITRATE.default),
+            time: Mutex::new((1, 30)),
+            coded: Mutex::new(Rect {
+                left: 0,
+                top: 0,
+                width: 320,
+                height: 240,
+            }),
         }))
     }
 }
@@ -289,6 +329,43 @@ impl Context for FakeContext {
     }
     fn closed(&self) {
         self.asked.lock().unwrap().log.push("closed".into());
+    }
+    fn controls(&self) -> &'static [crate::Control] {
+        &[BITRATE]
+    }
+    fn control(&self, id: u32) -> Option<i32> {
+        (id == BITRATE.id).then(|| *self.bitrate.lock().unwrap())
+    }
+    fn set_control(&self, _: &Sleepable, id: u32, value: i32) -> Result<(), Errno> {
+        assert_eq!(id, BITRATE.id);
+        *self.bitrate.lock().unwrap() = value;
+        Ok(())
+    }
+    fn interval(&self, _: Side) -> Option<(u32, u32)> {
+        Some(*self.time.lock().unwrap())
+    }
+    fn set_interval(&self, _: Side, time: (u32, u32)) -> Result<(u32, u32), Errno> {
+        let whole = (1, time.1 / time.0.max(1));
+        *self.time.lock().unwrap() = whole;
+        Ok(whole)
+    }
+    fn crop(&self) -> Option<(Rect, Rect)> {
+        let stored = Rect {
+            left: 0,
+            top: 0,
+            width: 384,
+            height: 256,
+        };
+        Some((stored, *self.coded.lock().unwrap()))
+    }
+    fn set_crop(&self, r: Rect) -> Result<Rect, Errno> {
+        let r = Rect {
+            left: 0,
+            top: 0,
+            ..r
+        };
+        *self.coded.lock().unwrap() = r;
+        Ok(r)
     }
 }
 
@@ -707,4 +784,237 @@ fn a_device_that_goes_takes_its_buffers_and_is_told_once() {
     drop(r.file);
     // The close of the file tells the driver nothing more.
     assert!(r.asked.lock().unwrap().log.is_empty());
+}
+
+impl Rig {
+    /// `VIDIOC_REQBUFS` for buffers that are other devices'.
+    fn reqbufs_of_descriptors(&self, side: Side, count: u32) -> Result<u32, Errno> {
+        let mut arg = [0u8; v::requestbuffers::SIZE];
+        v::put32(&mut arg, v::requestbuffers::COUNT, count);
+        v::put32(&mut arg, v::requestbuffers::TYPE, side.buf_type());
+        v::put32(&mut arg, v::requestbuffers::MEMORY, v::V4L2_MEMORY_DMABUF);
+        self.ioctl(v::VIDIOC_REQBUFS, &mut arg)?;
+        Ok(v::get32(&arg, v::requestbuffers::COUNT))
+    }
+
+    /// `VIDIOC_QBUF` of the buffer a descriptor names.
+    fn qbuf_descriptor(&self, side: Side, index: u32, fd: u32, memory: u32) -> Result<(), Errno> {
+        let mut plane = [0u8; v::plane::SIZE];
+        v::put32(&mut plane, v::plane::MEM_OFFSET, fd);
+        ARENA.copy_out(PLANE, &plane).unwrap();
+        let mut arg = Self::buffer(side, index);
+        v::put32(&mut arg, v::buffer::MEMORY, memory);
+        self.ioctl(v::VIDIOC_QBUF, &mut arg)
+    }
+
+    fn done(&self, side: Side, index: u32, used: u32) {
+        self.handle().done(
+            side,
+            &Done {
+                index,
+                used,
+                stamp_ns: 0,
+                flags: 0,
+            },
+        );
+    }
+}
+
+#[test]
+fn another_devices_buffers_are_lent_when_they_are_queued() {
+    let _turn = turn();
+    let r = Rig::new();
+    let side = Side::Capture;
+    assert_eq!(r.reqbufs_of_descriptors(side, 3), Ok(3));
+    // Nothing is lent before a descriptor says what.
+    assert!(r.log().is_empty());
+    r.stream(side, true).unwrap();
+    let _ = r.log();
+    let dmabuf = v::V4L2_MEMORY_DMABUF;
+
+    r.qbuf_descriptor(side, 0, 5, dmabuf).unwrap();
+    assert_eq!(
+        r.log(),
+        ["lend 16384", "for device 16384", "give Capture 0 used 0"]
+    );
+    // What the program sees of it: the descriptor and the other device's size.
+    let mut arg = Rig::buffer(side, 0);
+    r.ioctl(v::VIDIOC_QUERYBUF, &mut arg).unwrap();
+    assert_eq!(v::get32(&arg, v::buffer::MEMORY), dmabuf);
+    assert_eq!(Rig::plane(v::plane::MEM_OFFSET), 5);
+    assert_eq!(Rig::plane(v::plane::LENGTH), 16384);
+    // Queued twice it is refused, as any buffer is.
+    assert_eq!(r.qbuf_descriptor(side, 0, 5, dmabuf), Err(Errno::EINVAL));
+
+    // The same memory under another descriptor keeps its lease.
+    r.done(side, 0, 100);
+    r.dqbuf(side).unwrap();
+    let _ = r.log();
+    r.qbuf_descriptor(side, 0, 6, dmabuf).unwrap();
+    assert_eq!(r.log(), ["for device 16384", "give Capture 0 used 0"]);
+
+    // Other memory is lent anew, and the old lease ends.
+    r.done(side, 0, 100);
+    r.dqbuf(side).unwrap();
+    let _ = r.log();
+    r.qbuf_descriptor(side, 0, 7, dmabuf).unwrap();
+    assert_eq!(
+        r.log(),
+        ["lend 16384", "for device 16384", "give Capture 0 used 0"]
+    );
+    assert_eq!(r.asked.lock().unwrap().leases, 1);
+
+    // Too small for a picture, not a buffer at all, and the wrong kind of queue.
+    assert_eq!(r.qbuf_descriptor(side, 1, 8, dmabuf), Err(Errno::EINVAL));
+    assert_eq!(r.qbuf_descriptor(side, 1, 9, dmabuf), Err(Errno::EBADF));
+    assert_eq!(
+        r.qbuf_descriptor(side, 1, 5, v::V4L2_MEMORY_MMAP),
+        Err(Errno::EINVAL)
+    );
+    // Such a buffer has no pages of the file's to map.
+    assert!(r.file.mmap_for(0x4_0000, 1, true).is_err());
+
+    r.stream(side, false).unwrap();
+    assert_eq!(r.reqbufs_of_descriptors(side, 0), Ok(0));
+    assert_eq!(r.asked.lock().unwrap().leases, 0);
+}
+
+#[test]
+fn a_buffer_is_exported_as_a_descriptor() {
+    let _turn = turn();
+    let r = Rig::new();
+    assert_eq!(r.reqbufs(Side::Capture, 3), Ok(3));
+    let mut arg = [0u8; v::exportbuffer::SIZE];
+    v::put32(&mut arg, v::exportbuffer::TYPE, Side::Capture.buf_type());
+    v::put32(&mut arg, v::exportbuffer::INDEX, 1);
+    v::put32(&mut arg, v::exportbuffer::FLAGS, abi::fcntl::O_CLOEXEC);
+    r.ioctl(v::VIDIOC_EXPBUF, &mut arg).unwrap();
+    // The fake says 30 and the pages it was given: a picture here is four.
+    assert_eq!(v::get32(&arg, v::exportbuffer::FD), 34);
+
+    v::put32(&mut arg, v::exportbuffer::INDEX, 3);
+    assert_eq!(r.ioctl(v::VIDIOC_EXPBUF, &mut arg), Err(Errno::EINVAL));
+    v::put32(&mut arg, v::exportbuffer::INDEX, 1);
+    v::put32(&mut arg, v::exportbuffer::PLANE, 1);
+    assert_eq!(r.ioctl(v::VIDIOC_EXPBUF, &mut arg), Err(Errno::EINVAL));
+    // A buffer that is another device's is that device's to export.
+    assert_eq!(r.reqbufs_of_descriptors(Side::Capture, 3), Ok(3));
+    v::put32(&mut arg, v::exportbuffer::PLANE, 0);
+    assert_eq!(r.ioctl(v::VIDIOC_EXPBUF, &mut arg), Err(Errno::EINVAL));
+}
+
+#[test]
+fn a_devices_own_controls_its_frame_time_and_its_crop() {
+    let _turn = turn();
+    let r = Rig::new();
+    // The controls in the order of their numbers: the two of every device, then its own.
+    let mut ids = Vec::new();
+    let mut id = 0;
+    loop {
+        let mut q = [0u8; v::queryctrl::SIZE];
+        v::put32(&mut q, v::queryctrl::ID, id | v::V4L2_CTRL_FLAG_NEXT_CTRL);
+        if r.ioctl(v::VIDIOC_QUERYCTRL, &mut q).is_err() {
+            break;
+        }
+        id = v::get32(&q, v::queryctrl::ID);
+        ids.push((id, v::get32(&q, v::queryctrl::FLAGS)));
+    }
+    let read_only = v::V4L2_CTRL_FLAG_READ_ONLY | v::V4L2_CTRL_FLAG_VOLATILE;
+    assert_eq!(
+        ids,
+        [
+            (v::V4L2_CID_MIN_BUFFERS_FOR_CAPTURE, read_only),
+            (v::V4L2_CID_MIN_BUFFERS_FOR_OUTPUT, read_only),
+            (BITRATE.id, 0)
+        ]
+    );
+
+    let mut c = [0u8; v::control::SIZE];
+    let set = |c: &mut [u8], id: u32, value: u32| {
+        v::put32(c, v::control::ID, id);
+        v::put32(c, v::control::VALUE, value);
+    };
+    set(&mut c, BITRATE.id, 42);
+    r.ioctl(v::VIDIOC_S_CTRL, &mut c).unwrap();
+    set(&mut c, BITRATE.id, 0);
+    r.ioctl(v::VIDIOC_G_CTRL, &mut c).unwrap();
+    assert_eq!(v::get32(&c, v::control::VALUE), 42);
+    // Outside its limits, one that is not the device's, and one nobody sets.
+    set(&mut c, BITRATE.id, 101);
+    assert_eq!(r.ioctl(v::VIDIOC_S_CTRL, &mut c), Err(Errno::ERANGE));
+    set(&mut c, BITRATE.id + 1, 1);
+    assert_eq!(r.ioctl(v::VIDIOC_S_CTRL, &mut c), Err(Errno::EINVAL));
+    set(&mut c, v::V4L2_CID_MIN_BUFFERS_FOR_CAPTURE, 1);
+    assert_eq!(r.ioctl(v::VIDIOC_S_CTRL, &mut c), Err(Errno::EINVAL));
+
+    // Several at once; trying them sets nothing.
+    let at = BASE + 0x200;
+    let mut one = [0u8; v::ext_control::SIZE];
+    v::put32(&mut one, v::ext_control::ID, BITRATE.id);
+    v::put32(&mut one, v::ext_control::VALUE, 7);
+    ARENA.copy_out(at, &one).unwrap();
+    let mut e = [0u8; v::ext_controls::SIZE];
+    v::put32(&mut e, v::ext_controls::COUNT, 1);
+    v::put64(&mut e, v::ext_controls::CONTROLS, at);
+    r.ioctl(v::VIDIOC_TRY_EXT_CTRLS, &mut e).unwrap();
+    r.ioctl(v::VIDIOC_G_CTRL, &mut c).ok();
+    set(&mut c, BITRATE.id, 0);
+    r.ioctl(v::VIDIOC_G_CTRL, &mut c).unwrap();
+    assert_eq!(v::get32(&c, v::control::VALUE), 42);
+    r.ioctl(v::VIDIOC_S_EXT_CTRLS, &mut e).unwrap();
+    r.ioctl(v::VIDIOC_G_CTRL, &mut c).unwrap();
+    assert_eq!(v::get32(&c, v::control::VALUE), 7);
+
+    // The time of a frame.
+    let mut p = [0u8; v::streamparm::SIZE];
+    v::put32(&mut p, v::streamparm::TYPE, Side::Output.buf_type());
+    r.ioctl(v::VIDIOC_G_PARM, &mut p).unwrap();
+    assert_eq!(v::get32(&p, v::streamparm::DENOMINATOR), 30);
+    v::put32(&mut p, v::streamparm::NUMERATOR, 1001);
+    v::put32(&mut p, v::streamparm::DENOMINATOR, 60000);
+    r.ioctl(v::VIDIOC_S_PARM, &mut p).unwrap();
+    assert_eq!(
+        v::get32(&p, v::streamparm::CAPABILITY),
+        v::V4L2_CAP_TIMEPERFRAME
+    );
+    assert_eq!(
+        (
+            v::get32(&p, v::streamparm::NUMERATOR),
+            v::get32(&p, v::streamparm::DENOMINATOR)
+        ),
+        (1, 59)
+    );
+
+    // The part of its pictures an encoder codes, and the size they are stored in.
+    let mut sel = [0u8; v::selection::SIZE];
+    v::put32(&mut sel, v::selection::TYPE, Side::Output.buf_type());
+    v::put32(&mut sel, v::selection::TARGET, v::V4L2_SEL_TGT_CROP_BOUNDS);
+    r.ioctl(v::VIDIOC_G_SELECTION, &mut sel).unwrap();
+    assert_eq!(v::get32(&sel, v::selection::WIDTH), 384);
+    v::put32(&mut sel, v::selection::TARGET, v::V4L2_SEL_TGT_CROP);
+    v::put32(&mut sel, v::selection::LEFT, 8);
+    v::put32(&mut sel, v::selection::WIDTH, 300);
+    v::put32(&mut sel, v::selection::HEIGHT, 200);
+    r.ioctl(v::VIDIOC_S_SELECTION, &mut sel).unwrap();
+    assert_eq!(v::get32(&sel, v::selection::LEFT), 0);
+    r.ioctl(v::VIDIOC_G_SELECTION, &mut sel).unwrap();
+    assert_eq!(
+        (
+            v::get32(&sel, v::selection::WIDTH),
+            v::get32(&sel, v::selection::HEIGHT)
+        ),
+        (300, 200)
+    );
+    // The pictures a decoder gives are not the program's to cut.
+    v::put32(&mut sel, v::selection::TYPE, Side::Capture.buf_type());
+    assert_eq!(r.ioctl(v::VIDIOC_S_SELECTION, &mut sel), Err(Errno::EINVAL));
+
+    // An encoder is told of the end as a decoder is.
+    let _ = r.log();
+    let mut cmd = [0u8; v::encoder_cmd::SIZE];
+    v::put32(&mut cmd, v::encoder_cmd::CMD, v::V4L2_ENC_CMD_STOP);
+    r.ioctl(v::VIDIOC_TRY_ENCODER_CMD, &mut cmd).unwrap();
+    assert!(r.log().is_empty());
+    r.ioctl(v::VIDIOC_ENCODER_CMD, &mut cmd).unwrap();
+    assert_eq!(r.log(), ["Stop"]);
 }

@@ -76,6 +76,27 @@ pub struct Env {
     pub pages: &'static dyn PageOps,
     /// Nanoseconds of uptime, on the clock programs read as `CLOCK_MONOTONIC`.
     pub now_ns: fn() -> u64,
+    /// A new descriptor in the calling process for `pages` pages of an object from
+    /// `first_page`, which other devices and programs take as a buffer (`VIDIOC_EXPBUF`);
+    /// close on exec and open for writing as the flags say.
+    pub export: Export,
+    /// The buffer the calling process's descriptor names.
+    pub import: fn(&Sleepable, i32) -> Result<Imported, Errno>,
+}
+
+/// [`Env::export`].
+pub type Export = fn(&Sleepable, &Arc<Object>, u64, u64, bool, bool) -> Result<i32, Errno>;
+
+/// Another device's buffer, named by a descriptor.
+#[allow(missing_debug_implementations, reason = "it holds a trait object")]
+pub struct Imported {
+    /// Its pages in order, as physical address and length.
+    pub ranges: Vec<(u64, u64)>,
+    pub bytes: u64,
+    /// Keeps the pages.
+    pub keep: Arc<dyn Any + Send + Sync>,
+    /// The same for two descriptors of one buffer, and for no two buffers that both live.
+    pub identity: usize,
 }
 
 static ENV: Once<Env> = Once::new();
@@ -202,6 +223,28 @@ pub struct Done {
     pub flags: u32,
 }
 
+/// What a control's value is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKind {
+    Integer,
+    Boolean,
+    /// One of a list, by its number.
+    Menu,
+    /// No value: setting it does something.
+    Button,
+}
+
+/// A control of a device's own.
+#[derive(Clone, Copy, Debug)]
+pub struct Control {
+    pub id: u32,
+    pub name: &'static str,
+    pub kind: ControlKind,
+    pub least: i32,
+    pub most: i32,
+    pub default: i32,
+}
+
 /// What a program tells a decoder or encoder between buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -294,6 +337,45 @@ pub trait Context: Send + Sync {
     /// # Errors
     /// `EBUSY` when it does not fit what the device is doing.
     fn command(&self, s: &Sleepable, c: Command) -> Result<(), Errno>;
+    /// The controls of the device's own, in the order of their numbers.
+    fn controls(&self) -> &'static [Control] {
+        &[]
+    }
+    /// The value of one of them.
+    fn control(&self, _id: u32) -> Option<i32> {
+        None
+    }
+    /// Sets one of them, to a value within its limits.
+    ///
+    /// # Errors
+    /// `EBUSY` while it cannot change.
+    fn set_control(&self, _s: &Sleepable, _id: u32, _value: i32) -> Result<(), Errno> {
+        Err(Errno::EINVAL)
+    }
+    /// The time of a frame on a queue, as a fraction of a second, where the device has one
+    /// (an encoder).
+    fn interval(&self, _side: Side) -> Option<(u32, u32)> {
+        None
+    }
+    /// Sets it, and returns what it is then.
+    ///
+    /// # Errors
+    /// `ENOTTY` for a device without one; `EINVAL` for one it cannot do.
+    fn set_interval(&self, _side: Side, _time: (u32, u32)) -> Result<(u32, u32), Errno> {
+        Err(Errno::ENOTTY)
+    }
+    /// For a device that takes pictures (an encoder): the size they are stored in and the
+    /// part of it that is the picture.
+    fn crop(&self) -> Option<(Rect, Rect)> {
+        None
+    }
+    /// Sets that part, and returns what it is then.
+    ///
+    /// # Errors
+    /// `EINVAL` for one the device cannot do.
+    fn set_crop(&self, _r: Rect) -> Result<Rect, Errno> {
+        Err(Errno::EINVAL)
+    }
     /// The file is closed, or the device gone. Called once, from where nothing may sleep:
     /// the driver ends the context's work in its own time, and reports nothing more.
     fn closed(&self);
@@ -313,11 +395,17 @@ enum Place {
 }
 
 struct Buffer {
-    object: Arc<Object>,
+    /// Its pages, unless they are another device's.
+    object: Option<Arc<Object>>,
     first_page: u64,
     length: u32,
-    /// Shared so that its cache work is done outside the state's lock.
-    lease: Arc<dyn Lease>,
+    /// Shared so that its cache work is done outside the state's lock. A buffer of a queue
+    /// of descriptors has one from when the first descriptor is queued.
+    lease: Option<Arc<dyn Lease>>,
+    /// Of the other device's buffer it is now ([`Imported::identity`]), and the descriptor
+    /// the program named it by.
+    identity: usize,
+    fd: i32,
     place: Place,
     used: u32,
     flags: u32,
@@ -333,6 +421,12 @@ struct Slot(u32);
 #[derive(Default)]
 struct Queue {
     buffers: Vec<Buffer>,
+    /// `V4L2_MEMORY_DMABUF`: the buffers are other devices', named at each `VIDIOC_QBUF`.
+    descriptors: bool,
+    /// The bytes of the format the buffers were made for: the least a capture buffer of
+    /// another device's must have. The format may move on (a stream's settings change)
+    /// while buffers made for the one before are still being filled.
+    made_for: u32,
     streaming: bool,
     /// Indexes, in the order they were queued or done.
     waiting: VecDeque<Slot>,
@@ -688,9 +782,11 @@ impl Open {
     fn reqbufs(&self, c: &dyn Context, arg: &mut [u8]) -> Result<(), Errno> {
         let env = Self::env()?;
         let side = Side::of(v::get32(arg, v::requestbuffers::TYPE)).ok_or(Errno::EINVAL)?;
-        if v::get32(arg, v::requestbuffers::MEMORY) != v::V4L2_MEMORY_MMAP {
-            return Err(Errno::EINVAL);
-        }
+        let descriptors = match v::get32(arg, v::requestbuffers::MEMORY) {
+            v::V4L2_MEMORY_MMAP => false,
+            v::V4L2_MEMORY_DMABUF => true,
+            _ => return Err(Errno::EINVAL),
+        };
         let mut count = v::get32(arg, v::requestbuffers::COUNT);
         let old = {
             let mut state = self.handle.state.lock();
@@ -704,6 +800,7 @@ impl Open {
         };
         drop(old);
         let mut made = Vec::new();
+        let made_for = c.format(side).size;
         if count != 0 {
             count = count.clamp(c.min_buffers(side).max(1), MAX_BUFFERS);
             let length = c.format(side).size;
@@ -712,6 +809,22 @@ impl Open {
             }
             let pages = u64::from(length).div_ceil(addr::PAGE_SIZE);
             for index in 0..count {
+                if descriptors {
+                    made.push(Buffer {
+                        object: None,
+                        first_page: u64::MAX,
+                        length: 0,
+                        lease: None,
+                        identity: 0,
+                        fd: -1,
+                        place: Place::Program,
+                        used: 0,
+                        flags: 0,
+                        stamp_ns: 0,
+                        sequence: 0,
+                    });
+                    continue;
+                }
                 let first_page = u64::from(offset(side, index)) / addr::PAGE_SIZE;
                 let object = Object::anonymous(env.pages);
                 object.set_shared();
@@ -730,10 +843,12 @@ impl Open {
                 let keep: Arc<dyn Any + Send + Sync> = Arc::new(Arc::clone(&object));
                 let lease: Arc<dyn Lease> = Arc::from(c.lend(side, length, &ranges, keep)?);
                 made.push(Buffer {
-                    object,
+                    object: Some(object),
                     first_page,
                     length,
-                    lease,
+                    lease: Some(lease),
+                    identity: 0,
+                    fd: -1,
                     place: Place::Program,
                     used: 0,
                     flags: 0,
@@ -742,12 +857,18 @@ impl Open {
                 });
             }
         }
-        self.handle.state.lock().queues[side.at()].buffers = made;
+        {
+            let mut state = self.handle.state.lock();
+            let q = &mut state.queues[side.at()];
+            q.buffers = made;
+            q.descriptors = descriptors;
+            q.made_for = made_for;
+        }
         v::put32(arg, v::requestbuffers::COUNT, count);
         v::put32(
             arg,
             v::requestbuffers::CAPABILITIES,
-            v::V4L2_BUF_CAP_SUPPORTS_MMAP,
+            v::V4L2_BUF_CAP_SUPPORTS_MMAP | v::V4L2_BUF_CAP_SUPPORTS_DMABUF,
         );
         Ok(())
     }
@@ -759,18 +880,28 @@ impl Open {
         if v::get32(arg, v::buffer::LENGTH) == 0 || planes == 0 {
             return Err(Errno::EINVAL);
         }
-        let (length, used, flags, stamp_ns, sequence, place) = {
+        let (length, used, flags, stamp_ns, sequence, place, fd) = {
             let state = self.handle.state.lock();
-            let b = state.queues[side.at()]
-                .buffers
-                .get(index as usize)
-                .ok_or(Errno::EINVAL)?;
-            (b.length, b.used, b.flags, b.stamp_ns, b.sequence, b.place)
+            let q = &state.queues[side.at()];
+            let b = q.buffers.get(index as usize).ok_or(Errno::EINVAL)?;
+            (
+                b.length,
+                b.used,
+                b.flags,
+                b.stamp_ns,
+                b.sequence,
+                b.place,
+                q.descriptors.then_some(b.fd),
+            )
         };
         let mut plane = [0u8; v::plane::SIZE];
         v::put32(&mut plane, v::plane::BYTESUSED, used);
         v::put32(&mut plane, v::plane::LENGTH, length);
-        v::put32(&mut plane, v::plane::MEM_OFFSET, offset(side, index));
+        v::put32(
+            &mut plane,
+            v::plane::MEM_OFFSET,
+            fd.map_or(offset(side, index), i32::cast_unsigned),
+        );
         env.user.copy_out(planes, &plane)?;
         let place_flags = match place {
             Place::Program => 0,
@@ -800,7 +931,15 @@ impl Open {
             (signed.rem_euclid(1_000_000_000) / 1000).cast_unsigned(),
         );
         v::put32(arg, v::buffer::SEQUENCE, sequence);
-        v::put32(arg, v::buffer::MEMORY, v::V4L2_MEMORY_MMAP);
+        v::put32(
+            arg,
+            v::buffer::MEMORY,
+            if fd.is_some() {
+                v::V4L2_MEMORY_DMABUF
+            } else {
+                v::V4L2_MEMORY_MMAP
+            },
+        );
         v::put32(arg, v::buffer::LENGTH, 1);
         Ok(())
     }
@@ -809,15 +948,28 @@ impl Open {
         let env = Self::env()?;
         let side = Side::of(v::get32(arg, v::buffer::TYPE)).ok_or(Errno::EINVAL)?;
         let index = v::get32(arg, v::buffer::INDEX);
-        if v::get32(arg, v::buffer::MEMORY) != v::V4L2_MEMORY_MMAP {
-            return Err(Errno::EINVAL);
-        }
+        let descriptors = match v::get32(arg, v::buffer::MEMORY) {
+            v::V4L2_MEMORY_MMAP => false,
+            v::V4L2_MEMORY_DMABUF => true,
+            _ => return Err(Errno::EINVAL),
+        };
         let planes = v::get64(arg, v::buffer::PLANES);
         if v::get32(arg, v::buffer::LENGTH) == 0 || planes == 0 {
             return Err(Errno::EINVAL);
         }
         let mut plane = [0u8; v::plane::SIZE];
         env.user.copy_in(&mut plane, planes)?;
+        {
+            let state = self.handle.state.lock();
+            let q = &state.queues[side.at()];
+            let b = q.buffers.get(index as usize).ok_or(Errno::EINVAL)?;
+            if q.descriptors != descriptors || b.place != Place::Program {
+                return Err(Errno::EINVAL);
+            }
+        }
+        if descriptors {
+            self.take_descriptor(s, c, side, index, &plane)?;
+        }
         let stamp_ns = v::get64(arg, v::buffer::TIMESTAMP_SEC)
             .wrapping_mul(1_000_000_000)
             .wrapping_add(v::get64(arg, v::buffer::TIMESTAMP_USEC).wrapping_mul(1000));
@@ -839,16 +991,17 @@ impl Open {
             b.used = used;
             b.flags = 0;
             b.stamp_ns = stamp_ns;
+            let lease = b.lease.clone().ok_or(Errno::EINVAL)?;
             let given = Given {
                 index,
-                address: b.lease.address(),
+                address: lease.address(),
                 length: b.length,
                 used,
                 stamp_ns,
             };
             if streaming {
                 b.place = Place::Device;
-                Some((given, Arc::clone(&b.lease)))
+                Some((given, lease))
             } else {
                 b.place = Place::Waiting;
                 q.waiting.push_back(Slot(index));
@@ -871,6 +1024,94 @@ impl Open {
         self.describe(arg, side, index)
     }
 
+    /// Makes buffer `index` of a queue of descriptors the buffer that the descriptor in
+    /// `plane` names. A buffer queued again under another descriptor of the same memory
+    /// keeps its lease.
+    fn take_descriptor(
+        &self,
+        s: &Sleepable,
+        c: &dyn Context,
+        side: Side,
+        index: u32,
+        plane: &[u8],
+    ) -> Result<(), Errno> {
+        let env = Self::env()?;
+        let fd = v::get32(plane, v::plane::MEM_OFFSET).cast_signed();
+        if v::get32(plane, v::plane::DATA_OFFSET) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let imported = (env.import)(s, fd)?;
+        let least = match side {
+            Side::Output => v::get32(plane, v::plane::BYTESUSED),
+            Side::Capture => self.handle.state.lock().queues[side.at()].made_for,
+        };
+        let length = u32::try_from(imported.bytes).unwrap_or(u32::MAX);
+        if length == 0 || length < least || imported.identity == 0 {
+            return Err(Errno::EINVAL);
+        }
+        let same = {
+            let mut state = self.handle.state.lock();
+            let b = state.queues[side.at()]
+                .buffers
+                .get_mut(index as usize)
+                .ok_or(Errno::EINVAL)?;
+            b.fd = fd;
+            b.lease.is_some() && b.identity == imported.identity
+        };
+        if same {
+            return Ok(());
+        }
+        let lease: Arc<dyn Lease> =
+            Arc::from(c.lend(side, length, &imported.ranges, imported.keep)?);
+        let old = {
+            let mut state = self.handle.state.lock();
+            let b = state.queues[side.at()]
+                .buffers
+                .get_mut(index as usize)
+                .ok_or(Errno::EINVAL)?;
+            b.identity = imported.identity;
+            b.length = length;
+            b.lease.replace(lease)
+        };
+        drop(old);
+        Ok(())
+    }
+
+    /// A descriptor for a buffer's memory (`VIDIOC_EXPBUF`).
+    fn expbuf(&self, s: &Sleepable, arg: &mut [u8]) -> Result<(), Errno> {
+        let env = Self::env()?;
+        let side = Side::of(v::get32(arg, v::exportbuffer::TYPE)).ok_or(Errno::EINVAL)?;
+        let index = v::get32(arg, v::exportbuffer::INDEX);
+        let flags = v::get32(arg, v::exportbuffer::FLAGS);
+        if v::get32(arg, v::exportbuffer::PLANE) != 0
+            || flags & !(abi::fcntl::O_CLOEXEC | abi::fcntl::O_ACCMODE) != 0
+        {
+            return Err(Errno::EINVAL);
+        }
+        let (object, first_page, length) = {
+            let state = self.handle.state.lock();
+            let b = state.queues[side.at()]
+                .buffers
+                .get(index as usize)
+                .ok_or(Errno::EINVAL)?;
+            (
+                b.object.clone().ok_or(Errno::EINVAL)?,
+                b.first_page,
+                b.length,
+            )
+        };
+        let fd = (env.export)(
+            s,
+            &object,
+            first_page,
+            u64::from(length).div_ceil(addr::PAGE_SIZE),
+            flags & abi::fcntl::O_CLOEXEC != 0,
+            flags & abi::fcntl::O_ACCMODE != abi::fcntl::O_RDONLY,
+        )?;
+        v::put32(arg, v::exportbuffer::FD, fd.cast_unsigned());
+        Ok(())
+    }
+
     fn dqbuf(&self, s: &Sleepable, arg: &mut [u8], nonblock: bool) -> Result<(), Errno> {
         let side = Side::of(v::get32(arg, v::buffer::TYPE)).ok_or(Errno::EINVAL)?;
         loop {
@@ -882,8 +1123,11 @@ impl Open {
                     Some(Slot(index)) => {
                         let b = &mut q.buffers[index as usize];
                         b.place = Place::Program;
-                        let filled = (side == Side::Capture && b.used != 0)
-                            .then(|| (Arc::clone(&b.lease), b.used));
+                        let filled = b
+                            .lease
+                            .clone()
+                            .filter(|_| side == Side::Capture && b.used != 0)
+                            .map(|l| (l, b.used));
                         let last = b.flags & v::V4L2_BUF_FLAG_LAST != 0;
                         q.ended |= last;
                         Ok((index, filled))
@@ -940,15 +1184,20 @@ impl Open {
                         break;
                     };
                     let b = &mut q.buffers[index as usize];
+                    // A buffer that waits has its lease.
+                    let Some(lease) = b.lease.clone() else {
+                        b.place = Place::Program;
+                        continue;
+                    };
                     b.place = Place::Device;
                     let given = Given {
                         index,
-                        address: b.lease.address(),
+                        address: lease.address(),
                         length: b.length,
                         used: b.used,
                         stamp_ns: b.stamp_ns,
                     };
-                    (given, Arc::clone(&b.lease))
+                    (given, lease)
                 };
                 given.1.for_device(u64::from(match side {
                     Side::Output => given.0.used,
@@ -1037,8 +1286,112 @@ impl Open {
         match id {
             v::V4L2_CID_MIN_BUFFERS_FOR_CAPTURE => Ok(c.min_buffers(Side::Capture)),
             v::V4L2_CID_MIN_BUFFERS_FOR_OUTPUT => Ok(c.min_buffers(Side::Output)),
-            _ => Err(Errno::EINVAL),
+            _ => c.control(id).map(i32::cast_unsigned).ok_or(Errno::EINVAL),
         }
+    }
+
+    /// Sets a control of the device's own, or with `try_only` says whether it could be.
+    fn set_control(
+        s: &Sleepable,
+        c: &dyn Context,
+        id: u32,
+        value: i32,
+        try_only: bool,
+    ) -> Result<(), Errno> {
+        let control = c
+            .controls()
+            .iter()
+            .find(|k| k.id == id)
+            .ok_or(Errno::EINVAL)?;
+        if control.kind != ControlKind::Button && !(control.least..=control.most).contains(&value) {
+            return Err(Errno::ERANGE);
+        }
+        if try_only {
+            return Ok(());
+        }
+        c.set_control(s, id, value)
+    }
+
+    /// `VIDIOC_S_EXT_CTRLS` and `VIDIOC_TRY_EXT_CTRLS`.
+    fn set_ext_ctrls(
+        s: &Sleepable,
+        c: &dyn Context,
+        arg: &mut [u8],
+        try_only: bool,
+    ) -> Result<(), Errno> {
+        let env = Self::env()?;
+        let count = v::get32(arg, v::ext_controls::COUNT);
+        let at = v::get64(arg, v::ext_controls::CONTROLS);
+        if count > 64 {
+            return Err(Errno::EINVAL);
+        }
+        for i in 0..count {
+            let mut one = [0u8; v::ext_control::SIZE];
+            env.user
+                .copy_in(&mut one, at + u64::from(i) * v::ext_control::SIZE as u64)?;
+            Self::set_control(
+                s,
+                c,
+                v::get32(&one, v::ext_control::ID),
+                v::get32(&one, v::ext_control::VALUE).cast_signed(),
+                try_only,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `VIDIOC_G_PARM` and `VIDIOC_S_PARM`: the time of a frame.
+    fn parm(c: &dyn Context, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+        let side = match v::get32(arg, v::streamparm::TYPE) {
+            v::V4L2_BUF_TYPE_VIDEO_OUTPUT | v::V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE => Side::Output,
+            v::V4L2_BUF_TYPE_VIDEO_CAPTURE | v::V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE => Side::Capture,
+            _ => return Err(Errno::EINVAL),
+        };
+        let time = if req == v::VIDIOC_S_PARM {
+            c.set_interval(
+                side,
+                (
+                    v::get32(arg, v::streamparm::NUMERATOR),
+                    v::get32(arg, v::streamparm::DENOMINATOR),
+                ),
+            )?
+        } else {
+            c.interval(side).ok_or(Errno::ENOTTY)?
+        };
+        arg[4..].fill(0);
+        v::put32(arg, v::streamparm::CAPABILITY, v::V4L2_CAP_TIMEPERFRAME);
+        v::put32(arg, v::streamparm::NUMERATOR, time.0);
+        v::put32(arg, v::streamparm::DENOMINATOR, time.1);
+        Ok(())
+    }
+
+    /// The rectangle of the pictures an encoder takes (`VIDIOC_G_SELECTION` and
+    /// `VIDIOC_S_SELECTION` on the output queue).
+    fn crop(c: &dyn Context, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+        let (stored, crop) = c.crop().ok_or(Errno::EINVAL)?;
+        let target = v::get32(arg, v::selection::TARGET);
+        let r = if req == v::VIDIOC_S_SELECTION {
+            if target != v::V4L2_SEL_TGT_CROP {
+                return Err(Errno::EINVAL);
+            }
+            c.set_crop(Rect {
+                left: v::get32(arg, v::selection::LEFT),
+                top: v::get32(arg, v::selection::TOP),
+                width: v::get32(arg, v::selection::WIDTH),
+                height: v::get32(arg, v::selection::HEIGHT),
+            })?
+        } else {
+            match target {
+                v::V4L2_SEL_TGT_CROP => crop,
+                v::V4L2_SEL_TGT_CROP_DEFAULT | v::V4L2_SEL_TGT_CROP_BOUNDS => stored,
+                _ => return Err(Errno::EINVAL),
+            }
+        };
+        v::put32(arg, v::selection::LEFT, r.left);
+        v::put32(arg, v::selection::TOP, r.top);
+        v::put32(arg, v::selection::WIDTH, r.width);
+        v::put32(arg, v::selection::HEIGHT, r.height);
+        Ok(())
     }
 
     fn ext_ctrls(c: &dyn Context, arg: &mut [u8]) -> Result<(), Errno> {
@@ -1065,38 +1418,62 @@ impl Open {
         Ok(())
     }
 
-    fn queryctrl(arg: &mut [u8]) -> Result<(), Errno> {
-        const ALL: [(u32, &str); 2] = [
-            (
-                v::V4L2_CID_MIN_BUFFERS_FOR_CAPTURE,
-                "Min Number of Capture Buffers",
-            ),
-            (
-                v::V4L2_CID_MIN_BUFFERS_FOR_OUTPUT,
-                "Min Number of Output Buffers",
-            ),
+    fn queryctrl(c: &dyn Context, arg: &mut [u8]) -> Result<(), Errno> {
+        const BUFFERS: [Control; 2] = [
+            Control {
+                id: v::V4L2_CID_MIN_BUFFERS_FOR_CAPTURE,
+                name: "Min Number of Capture Buffers",
+                kind: ControlKind::Integer,
+                least: 1,
+                most: MAX_BUFFERS.cast_signed(),
+                default: 1,
+            },
+            Control {
+                id: v::V4L2_CID_MIN_BUFFERS_FOR_OUTPUT,
+                name: "Min Number of Output Buffers",
+                kind: ControlKind::Integer,
+                least: 1,
+                most: MAX_BUFFERS.cast_signed(),
+                default: 1,
+            },
         ];
         let asked = v::get32(arg, v::queryctrl::ID);
         let next = v::V4L2_CTRL_FLAG_NEXT_CTRL | v::V4L2_CTRL_FLAG_NEXT_COMPOUND;
         let id = asked & !next;
+        // The two of every device come before a codec's own by their numbers.
+        let mut all = BUFFERS.iter().chain(c.controls());
         let found = if asked & next != 0 {
-            ALL.iter().find(|c| c.0 > id)
+            all.find(|c| c.id > id)
         } else {
-            ALL.iter().find(|c| c.0 == id)
+            all.find(|c| c.id == id)
         };
-        let (id, name) = found.ok_or(Errno::EINVAL)?;
+        let k = found.ok_or(Errno::EINVAL)?;
+        let own = k.id >= v::V4L2_CID_CODEC_BASE;
         arg.fill(0);
-        v::put32(arg, v::queryctrl::ID, *id);
-        v::put32(arg, v::queryctrl::TYPE, v::V4L2_CTRL_TYPE_INTEGER);
-        v::put_text(arg, v::queryctrl::NAME, 32, name);
-        v::put32(arg, v::queryctrl::MINIMUM, 1);
-        v::put32(arg, v::queryctrl::MAXIMUM, MAX_BUFFERS);
+        v::put32(arg, v::queryctrl::ID, k.id);
+        v::put32(
+            arg,
+            v::queryctrl::TYPE,
+            match k.kind {
+                ControlKind::Integer => v::V4L2_CTRL_TYPE_INTEGER,
+                ControlKind::Boolean => v::V4L2_CTRL_TYPE_BOOLEAN,
+                ControlKind::Menu => v::V4L2_CTRL_TYPE_MENU,
+                ControlKind::Button => v::V4L2_CTRL_TYPE_BUTTON,
+            },
+        );
+        v::put_text(arg, v::queryctrl::NAME, 32, k.name);
+        v::put32(arg, v::queryctrl::MINIMUM, k.least.cast_unsigned());
+        v::put32(arg, v::queryctrl::MAXIMUM, k.most.cast_unsigned());
         v::put32(arg, v::queryctrl::STEP, 1);
-        v::put32(arg, v::queryctrl::DEFAULT, 1);
+        v::put32(arg, v::queryctrl::DEFAULT, k.default.cast_unsigned());
         v::put32(
             arg,
             v::queryctrl::FLAGS,
-            v::V4L2_CTRL_FLAG_READ_ONLY | v::V4L2_CTRL_FLAG_VOLATILE,
+            if own {
+                0
+            } else {
+                v::V4L2_CTRL_FLAG_READ_ONLY | v::V4L2_CTRL_FLAG_VOLATILE
+            },
         );
         Ok(())
     }
@@ -1104,6 +1481,15 @@ impl Open {
     fn selection(c: &dyn Context, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
         // Both requests name the capture queue by its single-planar type as well.
         let kind = v::get32(arg, 0);
+        if req != v::VIDIOC_G_CROP
+            && (kind == v::V4L2_BUF_TYPE_VIDEO_OUTPUT
+                || kind == v::V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
+        {
+            return Self::crop(c, req, arg);
+        }
+        if req == v::VIDIOC_S_SELECTION {
+            return Err(Errno::EINVAL);
+        }
         if kind != v::V4L2_BUF_TYPE_VIDEO_CAPTURE && kind != v::V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE {
             return Err(Errno::EINVAL);
         }
@@ -1158,12 +1544,14 @@ impl Open {
         req: u32,
         arg: &[u8],
     ) -> Result<(), Errno> {
+        // The two commands have the same numbers for a decoder and an encoder, in the
+        // same place.
         let command = match v::get32(arg, v::decoder_cmd::CMD) {
             v::V4L2_DEC_CMD_STOP => Command::Stop,
             v::V4L2_DEC_CMD_START => Command::Start,
             _ => return Err(Errno::EINVAL),
         };
-        if req == v::VIDIOC_TRY_DECODER_CMD {
+        if req == v::VIDIOC_TRY_DECODER_CMD || req == v::VIDIOC_TRY_ENCODER_CMD {
             return Ok(());
         }
         c.command(s, command)?;
@@ -1201,6 +1589,7 @@ impl CharDevice for Open {
             v::VIDIOC_ENUM_FMT => Self::enum_fmt(c, arg)?,
             v::VIDIOC_G_FMT | v::VIDIOC_S_FMT | v::VIDIOC_TRY_FMT => self.fmt(c, req, arg)?,
             v::VIDIOC_REQBUFS => self.reqbufs(c, arg)?,
+            v::VIDIOC_EXPBUF => self.expbuf(s, arg)?,
             v::VIDIOC_QUERYBUF => {
                 let side = Side::of(v::get32(arg, v::buffer::TYPE)).ok_or(Errno::EINVAL)?;
                 self.describe(arg, side, v::get32(arg, v::buffer::INDEX))?;
@@ -1215,10 +1604,25 @@ impl CharDevice for Open {
                 v::put32(arg, v::control::VALUE, value);
             }
             v::VIDIOC_G_EXT_CTRLS => Self::ext_ctrls(c, arg)?,
-            v::VIDIOC_QUERYCTRL => Self::queryctrl(arg)?,
-            v::VIDIOC_G_SELECTION | v::VIDIOC_G_CROP => Self::selection(c, req, arg)?,
+            v::VIDIOC_S_CTRL => Self::set_control(
+                s,
+                c,
+                v::get32(arg, v::control::ID),
+                v::get32(arg, v::control::VALUE).cast_signed(),
+                false,
+            )?,
+            v::VIDIOC_S_EXT_CTRLS => Self::set_ext_ctrls(s, c, arg, false)?,
+            v::VIDIOC_TRY_EXT_CTRLS => Self::set_ext_ctrls(s, c, arg, true)?,
+            v::VIDIOC_QUERYCTRL => Self::queryctrl(c, arg)?,
+            v::VIDIOC_G_PARM | v::VIDIOC_S_PARM => Self::parm(c, req, arg)?,
+            v::VIDIOC_G_SELECTION | v::VIDIOC_S_SELECTION | v::VIDIOC_G_CROP => {
+                Self::selection(c, req, arg)?;
+            }
             v::VIDIOC_ENUM_FRAMESIZES => Self::framesizes(c, arg)?,
-            v::VIDIOC_DECODER_CMD | v::VIDIOC_TRY_DECODER_CMD => {
+            v::VIDIOC_DECODER_CMD
+            | v::VIDIOC_TRY_DECODER_CMD
+            | v::VIDIOC_ENCODER_CMD
+            | v::VIDIOC_TRY_ENCODER_CMD => {
                 self.decoder_cmd(s, c, req, arg)?;
             }
             _ => return Err(Errno::ENOTTY),
@@ -1232,10 +1636,9 @@ impl CharDevice for Open {
             for b in &q.buffers {
                 if b.first_page == page {
                     let has = u64::from(b.length).div_ceil(addr::PAGE_SIZE);
-                    return if pages <= has {
-                        Ok(Arc::clone(&b.object))
-                    } else {
-                        Err(Errno::EINVAL)
+                    return match &b.object {
+                        Some(object) if pages <= has => Ok(Arc::clone(object)),
+                        _ => Err(Errno::EINVAL),
                     };
                 }
             }

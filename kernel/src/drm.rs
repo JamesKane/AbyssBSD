@@ -3,6 +3,8 @@
 //! for requests that carry pointers, the page pool buffers draw on, and
 //! the console for what the core refuses.
 
+use alloc::sync::Arc;
+
 use abi::errno::Errno;
 
 /// User memory, for `VERSION`'s name buffers.
@@ -99,5 +101,43 @@ pub(crate) fn init_video() {
         user: &UserCopies,
         pages: crate::mm::space::page_ops(),
         now_ns: crate::timers::now,
+        export: video_export,
+        import: video_import,
     });
+}
+
+/// A descriptor for a video buffer's pages, as a buffer the cards share.
+fn video_export(
+    s: &sched::Sleepable,
+    object: &Arc<vm::object::Object>,
+    first_page: u64,
+    pages: u64,
+    cloexec: bool,
+    rdwr: bool,
+) -> Result<i32, Errno> {
+    let gem = drm::gem::Gem::over(Arc::clone(object), first_page, pages)?;
+    crate::syscall::dmabuf::export(s, drm::DmaBuf::new(gem), cloexec, rdwr)
+}
+
+/// The system memory a descriptor's buffer is in, for a video device.
+fn video_import(s: &sched::Sleepable, fd: i32) -> Result<v4l2::Imported, Errno> {
+    let buf = crate::syscall::dmabuf::import(s, fd)?;
+    let gem = Arc::clone(buf.gem());
+    // A card's own memory is not for another device.
+    if !gem.in_system_memory() {
+        return Err(Errno::EINVAL);
+    }
+    let mut ranges: alloc::vec::Vec<(u64, u64)> = alloc::vec::Vec::new();
+    for at in gem.frames()?.into_iter().map(|p| p.addr().get()) {
+        match ranges.last_mut() {
+            Some(last) if last.0 + last.1 == at => last.1 += addr::PAGE_SIZE,
+            _ => ranges.push((at, addr::PAGE_SIZE)),
+        }
+    }
+    Ok(v4l2::Imported {
+        ranges,
+        bytes: gem.size(),
+        identity: Arc::as_ptr(&gem).addr(),
+        keep: gem,
+    })
 }

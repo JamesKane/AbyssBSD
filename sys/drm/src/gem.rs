@@ -99,6 +99,8 @@ pub struct Gem {
     range: Option<Arc<dyn core::any::Any + Send + Sync>>,
     /// The device's window does not reach it: it is never mapped.
     hidden: bool,
+    /// A run of the system's memory ([`Gem::new_run`]), whatever its placement says.
+    run: bool,
     /// What its clients say about its contents ([`Gem::metadata`]).
     metadata: sync::SpinLock<Vec<u8>>,
     /// How many handles name it, in all files.
@@ -151,6 +153,35 @@ impl Gem {
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: None,
             hidden: false,
+            run: false,
+            metadata: sync::SpinLock::new(Vec::new()),
+            handles: AtomicU32::new(0),
+            name: AtomicU32::new(0),
+            _live: Live::new(),
+        }))
+    }
+
+    /// A buffer over pages another subsystem made: the `pages` pages of `object` from its
+    /// page `offset`, which are system memory, cached, and stay while the object does (a
+    /// video device's buffer, shared with a card).
+    ///
+    /// # Errors
+    ///
+    /// `EINVAL` for no pages.
+    pub fn over(object: Arc<Object>, offset: PageIndex, pages: u64) -> Result<Arc<Self>, Errno> {
+        let size = pages.checked_mul(PAGE_SIZE).ok_or(Errno::EINVAL)?;
+        if size == 0 {
+            return Err(Errno::EINVAL);
+        }
+        Ok(Arc::new(Self {
+            object,
+            size,
+            placement: Placement::SYSTEM_NONCOHERENT,
+            offset,
+            resv: sync::SpinLock::new(crate::resv::Reservation::default()),
+            range: None,
+            hidden: false,
+            run: false,
             metadata: sync::SpinLock::new(Vec::new()),
             handles: AtomicU32::new(0),
             name: AtomicU32::new(0),
@@ -222,6 +253,7 @@ impl Gem {
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(range),
             hidden: false,
+            run: false,
             metadata: sync::SpinLock::new(Vec::new()),
             handles: AtomicU32::new(0),
             name: AtomicU32::new(0),
@@ -277,6 +309,7 @@ impl Gem {
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(tag(first)),
             hidden: false,
+            run: true,
             metadata: sync::SpinLock::new(Vec::new()),
             handles: AtomicU32::new(0),
             name: AtomicU32::new(0),
@@ -480,6 +513,13 @@ impl Gem {
                     .map_err(|_| Errno::ENOMEM)
             })
             .collect()
+    }
+
+    /// Whether its pages are the system's memory, which the kernel reaches by their
+    /// addresses and another device can be given: all but a card's own memory.
+    #[must_use]
+    pub fn in_system_memory(&self) -> bool {
+        self.run || !self.is_device()
     }
 
     /// The physical address of each of its pages, populating them if

@@ -175,6 +175,34 @@ pub const V4L2_CTRL_FLAG_VOLATILE: u32 = 0x80;
 pub const V4L2_CTRL_FLAG_NEXT_CTRL: u32 = 0x80000000;
 pub const V4L2_CTRL_FLAG_NEXT_COMPOUND: u32 = 0x40000000;
 pub const V4L2_CTRL_TYPE_INTEGER: u32 = 0x1;
+pub const V4L2_CTRL_TYPE_BOOLEAN: u32 = 0x2;
+pub const V4L2_CTRL_TYPE_MENU: u32 = 0x3;
+pub const V4L2_CTRL_TYPE_BUTTON: u32 = 0x4;
+/// In a stream parameter's capability: the time of a frame can be set.
+pub const V4L2_CAP_TIMEPERFRAME: u32 = 0x1000;
+/// In a format's flags: the frame interval is set on the compressed queue.
+pub const V4L2_FMT_FLAG_ENC_CAP_FRAME_INTERVAL: u32 = 0x10;
+pub const V4L2_ENC_CMD_START: u32 = 0;
+pub const V4L2_ENC_CMD_STOP: u32 = 1;
+/// The controls of codecs count from here.
+pub const V4L2_CID_CODEC_BASE: u32 = 0x0099_0900;
+pub const V4L2_CID_MPEG_VIDEO_B_FRAMES: u32 = V4L2_CID_CODEC_BASE + 202;
+pub const V4L2_CID_MPEG_VIDEO_GOP_SIZE: u32 = V4L2_CID_CODEC_BASE + 203;
+pub const V4L2_CID_MPEG_VIDEO_BITRATE_MODE: u32 = V4L2_CID_CODEC_BASE + 206;
+pub const V4L2_CID_MPEG_VIDEO_BITRATE: u32 = V4L2_CID_CODEC_BASE + 207;
+pub const V4L2_CID_MPEG_VIDEO_FRAME_RC_ENABLE: u32 = V4L2_CID_CODEC_BASE + 215;
+pub const V4L2_CID_MPEG_VIDEO_HEADER_MODE: u32 = V4L2_CID_CODEC_BASE + 216;
+pub const V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME: u32 = V4L2_CID_CODEC_BASE + 229;
+pub const V4L2_CID_MPEG_VIDEO_H264_MIN_QP: u32 = V4L2_CID_CODEC_BASE + 353;
+pub const V4L2_CID_MPEG_VIDEO_H264_MAX_QP: u32 = V4L2_CID_CODEC_BASE + 354;
+pub const V4L2_CID_MPEG_VIDEO_H264_ENTROPY_MODE: u32 = V4L2_CID_CODEC_BASE + 357;
+pub const V4L2_CID_MPEG_VIDEO_H264_LEVEL: u32 = V4L2_CID_CODEC_BASE + 359;
+pub const V4L2_CID_MPEG_VIDEO_H264_PROFILE: u32 = V4L2_CID_CODEC_BASE + 363;
+pub const V4L2_CID_MPEG_VIDEO_HEVC_MIN_QP: u32 = V4L2_CID_CODEC_BASE + 600;
+pub const V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP: u32 = V4L2_CID_CODEC_BASE + 601;
+pub const V4L2_CID_MPEG_VIDEO_HEVC_PROFILE: u32 = V4L2_CID_CODEC_BASE + 615;
+pub const V4L2_CID_MPEG_VIDEO_HEVC_LEVEL: u32 = V4L2_CID_CODEC_BASE + 616;
+pub const V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR: u32 = V4L2_CID_CODEC_BASE + 644;
 pub const V4L2_FRMSIZE_TYPE_STEPWISE: u32 = 0x3;
 pub const V4L2_FRMSIZE_TYPE_CONTINUOUS: u32 = 0x2;
 pub const VIDEO_MAX_FRAME: u32 = 0x20;
@@ -273,6 +301,16 @@ pub mod plane {
     pub const DATA_OFFSET: usize = 16;
 }
 
+/// `struct v4l2_exportbuffer`: a buffer to have a descriptor for.
+pub mod exportbuffer {
+    pub const SIZE: usize = 64;
+    pub const TYPE: usize = 0;
+    pub const INDEX: usize = 4;
+    pub const PLANE: usize = 8;
+    pub const FLAGS: usize = 12;
+    pub const FD: usize = 16;
+}
+
 /// `struct v4l2_event_subscription`: an event asked for.
 pub mod event_subscription {
     pub const SIZE: usize = 32;
@@ -301,6 +339,23 @@ pub mod decoder_cmd {
     pub const SIZE: usize = 72;
     pub const CMD: usize = 0;
     pub const FLAGS: usize = 4;
+}
+
+/// `struct v4l2_encoder_cmd`: the same for an encoder.
+pub mod encoder_cmd {
+    pub const SIZE: usize = 40;
+    pub const CMD: usize = 0;
+    pub const FLAGS: usize = 4;
+}
+
+/// `struct v4l2_streamparm`: a queue's frame interval. The capture and the output forms
+/// have these fields in the same places.
+pub mod streamparm {
+    pub const SIZE: usize = 204;
+    pub const TYPE: usize = 0;
+    pub const CAPABILITY: usize = 4;
+    pub const NUMERATOR: usize = 12;
+    pub const DENOMINATOR: usize = 16;
 }
 
 /// `struct v4l2_selection`: a rectangle of a queue.

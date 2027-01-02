@@ -2,12 +2,12 @@
 
 Status: partly built
 
-Hardware video decoders, as programs use them: a Video for Linux 2 memory-to-memory device, `/dev/videoN`. Built: the
-core (`sys/v4l2`), and one driver on it, the Qualcomm Iris decoder of the Radxa Dragon Q8B for H.264, HEVC and VP9
-([its notes](../hardware/radxa-dragon-q8b/vpu.md)). Not built: buffers passed as descriptors (`DMABUF`), encoders,
+Hardware video decoders and encoders, as programs use them: a Video for Linux 2 memory-to-memory device, `/dev/videoN`.
+Built: the core (`sys/v4l2`), and one driver on it, the Qualcomm Iris codec of the Radxa Dragon Q8B: a decoder for
+H.264, HEVC and VP9 and an encoder for H.264 and HEVC ([its notes](../hardware/radxa-dragon-q8b/vpu.md)). Not built:
 cameras.
 
-References: the Linux media interface documentation (the memory-to-memory stateful decoder interface) and
+References: the Linux media interface documentation (the memory-to-memory stateful decoder and encoder interfaces) and
 `<linux/videodev2.h>`, which is BSD-3-Clause for this use; the clean-room specification
 `~/Projects/OS/chinese-wall/specs/qcom-iris` chapter 03 for the driver.
 
@@ -30,17 +30,26 @@ driver that is unloaded. A driver registers a `Device`, and gives a `Context` fo
 |---|---|
 | `/dev/videoN` (mode 0660, group `video`), one file state per open | What the device is called |
 | The two queues and where each buffer is: the program's, waiting for the queue's start, the device's, done | The formats, sizes and the visible part of a picture |
-| A buffer's pages, which the program maps | The device's address for them (a lease), and the cache work before and after the device uses them |
+| A buffer's pages, which the program maps, or another device's that the program names by a descriptor | The device's address for them (a lease), and the cache work before and after the device uses them |
 | The waits: `VIDIOC_DQBUF`, `VIDIOC_DQEVENT`, `poll` | The start and stop of a queue, a buffer given to the device |
 | Events and who subscribed to them | Telling the file that a buffer is done, that the stream's settings changed, that the stream ended |
+| The requests for controls, the time of a frame and the part of a picture | Its own controls and their limits, and what a new value does |
 
 Both queues are multi-planar with one plane. The names are the interface's, which are the program's view: the **output**
-queue is what the program puts out (a decoder's stream), the **capture** queue what it captures (the pictures).
+queue is what the program puts out (a decoder's stream, an encoder's pictures), the **capture** queue what it captures
+(a decoder's pictures, an encoder's stream).
 
-**Buffers** (`VIDIOC_REQBUFS`, `MMAP` only) are pages of an anonymous memory object each, made when the buffers are and
-as large as the queue's format says. The program maps one with the offset `VIDIOC_QUERYBUF` gives. The driver lends the
-pages to its device once, when the buffer is made, and the lease ends when the buffers are freed or the file closes. A
-mapping the program keeps after that keeps the pages, which the device no longer reaches.
+**Buffers** are of one of two kinds, which `VIDIOC_REQBUFS` chooses for a queue:
+
+- `V4L2_MEMORY_MMAP`: pages of an anonymous memory object each, made when the buffers are and as large as the queue's
+  format says. The program maps one with the offset `VIDIOC_QUERYBUF` gives. The driver lends the pages to its device
+  once, when the buffer is made, and the lease ends when the buffers are freed or the file closes. A mapping the
+  program keeps after that keeps the pages, which the device no longer reaches. `VIDIOC_EXPBUF` gives such a buffer as
+  a descriptor (a shared graphics buffer, as a card's are), which another device can import and a program can map.
+- `V4L2_MEMORY_DMABUF`: the buffer has no memory until it is queued. `VIDIOC_QBUF` then carries the descriptor of a
+  shared graphics buffer, whose pages must be system memory and at least as many as the queue's format needs, and the
+  driver is lent those. The lease is kept while the same memory comes again, under whatever descriptor, and made anew
+  when other memory does. A card's own memory (a discrete card's) is refused with `EINVAL`.
 
 **Requests** of one file run one at a time. The two that wait do not hold the file's turn, so another thread can give a
 buffer while one waits for a picture. A file opened with `O_NONBLOCK` gets `EAGAIN` (or `ENOENT` from `VIDIOC_DQEVENT`)
@@ -59,11 +68,15 @@ are dropped before the unload returns, and the files answer `ENXIO` and `POLLHUP
 |---|---|
 | `VIDIOC_QUERYCAP` | `V4L2_CAP_VIDEO_M2M_MPLANE`, `V4L2_CAP_STREAMING` |
 | `VIDIOC_ENUM_FMT`, `VIDIOC_ENUM_FRAMESIZES`, `VIDIOC_G_FMT`, `VIDIOC_TRY_FMT`, `VIDIOC_S_FMT` | The driver's; `S_FMT` is `EBUSY` while the queue has buffers |
-| `VIDIOC_REQBUFS`, `VIDIOC_QUERYBUF`, `VIDIOC_QBUF`, `VIDIOC_DQBUF`, `VIDIOC_STREAMON`, `VIDIOC_STREAMOFF` | As above |
+| `VIDIOC_REQBUFS`, `VIDIOC_QUERYBUF`, `VIDIOC_QBUF`, `VIDIOC_DQBUF`, `VIDIOC_EXPBUF`, `VIDIOC_STREAMON`, `VIDIOC_STREAMOFF` | As above |
 | `VIDIOC_SUBSCRIBE_EVENT`, `VIDIOC_UNSUBSCRIBE_EVENT`, `VIDIOC_DQEVENT` | `V4L2_EVENT_SOURCE_CHANGE`, `V4L2_EVENT_EOS` |
-| `VIDIOC_G_SELECTION`, `VIDIOC_G_CROP` | The visible part of a picture, for every target |
-| `VIDIOC_G_CTRL`, `VIDIOC_G_EXT_CTRLS`, `VIDIOC_QUERYCTRL` | `V4L2_CID_MIN_BUFFERS_FOR_CAPTURE` and `..._FOR_OUTPUT`, read only |
+| `VIDIOC_G_SELECTION`, `VIDIOC_G_CROP` | A decoder: the visible part of a picture, for every target. An encoder, on the output queue: the part of its pictures it codes, and the size they are stored in as the bounds |
+| `VIDIOC_S_SELECTION` | An encoder's output queue, the crop target: the part it codes, from the top left corner |
+| `VIDIOC_G_CTRL`, `VIDIOC_G_EXT_CTRLS`, `VIDIOC_QUERYCTRL` | `V4L2_CID_MIN_BUFFERS_FOR_CAPTURE` and `..._FOR_OUTPUT`, read only, and the driver's own in the order of their numbers |
+| `VIDIOC_S_CTRL`, `VIDIOC_S_EXT_CTRLS`, `VIDIOC_TRY_EXT_CTRLS` | The driver's own: `ERANGE` outside a control's limits, `EINVAL` for one that is not there or is read only |
+| `VIDIOC_G_PARM`, `VIDIOC_S_PARM` | The time of a frame, where the driver has one (an encoder); `ENOTTY` where not |
 | `VIDIOC_DECODER_CMD`, `VIDIOC_TRY_DECODER_CMD` | `V4L2_DEC_CMD_STOP`, `V4L2_DEC_CMD_START` |
+| `VIDIOC_ENCODER_CMD`, `VIDIOC_TRY_ENCODER_CMD` | `V4L2_ENC_CMD_STOP`, `V4L2_ENC_CMD_START` |
 | Anything else | `ENOTTY` |
 
 ## 3. A decoder's course
@@ -79,20 +92,38 @@ As the interface's stateful decoder has it:
    program; the event is raised either way.
 5. At the stream's end the program sends `V4L2_DEC_CMD_STOP`. The pictures the device still holds come, the last
    flagged `V4L2_BUF_FLAG_LAST`, with `V4L2_EVENT_EOS`.
-6. When the settings change within the stream, the last picture of the old settings is flagged
-   `V4L2_BUF_FLAG_LAST` and the event is raised; the program stops the capture queue, frees and makes its buffers, and
-   starts it again.
+6. When the settings change within the stream, the event is raised, the pictures of the old settings still come, and
+   the last of them is flagged `V4L2_BUF_FLAG_LAST`; the program stops the capture queue, frees and makes its buffers,
+   and starts it again. Only the last picture of a stop raises `V4L2_EVENT_EOS`.
+7. To seek, the program stops the output queue, or both, starts them again and gives the stream from the new place.
+   The session and the stream's settings stay, and pictures come from the first buffer that can be decoded.
+8. A stream of more than 8 bits has pictures of a format with 16 bits a sample (`P010`): the capture queue's format is
+   the stream's from step 2 on, whatever the program chose before.
+
+An encoder's course is the other way round:
+
+1. The program sets the pictures' format and size on the output queue, the stream's codec on the capture queue, and
+   the part to code, the frame rate and the controls (bit rate, key frame distance, profile, level and the like) as it
+   wishes. The pictures' format says the line length and the lines its buffers must have.
+2. It makes both queues' buffers, starts both and gives pictures. The stream comes a buffer a picture, with the
+   picture's time stamp, a key frame flagged `V4L2_BUF_FLAG_KEYFRAME`.
+3. Some controls act while the queues run: the bit rate, the key frame distance, a key frame now.
+4. At the end the program sends `V4L2_ENC_CMD_STOP`; the rest of the stream comes, the last buffer flagged and the
+   event raised as for a decoder.
 
 ## 4. Tests
 
 - `sys/v4l2`'s unit tests drive the core with a device that answers by hand: formats, the buffers' pages and leases, the
-  order of buffers, the end of a queue, events, and a device that goes.
-- `tests/user/v4l2dec.c` decodes an H.264, HEVC or VP9 stream through `/dev/video0` in both orders of §3 and writes the pictures. It skips on
-  a machine with no such device, which is every one but the Dragon.
+  order of buffers, the end of a queue, events, a device that goes, buffers of another device by descriptor and their
+  leases, a buffer's export, a driver's controls, the time of a frame, the part of a picture and the encoder's command.
+- `tests/user/v4l2dec.c` decodes an H.264, HEVC or VP9 stream through `/dev/video0` in both orders of §3 and writes the
+  pictures; its options seek, read the pictures through exported descriptors, and give the decoder a graphics card's
+  buffers. `tests/user/v4l2enc.c` codes NV12 pictures as H.264 or HEVC through the first device that does. Both skip
+  on a machine with no such device, which is every one but the Dragon.
 
 ## 5. Not built
 
-- `V4L2_MEMORY_DMABUF`: pictures in buffers a program brings, for display without a copy.
 - `kqueue` filters on the device.
-- Controls for the stream's profile and level.
+- `V4L2_MEMORY_USERPTR`, `VIDIOC_CREATE_BUFS`, and the event for a control that changed.
+- A decoder's controls for the stream's profile and level.
 - A decoder in QEMU: none of its models has one, so the boot tier does not reach a driver on this core.
