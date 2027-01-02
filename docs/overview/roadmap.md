@@ -104,8 +104,8 @@ not use `ly`; the session starts from a login on the console. The design is in [
 | Storage | NVMe, AHCI, virtio-blk, USB mass storage, SD cards; CAM, GEOM classes for disks, partitions, labels, `md` and GELI; UFS2 with SU+J, tmpfs, devfs, msdosfs, nullfs, fdescfs, cd9660, `fusefs`; OpenZFS 2.4.4 as `zfs.ko` |
 | Networking | TCP, UDP, IPv4 and IPv6, kernel TLS, netlink, VNET jails, `pf`, `vlan`, `lagg`, `gif`, `wg`, bridge with spanning tree; virtio-net, `igc`, `re`, `rge`, `bge`, `tcx` |
 | Devices | PCIe, AML interpreter, Arm SMMUv3, xHCI, hubs, HID, mass storage, virtio-input, virtual terminals, evdev |
-| Sound | The engine, `/dev/dsp` and mixers, a native stream interface, HD Audio (PCI and the Sky1's), USB audio, aggregate devices, `snd_dummy` |
-| Graphics | DRM core, synchronization objects, dma-buf, `gop-kms`, virtio-gpu (2D and Venus), Sky1 display and `panthor`, AMD RDNA2 (Radeon 610M and RX 6750 XT: display, OpenGL, video modes, reset), Southern Islands (engines, render node, display, modes, power), Intel UHD 630 |
+| Sound | The engine, `/dev/dsp` and mixers, a native stream interface, HD Audio (PCI and the Sky1's), USB audio, the SC8280XP's headphone jack, aggregate devices, `snd_dummy` |
+| Graphics | DRM core, synchronization objects, dma-buf, `gop-kms`, virtio-gpu (2D and Venus), Sky1 display and `panthor`, AMD RDNA2 (Radeon 610M and RX 6750 XT: display, OpenGL, video modes, reset), Southern Islands (engines, render node, display, modes, power), Intel UHD 630, Adreno 690 with the SC8280XP's display in firmware's mode (`msm`); video codecs as `/dev/videoN` with the SC8280XP's |
 | Robustness | Kernel text dumps, hardening with page table isolation on Intel processors open to Meltdown, `unsafe` review with a digest check, a model checker for lock-free code (`tools/modelcheck`) |
 | Self-hosting | amd64 builds itself with the pinned toolchain from `rustup-init` |
 | Userland | Installer and live medium, the base system and our kernel as packages, Otorongo and the Sway desktop on both architectures, Swift 6 toolchain and runtime for aarch64 |
@@ -215,7 +215,7 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 | Desktop | See [desktop open items](desktop-open-items.md) and `desktop/otorongo/docs/` |
 | Tools | `cargo xtask deploy` knows only a UFS `abyssroot`, so a ZFS-root install takes a copied kernel. Image builds need FreeBSD's source tree for its test programs, so they do not run on AbyssBSD; the loader's PE time stamp differs between builds |
 | Tests | QEMU 11.1.3 or later is needed (10.1 and 10.2 race); the `aarch64-el2` boot case times out now and then |
-| Hardware | SMMUv2 for the Radxa; x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs come after Release 2 ([IOMMU](../drivers/iommu.md)) |
+| Hardware | SMMUv2 for the Radxa's devices other than its audio DSP, video codec and GPU; x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs come after Release 2 ([IOMMU](../drivers/iommu.md)) |
 
 ## 6. The three Release 2 machines
 
@@ -224,7 +224,7 @@ Best effort: none holds back the release. The aim for each is multi-user from it
 
 | Machine | State | Needed |
 |---|---|---|
-| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, display, USB-A, NVMe (read, never written), Ethernet (`tcx`, run at 1 Gb/s), SD cards, pins, temperatures, CPU frequency, the clock, the audio DSP and its fan control, the headphone jack ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md)). Read the board's `lessons.md` first | Recording, power and clock votes, SMMUv2 for other devices than the audio DSP. Display and GPU (`msm`) are not in Release 2's list |
+| Radxa Dragon Q8B (arm64, SC8280XP) | Multi-user from a USB stick: serial, USB-A, NVMe (read, never written), Ethernet (`tcx`, run at 1 Gb/s), SD cards, pins, temperatures, CPU frequency, the clock, the audio DSP and its fan control, the headphone jack, the Adreno 690 with Sway on the display firmware left running (`msm`), and the video codec as `/dev/video0` and `/dev/video1` ([firmware and booting](../hardware/radxa-dragon-q8b/firmware-acpi-boot.md), [platforms](../hardware/platforms.md)). Read the board's `lessons.md` first | Recording, other video modes and outputs, power and clock votes when idle, SMMUv2 for the remaining devices, the compute DSP. The GPU needs firmware and a Mesa that are not shipped |
 | Mac Pro, Late 2013 (amd64) | Multi-user from a USB disk, `bge`, fan policy, both FirePro D700s, one with the monitor and Sway, recovery from a hung GPU, the speaker and DisplayPort sound ([Mac Pro](../hardware/macpro.md)) | The comparison with stock, the rest of the MP exit |
 | Dell OptiPlex 3060 Micro (amd64) | Installed on its SSD: `re`, SATA in RAID mode, sensors, TPM, WMI, sound, and the UHD 630 | By hand: DisplayPort, a second monitor, an adaptor. |
 
