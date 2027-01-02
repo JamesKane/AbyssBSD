@@ -274,6 +274,9 @@ impl Socket {
             fib: 0,
             pcp: self.pcp(),
             router_alert: false,
+            // `rip_send` gives `inp_options` to `ip_output`, which puts
+            // them in a header it builds.
+            options: ip_opts.options.filter(|_| flags & inp::HDRINCL == 0),
             flowid: ip_opts.flowid,
         };
         let hashed = ip::hash_outbound(&self.vnet);
@@ -314,7 +317,8 @@ impl Socket {
             if hlen < HDR_LEN || hlen > data.len() || usize::from(h.len) != data.len() {
                 return Err(Errno::EINVAL);
             }
-            if !options_ok(&data[HDR_LEN..hlen]) {
+            // Not a header with options from a socket that has its own.
+            if !options_ok(&data[HDR_LEN..hlen]) || (hlen > HDR_LEN && ip_opts.options.is_some()) {
                 return Err(Errno::EINVAL);
             }
             // A jailed sender's own header names one of its addresses (`rip_send`).

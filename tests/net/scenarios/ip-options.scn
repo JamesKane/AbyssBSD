@@ -1,0 +1,5 @@
+# IPv4 header options: the guest's own recorded route, then the scripted peer's probes, each with an option.
+filter: host 10.77.0.2 and (icmp or port 7010)
+ports: 7010
+raw: python3.12 /root/peers/ipopt.py
+guest: ping -R -c 1 10.77.0.2 > /dev/null

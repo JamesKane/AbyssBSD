@@ -138,7 +138,7 @@ pub(crate) fn bandlim(st: &State, which: usize) -> bool {
 }
 
 /// `iptime`: milliseconds since midnight UT, in network order's value.
-fn iptime() -> u32 {
+pub(crate) fn iptime() -> u32 {
     let ns = crate::realtime();
     let s = (ns / 1_000_000_000) % 86_400;
     u32::try_from(s * 1000 + (ns % 1_000_000_000) / 1_000_000).unwrap_or(0)
@@ -334,6 +334,17 @@ fn redirect(vnet: &Arc<Vnet>, st: &State, m: &Packet, ip: &Ip, hlen: usize, icmp
 /// transmit times (`icmp_reflect` by way of `icmp_input`).
 fn reply(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip, t: u8, stamp: Option<[u8; 4]>) {
     let hlen = usize::from(ip.hl);
+    // The options the reply carries: the request's recorded route and
+    // timestamps, after the way back along a source route.
+    let back = if hlen > HDR_LEN {
+        let mut opts = [0u8; crate::ipopt::MAX_LEN];
+        opts.get_mut(..hlen - HDR_LEN).and_then(|opts| {
+            m.data.copy_out(HDR_LEN, opts);
+            crate::ipopt::reflected(opts, ip.src, on(&st.conf.accept_sourceroute))
+        })
+    } else {
+        None
+    };
     m.data.trim_front(hlen);
     if m.data.copy_in(0, &[t]).is_err() {
         return;
@@ -348,7 +359,7 @@ fn reply(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip, t: u8, stamp: Opt
     }
     st.icmpstat.inc(icps::REFLECT);
     st.icmpstat.inc(icps::OUTHIST + usize::from(t));
-    reflect(vnet, st, m, ip);
+    reflect(vnet, st, m, ip, back);
 }
 
 /// The mask reply `net.inet.icmp.maskrepl` allows.
@@ -385,7 +396,13 @@ fn maskreply(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip, icmplen: usiz
 /// the packet whose header was `ip`, from the address it was sent to if
 /// that is this host's, else the receiving interface's, else the route
 /// back's.
-fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip) {
+fn reflect(
+    vnet: &Arc<Vnet>,
+    st: &State,
+    mut m: Packet,
+    ip: &Ip,
+    options: Option<crate::ipopt::Options>,
+) {
     let src = ip.src;
     if is_multicast4(&src) || src[0] >= 240 || src[0] == 0 {
         st.icmpstat.inc(icps::BADADDR);
@@ -463,6 +480,7 @@ fn reflect(vnet: &Arc<Vnet>, st: &State, mut m: Packet, ip: &Ip) {
         m,
         &ip::Opts {
             fib,
+            options,
             ..ip::Opts::default()
         },
     );
@@ -547,5 +565,5 @@ pub(crate) fn error(vnet: &Arc<Vnet>, n: Packet, t: u8, mut c: u8, gw: [u8; 4], 
     let mut back = oip;
     back.hl = 20;
     back.tos = 0;
-    reflect(vnet, st, m, &back);
+    reflect(vnet, st, m, &back, None);
 }

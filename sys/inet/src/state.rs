@@ -378,6 +378,13 @@ pub struct Conf {
     pub quotelen: AtomicI32,
     /// `net.inet.icmp.reply_from_interface`.
     pub rfi: AtomicI32,
+    /// `net.inet.ip.process_options` (`ip_doopts`): 0 ignores a packet's
+    /// options, 1 processes them, 2 refuses the packet.
+    pub process_options: AtomicI32,
+    /// `net.inet.ip.sourceroute` (`ip_dosourceroute`).
+    pub sourceroute: AtomicI32,
+    /// `net.inet.ip.accept_sourceroute` (`ip_acceptsourceroute`).
+    pub accept_sourceroute: AtomicI32,
     /// `net.inet.ip.ttl`.
     pub ttl: AtomicI32,
     pub udp_blackhole: AtomicI32,
@@ -427,6 +434,9 @@ impl Conf {
             redirtimeout: AtomicI32::new(600),
             quotelen: AtomicI32::new(548),
             rfi: AtomicI32::new(0),
+            process_options: AtomicI32::new(1),
+            sourceroute: AtomicI32::new(0),
+            accept_sourceroute: AtomicI32::new(0),
             ttl: AtomicI32::new(64),
             udp_blackhole: AtomicI32::new(0),
             udp_blackhole_local: AtomicI32::new(0),

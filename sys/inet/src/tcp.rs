@@ -425,6 +425,8 @@ struct TxInfo {
     flow: u32,
     dontroute: bool,
     fib: u16,
+    /// `inp_options`.
+    options: Option<crate::ipopt::Options>,
 }
 
 impl TxInfo {
@@ -437,6 +439,7 @@ impl TxInfo {
             flow,
             dontroute: options & abi::socket::SO_DONTROUTE != 0,
             fib: 0,
+            options: i.ip.options,
         }
     }
 
@@ -450,6 +453,7 @@ impl TxInfo {
             flow: 0,
             dontroute: false,
             fib: 0,
+            options: None,
         }
     }
 }
@@ -626,6 +630,7 @@ fn transmit_one(vnet: &Arc<Vnet>, inc: &Inc, tx: &TxInfo, s: Seg) -> Result<(), 
             fib: tx.fib,
             pcp: None,
             router_alert: false,
+            options: tx.options,
             flowid: 0,
         };
         if tx.dontroute {
@@ -900,6 +905,11 @@ impl Socket {
                 i.tcp = Some(tcb);
                 return Err(g);
             }
+            // `tcp_output`'s `ipoptlen`: the socket's IP options take
+            // their room out of each segment.
+            tcb.tp.ipoptlen =
+                i.ip.options
+                    .map_or(0, |o| u8::try_from(o.list().len()).unwrap_or(0));
             let mut out = Sender {
                 vnet: &self.vnet,
                 info: TxInfo::of(&i, options, tcb.side.flow),
@@ -2307,7 +2317,9 @@ fn closed_port(vnet: &Arc<Vnet>, st: &state::State, inc: &Inc, t: &Th, tlen: u32
     let seg = Seg {
         pkt,
         ecn: 0,
-        df: false,
+        // `tcp_respond`: with path MTU discovery on, every segment says
+        // so, this one too.
+        df: ::tcp::get(&st.tcp.conf.path_mtu_discovery) != 0,
         tso_segsz: 0,
         sent: None,
     };
@@ -2492,7 +2504,9 @@ fn accept_new(
     data: Chain,
     iptos: u8,
 ) {
-    let (mut rcv, mut snd, linger, ip) = inherit;
+    let (mut rcv, mut snd, linger, mut ip) = inherit;
+    // Not the listener's (`syncache_socket` sets `inp_options` anew).
+    ip.options = None;
     rcv.cc = 0;
     rcv.mbcnt = 0;
     rcv.cant = false;

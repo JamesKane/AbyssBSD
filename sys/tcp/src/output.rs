@@ -218,6 +218,7 @@ impl Tcpcb {
         if self.flags & tf::TSO != 0
             && on(&cx.conf.tso)
             && len > maxseg
+            && self.ipoptlen == 0
             && sack_rxmit.is_none()
             && flags & th::SYN == 0
         {
@@ -389,7 +390,8 @@ impl Tcpcb {
         } else {
             0
         };
-        if len + optlen > maxseg {
+        let ipoptlen = i32::from(self.ipoptlen);
+        if len + optlen + ipoptlen > maxseg {
             flags &= !th::FIN;
             if tso {
                 let max_len = maxseg - optlen;
@@ -419,10 +421,10 @@ impl Tcpcb {
                     sendalot = true;
                 }
             } else {
-                if optlen >= maxseg {
+                if optlen + ipoptlen >= maxseg {
                     return false;
                 }
-                len = maxseg - optlen;
+                len = maxseg - optlen - ipoptlen;
                 sendalot = true;
             }
         } else {

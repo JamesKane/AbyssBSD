@@ -199,6 +199,30 @@ fn blank_after(line: &str, key: &str, keep: impl Fn(&str) -> bool) -> String {
     out
 }
 
+/// Replaces both checksums of `bad cksum 1a2b (->3c4d)!`, a quoted
+/// header's stale one and what `tcpdump` computed, with `_`.
+fn blank_bad_cksum(line: &str) -> String {
+    const KEY: &str = "bad cksum ";
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(at + KEY.len());
+        out.push_str(head);
+        let hex = |t: &str| t.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(t.len());
+        let first = hex(tail);
+        let after = &tail[first..];
+        rest = match after.strip_prefix(" (->") {
+            Some(want) if first > 0 => {
+                out.push_str("_ (->_");
+                &want[hex(want)..]
+            }
+            _ => tail,
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Replaces the bytes of a neighbor solicitation's nonce option (RFC 7527,
 /// which DAD sends), shown by `tcpdump` as an unknown option's hex dump,
 /// with `_`.
@@ -274,7 +298,10 @@ fn normalize(decoded: &str, roles: &Roles, fixed_ports: &[u16], peer_window: boo
             l = replace_whole(&l, text, role);
         }
         l = blank_after(&l, "id ", |_| false);
+        l = blank_bad_cksum(&l);
         l = blank_after(&l, "cksum ", |_| false);
+        // The time of day an IPv4 timestamp option records.
+        l = blank_after(&l, "TS{TS+ADDR ", |_| false);
         l = blank_after(&l, "flowlabel ", |_| false);
         l = blank_after(&l, "TS val ", |_| false);
         // A DHCP transaction.
@@ -800,6 +827,22 @@ mod tests {
         assert!(n.ends_with("length 8 (1): 0x0000: _\n"), "{n}");
         let n = normalize("a > b: frag (0xdc96b494:1232|1232)\n", &roles(), &[], false);
         assert_eq!(n, "a > b: frag (_:1232|1232)\n");
+    }
+
+    #[test]
+    fn a_stale_checksum_and_a_recorded_time_are_blanked() {
+        let n = normalize(
+            "a > b: (length 32, bad cksum c4f (->5322)!) x, options (timestamp TS{TS+ADDR 18658670@10.0.0.5 ^ })\n",
+            &roles(),
+            &[],
+            false,
+        );
+        assert_eq!(
+            n,
+            "a > b: (length 32, bad cksum _ (->_)!) x, options (timestamp TS{TS+ADDR _@10.0.0.5 ^ })\n"
+        );
+        let n = normalize("TS{TS+ADDR ^ 0@0.0.0.0}\n", &roles(), &[], false);
+        assert_eq!(n, "TS{TS+ADDR ^ 0@0.0.0.0}\n");
     }
 
     #[test]

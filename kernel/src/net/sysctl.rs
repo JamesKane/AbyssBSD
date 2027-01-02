@@ -1111,6 +1111,27 @@ pub(crate) fn init(s: &Sleepable) {
         vknob(
             t,
             ip,
+            "process_options",
+            "Enable IP options processing ([LS]SRR, RR, TS)",
+            |s| &s.conf.process_options,
+        );
+        vknob(
+            t,
+            ip,
+            "sourceroute",
+            "Enable forwarding source routed IP packets",
+            |s| &s.conf.sourceroute,
+        );
+        vknob(
+            t,
+            ip,
+            "accept_sourceroute",
+            "Enable accepting source routed IP packets",
+            |s| &s.conf.accept_sourceroute,
+        );
+        vknob(
+            t,
+            ip,
             "fragttl",
             "IP fragment life time on reassembly queue (seconds)",
             |s| &s.conf.fragttl,
@@ -1127,16 +1148,6 @@ pub(crate) fn init(s: &Sleepable) {
             t,
             ip,
             &[
-                (
-                    "sourceroute",
-                    "Enable forwarding source routed IP packets",
-                    0,
-                ),
-                (
-                    "accept_sourceroute",
-                    "Enable accepting source routed IP packets",
-                    0,
-                ),
                 (
                     "connect_inaddr_wild",
                     "Allow connecting to INADDR_ANY or INADDR_BROADCAST for connect(2)",

@@ -29,6 +29,7 @@ use net::{Family, Vnet};
 
 use crate::cksum;
 use crate::icmp;
+use crate::ipopt;
 use crate::state::{self, State, ips, on};
 
 /// `IPVERSION`, `sizeof(struct ip)`, `IP_MAXPACKET`.
@@ -285,27 +286,84 @@ fn classify(
     }
 }
 
-/// Whether the options in `opts` (the header past its first 20 bytes)
-/// have RFC 791's structure.
-fn options_ok(opts: &[u8]) -> bool {
-    let mut at = 0;
-    while at < opts.len() {
-        match opts[at] {
-            0 => break,
-            1 => at += 1,
-            _ => {
-                let Some(&len) = opts.get(at + 1) else {
-                    return false;
-                };
-                let len = usize::from(len);
-                if len < 2 || at + len > opts.len() {
-                    return false;
-                }
-                at += len;
-            }
-        }
+/// The addresses and routes `ip_dooptions` asks about, for a packet
+/// received on `rcvif`.
+struct OptEnv<'a> {
+    n: &'a View,
+    rcvif: u16,
+    fib: u16,
+}
+
+impl ipopt::Env for OptEnv<'_> {
+    fn local(&self, a: &[u8; 4]) -> bool {
+        // `ifa_ifwithaddr`: an address, or a broadcast address.
+        self.n.ifaces.iter().any(|i| {
+            i.addrs4().any(|x| {
+                v4_of(&x.addr) == *a
+                    || (i.flags & iff::BROADCAST != 0
+                        && x.broadcast.is_some_and(|b| v4_of(&b) == *a))
+            })
+        })
     }
-    true
+
+    fn on_link(&self, a: &[u8; 4]) -> Option<[u8; 4]> {
+        let to = from_v4(*a);
+        let ifaces = || self.n.ifaces.iter();
+        // `ifa_ifwithdstaddr`, then `ifa_ifwithnet`'s longest prefix.
+        ifaces()
+            .filter(|i| i.flags & iff::POINTOPOINT != 0)
+            .flat_map(IfView::addrs4)
+            .find(|x| x.dst == Some(to))
+            .or_else(|| {
+                ifaces()
+                    .filter(|i| i.flags & iff::POINTOPOINT == 0)
+                    .flat_map(IfView::addrs4)
+                    .filter(|x| prefix_match(Family::Inet, &x.addr, &to, x.plen))
+                    .max_by_key(|x| x.plen)
+            })
+            .map(|x| v4_of(&x.addr))
+    }
+
+    fn routed(&self, a: &[u8; 4]) -> Option<[u8; 4]> {
+        self.n
+            .route_in(self.fib, Family::Inet, &from_v4(*a))
+            .map(|r| v4_of(&r.ifa))
+    }
+
+    fn received_on(&self, a: &[u8; 4]) -> Option<[u8; 4]> {
+        let i = self.n.by_index(self.rcvif)?;
+        let to = from_v4(*a);
+        i.addrs4()
+            .find(|x| x.addr == to)
+            .or_else(|| {
+                i.addrs4()
+                    .find(|x| prefix_match(Family::Inet, &x.addr, &to, x.plen))
+            })
+            .or_else(|| i.addrs4().next())
+            .map(|x| v4_of(&x.addr))
+    }
+
+    fn time(&self) -> u32 {
+        icmp::iptime()
+    }
+}
+
+/// `ip_stripoptions`: `m` without its header's options, and its header
+/// `ip` as it then is. The checksum is left as it was, as FreeBSD leaves
+/// it: nothing reads it again, and an error about the packet quotes it.
+fn strip_options(m: &mut Packet, ip: &Ip) -> Option<Ip> {
+    let hlen = usize::from(ip.hl);
+    let olen = u16::try_from(hlen.checked_sub(HDR_LEN)?).ok()?;
+    let mut h = [0u8; HDR_LEN];
+    m.data.copy_out(0, &mut h);
+    let mut ip = *ip;
+    ip.len = ip.len.checked_sub(olen)?;
+    ip.hl = 20;
+    h[0] = (VERSION << 4) | 5;
+    h[2..4].copy_from_slice(&ip.len.to_be_bytes());
+    m.data.trim_front(hlen);
+    m.prepend(HDR_LEN).ok()?.copy_from_slice(&h);
+    Some(ip)
 }
 
 /// A received IPv4 packet (`ip_input`), by way of `netisr`'s `NETISR_IP`:
@@ -387,14 +445,49 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
     } else {
         (ip, hlen)
     };
+    // `ip_dooptions`: before whose it is, which a source route changes.
+    let mut ip = ip;
     if hlen > HDR_LEN {
-        let mut opts = [0u8; 40];
-        let opts = &mut opts[..hlen - HDR_LEN];
-        m.data.copy_out(HDR_LEN, opts);
-        if !options_ok(opts) {
-            st.ipstat.inc(ips::BADOPTIONS);
-            icmp::error(vnet, m, icmp::ty::PARAMPROB, 20, [0; 4], 0);
+        let mut opts = [0u8; ipopt::MAX_LEN];
+        let Some(opts) = opts.get_mut(..hlen - HDR_LEN) else {
             return;
+        };
+        m.data.copy_out(HDR_LEN, opts);
+        let conf = ipopt::Conf {
+            process: st.conf.process_options.load(Ordering::Relaxed),
+            sourceroute: on(&st.conf.sourceroute),
+            accept_sourceroute: on(&st.conf.accept_sourceroute),
+            forwarding: on(&st.conf.forwarding),
+        };
+        let env = OptEnv {
+            n: view,
+            rcvif,
+            fib: m.hdr.fib,
+        };
+        let came_for = ip.dst;
+        let done = ipopt::input(&conf, &env, &mut ip.dst, opts);
+        // What was recorded goes on with the packet, or into the error
+        // about it.
+        if m.data.copy_in(HDR_LEN, opts).is_err()
+            || (ip.dst != came_for && m.data.copy_in(16, &ip.dst).is_err())
+        {
+            return;
+        }
+        match done {
+            ipopt::Done::Pass { forward: false } => {}
+            ipopt::Done::Pass { forward: true } => {
+                forward(vnet, st, m, ip, true);
+                return;
+            }
+            ipopt::Done::Drop => {
+                st.ipstat.inc(ips::CANTFORWARD);
+                return;
+            }
+            ipopt::Done::Bad { ty, code } => {
+                st.ipstat.inc(ips::BADOPTIONS);
+                icmp::error(vnet, m, ty, code, [0; 4], 0);
+                return;
+            }
         }
     }
     let dest = classify(view, st, &ip, rcvif, ifflags, m.hdr.flags);
@@ -402,7 +495,7 @@ pub fn input(vnet: &Arc<Vnet>, mut m: Packet) {
         Dest::Drop(stat) => {
             st.ipstat.inc(stat);
         }
-        Dest::Forward => forward(vnet, st, m, ip),
+        Dest::Forward => forward(vnet, st, m, ip, false),
         Dest::Ours => {
             let (m, ip) = if vnet.pfil.hooked(Point::IpLocal) {
                 let at = At {
@@ -508,7 +601,20 @@ fn filtered_out(
 }
 
 /// To the protocol (`ip_protox`).
-fn deliver(vnet: &Arc<Vnet>, m: Packet, ip: &Ip) {
+fn deliver(vnet: &Arc<Vnet>, mut m: Packet, ip: &Ip) {
+    // UDP and TCP take the packet without its options (`udp_input` and
+    // `tcp_input` call `ip_stripoptions`); ICMP answers with them, and a
+    // raw socket is shown them.
+    let stripped;
+    let ip = if usize::from(ip.hl) > HDR_LEN && matches!(ip.p, proto::UDP | proto::TCP) {
+        let Some(h) = strip_options(&mut m, ip) else {
+            return;
+        };
+        stripped = h;
+        &stripped
+    } else {
+        ip
+    };
     match ip.p {
         proto::ICMP => icmp::input(vnet, m, ip),
         proto::UDP => crate::udp::input4(vnet, m, ip),
@@ -565,6 +671,9 @@ pub struct Opts {
     pub pcp: Option<u8>,
     /// The Router Alert option goes in the header (IGMP's `m_raopt`).
     pub router_alert: bool,
+    /// The options that go in the header (`ip_output`'s `opt`: a
+    /// socket's `inp_options`, or a reply's).
+    pub options: Option<ipopt::Options>,
     /// The packet's flow (`m_pkthdr.flowid`), which picks among a
     /// multipath route's next hops.
     pub flowid: u32,
@@ -861,6 +970,7 @@ pub(crate) fn output_cached(
         && o.flags == 0
         && o.mcast.is_none()
         && !o.router_alert
+        && o.options.is_none()
         && o.pcp.is_none()
         && c.dst == ip.dst
         && c.fib == o.fib
@@ -1026,6 +1136,30 @@ fn output_full(
             ip.hl = 24;
             ip.len += 4;
         }
+        // Left out if the packet would be too long with them, as
+        // FreeBSD leaves them out. A source route's first stop is where
+        // the packet goes.
+        if let Some(op) = o.options.as_ref()
+            && let Ok(olen) = u8::try_from(op.list().len())
+            && usize::from(ip.len) + usize::from(olen) <= MAXPACKET
+            && usize::from(ip.hl) + usize::from(olen) <= HDR_LEN + ipopt::MAX_LEN
+        {
+            let hl = usize::from(ip.hl);
+            let mut head = [0u8; HDR_LEN + ipopt::MAX_LEN];
+            m.data.copy_out(0, &mut head[..hl]);
+            m.data.trim_front(hl);
+            let b = m
+                .prepend(hl + usize::from(olen))
+                .map_err(|_| Errno::ENOBUFS)?;
+            b[..HDR_LEN].copy_from_slice(&head[..HDR_LEN]);
+            b[HDR_LEN..HDR_LEN + usize::from(olen)].copy_from_slice(op.list());
+            b[HDR_LEN + usize::from(olen)..].copy_from_slice(&head[HDR_LEN..hl]);
+            ip.hl += olen;
+            ip.len += u16::from(olen);
+            if op.dst != [0; 4] {
+                ip.dst = op.dst;
+            }
+        }
         fill_id(st, &mut ip);
     }
     let hlen = usize::from(ip.hl);
@@ -1121,6 +1255,7 @@ fn output_full(
     let plain = o.flags == 0
         && o.mcast.is_none()
         && !o.router_alert
+        && o.options.is_none()
         && o.pcp.is_none()
         && !p.bcast
         && !tso
@@ -1369,7 +1504,7 @@ fn fragment(
 /// ICMP time exceeded at the end of its life, unreachable when it cannot
 /// go on, and a redirect when it leaves by the interface it came in on
 /// for a gateway on its sender's network.
-fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
+fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip, srcrt: bool) {
     if m.hdr.flags & (flags::BCAST | flags::MCAST) != 0 || !can_forward(&ip.dst) {
         st.ipstat.inc(ips::CANTFORWARD);
         return;
@@ -1439,7 +1574,7 @@ fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
             Some(r) if r.flags & (rtf::REJECT | rtf::BLACKHOLE) == 0 => {
                 let ifmtu = n.by_index(r.ifindex).map_or(0, |i| i.mtu);
                 let mut redirect = None;
-                if on(&st.conf.redirect) && r.ifindex == rcvif {
+                if on(&st.conf.redirect) && !srcrt && r.ifindex == rcvif {
                     let ia = n
                         .by_index(r.ifindex)
                         .and_then(|i| addrs4(i).find(|a| a.addr == r.ifa).cloned());
@@ -1481,6 +1616,7 @@ fn forward(vnet: &Arc<Vnet>, st: &State, m: Packet, mut ip: Ip) {
         fib: m.hdr.fib,
         pcp: None,
         router_alert: false,
+        options: None,
         flowid: m.hdr.flowid,
     };
     let r = output(vnet, m, &o);

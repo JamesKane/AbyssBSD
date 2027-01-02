@@ -252,11 +252,16 @@ impl Socket {
             return Ok(());
         }
         match name {
-            ip::IP_OPTIONS | ip::IP_RETOPTS => {
-                if val.len() > 40 {
-                    return Err(Errno::EINVAL);
+            // `ip_pcbopts`. `IP_RETOPTS` is not settable on FreeBSD.
+            ip::IP_OPTIONS => {
+                let o = crate::ipopt::Options::from_user(val);
+                // A value too long to copy in changes nothing; one
+                // refused for what it holds leaves none set, as
+                // `ip_pcbopts` frees the old options before it looks.
+                if o != Err(Errno::EMSGSIZE) {
+                    self.inner.lock().ip.options = o.ok().flatten();
                 }
-                Ok(())
+                o.map(|_| ())
             }
             ip::IP_TOS => {
                 let v = int(val)?;
@@ -787,7 +792,7 @@ impl Socket {
         }
         let i = self.inner.lock();
         Ok(match name {
-            ip::IP_OPTIONS | ip::IP_RETOPTS => Vec::new(),
+            ip::IP_OPTIONS | ip::IP_RETOPTS => i.ip.options.map_or_else(Vec::new, |o| o.to_user()),
             ip::IP_TOS => i32v(i32::from(i.ip.tos)),
             ip::IP_TTL => i32v(i32::from(i.ip.ttl)),
             ip::IP_MINTTL => i32v(i32::from(i.ip.minttl)),

@@ -139,6 +139,10 @@ pub struct Tcpcb {
     pub flags2: u32,
     /// `t_maxseg`: the MSS without options.
     pub t_maxseg: u32,
+    /// The length of the socket's IPv4 header options (`tcp_output`'s
+    /// `ipoptlen`, from `inp_options`), set by the socket layer before
+    /// each call.
+    pub ipoptlen: u8,
     pub snd_una: Seq,
     pub snd_max: Seq,
     pub snd_nxt: Seq,
@@ -272,6 +276,7 @@ impl Tcpcb {
             flags,
             flags2: 0,
             t_maxseg,
+            ipoptlen: 0,
             snd_una: 0,
             snd_max: 0,
             snd_nxt: 0,

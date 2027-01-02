@@ -55,6 +55,7 @@ pub mod igmp;
 pub mod in6;
 pub mod ip;
 pub mod ip6;
+pub mod ipopt;
 pub mod jailnet;
 mod lbgroup;
 mod md5;
@@ -455,6 +456,8 @@ pub(crate) struct IpOpts {
     pub(crate) ttl: u8,
     pub(crate) tos: u8,
     pub(crate) minttl: u8,
+    /// `inp_options` (`IP_OPTIONS`): what goes in each packet's header.
+    pub(crate) options: Option<ipopt::Options>,
     pub(crate) mttl: u8,
     pub(crate) mloop: u8,
     pub(crate) mif: [u8; 4],
@@ -491,6 +494,7 @@ impl IpOpts {
             ttl: state::of(vnet).conf.hops(),
             tos: 0,
             minttl: 0,
+            options: None,
             mttl: 1,
             mloop: 1,
             mif: [0; 4],

@@ -861,6 +861,7 @@ impl Socket {
             fib: 0,
             pcp: u8::try_from(ipo.pcp).ok(),
             router_alert: false,
+            options: ipo.options,
             flowid: ipo.flowid,
         };
         // `udp_send`'s `CALC_FLOWID_OUTBOUND_SENDTO`.

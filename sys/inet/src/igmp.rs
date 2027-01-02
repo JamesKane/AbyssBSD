@@ -761,6 +761,7 @@ fn transmit(
         fib: 0,
         pcp: None,
         router_alert: on(&st.conf.igmp_sendra),
+        options: None,
         flowid: 0,
     };
     let _ = ip::output(vnet, m, &o);

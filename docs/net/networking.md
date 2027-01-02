@@ -199,6 +199,15 @@ are queued on the lock and leave when it is released, so nothing below re-enters
 FreeBSD's does (`LO_CSUM_FEATURES` on output, `LO_CSUM_SET` on input), so its UDP checksums carry only the
 pseudo-header.
 
+Header options are `sys/inet/src/ipopt.rs`, which works on the option bytes alone and never indexes without a check.
+Input processes them before it decides whose the packet is, as `ip_dooptions` does: a route is recorded, a timestamp
+added, and a source route followed under `net.inet.ip.sourceroute` and `accept_sourceroute` (both off, as on FreeBSD),
+with `net.inet.ip.process_options` to ignore options or refuse their packets. A malformed option is answered with a
+parameter problem that points at it. UDP and TCP receive the packet without its options; an ICMP reply carries the
+request's recorded route and timestamps back. A socket's `IP_OPTIONS` go into every packet it sends, a source route's
+first stop becoming the packet's destination, and a TCP socket's take their room out of each segment and turn
+segmentation offload off.
+
 ### 8.3 IPv6
 
 `ip6` (extension headers, `in6_selectroute`'s choices, scope zones, multicast loopback, fragmentation, forwarding),
@@ -356,7 +365,7 @@ failure listed with its reason (`tests/kyua/`). Tests that skip without `scapy` 
 ### 16.3 Differential captures and scenarios
 
 `tests/net/scenarios/*.scn` holds scripted exchanges (handshake and transfer, loss and SACK, zero window, refused
-connection, path MTU change, DHCP, SLAAC, ARP, ND with DAD, ICMP errors, `wg`). `cargo xtask --remote netdiff
+connection, path MTU change, DHCP, SLAAC, ARP, ND with DAD, ICMP errors, IPv4 header options, `wg`). `cargo xtask --remote netdiff
 [--freebsd] [--scenario NAME,...]` runs them against AbyssBSD and FreeBSD guests from the same peer, normalizes and
 compares the captures field by field (`xtask/src/netdiff.rs`). An accepted difference is recorded with its reason.
 `tests/diff/scenarios/*.sh` compare the output of the network tools on both systems.
