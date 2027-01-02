@@ -40,6 +40,7 @@ pub struct DumbLimits {
 }
 
 impl Default for DumbLimits {
+    #[inline]
     fn default() -> Self {
         Self {
             pitch_align: 64,
@@ -71,6 +72,7 @@ impl IoctlCx<'_> {
     /// The file's identity (the same until it closes: what a driver keys its
     /// per-file state by).
     #[must_use]
+    #[inline]
     pub fn file_id(&self) -> u64 {
         self.file.id()
     }
@@ -97,6 +99,7 @@ impl IoctlCx<'_> {
 
     /// The requesting thread, which may sleep on a fence.
     #[must_use]
+    #[inline]
     pub fn sleepable(&self) -> &Sleepable {
         self.s
     }

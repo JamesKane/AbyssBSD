@@ -110,6 +110,7 @@ impl Lent {
 
     /// The device's address of the first byte.
     #[must_use]
+    #[inline]
     pub fn addr(&self) -> u64 {
         self.mapping.addr
     }

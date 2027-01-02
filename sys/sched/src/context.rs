@@ -42,6 +42,7 @@ impl Sleepable {
     /// should pass it on instead; this is for the few places a thread
     /// starts without one (the boot thread).
     #[must_use]
+    #[inline]
     pub const unsafe fn assume() -> Self {
         Self {
             _not_send: PhantomData,

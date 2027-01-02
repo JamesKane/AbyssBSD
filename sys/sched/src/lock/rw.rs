@@ -88,6 +88,7 @@ const OWNER_UNSET_LOOKS: u32 = 8;
 /// leaves the lock idle, so the first losses do not.
 const LOSSES: u32 = 4;
 
+#[inline]
 const fn readers(w: usize) -> usize {
     (w & COUNT_MASK) >> SHIFT
 }

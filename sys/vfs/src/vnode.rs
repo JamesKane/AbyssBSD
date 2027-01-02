@@ -416,11 +416,13 @@ impl Vnode {
     }
 
     #[must_use]
+    #[inline]
     pub const fn ino(&self) -> u64 {
         self.ino
     }
 
     #[must_use]
+    #[inline]
     pub const fn kind(&self) -> Kind {
         self.kind
     }
@@ -431,11 +433,13 @@ impl Vnode {
     }
 
     #[must_use]
+    #[inline]
     pub fn mount(&self) -> &Arc<Mount> {
         &self.mount
     }
 
     #[must_use]
+    #[inline]
     pub fn id(&self) -> NodeId {
         NodeId {
             fs: self.fs,
@@ -517,6 +521,7 @@ impl Vnode {
     /// (as the reference `namei` returns becomes the open file's
     /// `f_vnode`): no second count taken and the first given back.
     #[must_use]
+    #[inline]
     pub fn into_use(self: Arc<Self>) -> VnodeUse {
         self.uses.fetch_add(1, Ordering::Relaxed);
         VnodeUse(self)
@@ -1063,6 +1068,7 @@ pub struct VnodeUse(Arc<Vnode>);
 
 impl VnodeUse {
     #[must_use]
+    #[inline]
     pub fn vnode(&self) -> &Arc<Vnode> {
         &self.0
     }

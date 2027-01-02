@@ -95,6 +95,7 @@ impl<'a> PageBytes<'a> {
 
     /// How many bytes.
     #[must_use]
+    #[inline]
     pub fn len(self) -> usize {
         self.len
     }
@@ -107,6 +108,7 @@ impl<'a> PageBytes<'a> {
 
     /// Where they are, for a copy to or from user memory.
     #[must_use]
+    #[inline]
     pub fn as_ptr(self) -> *mut u8 {
         self.ptr.as_ptr()
     }
@@ -176,6 +178,7 @@ impl<'a> PageBytes<'a> {
     }
 
     /// Sets every byte to `byte`.
+    #[inline]
     pub fn fill(self, byte: u8) {
         // SAFETY: `len` writable bytes (the type), in no reference.
         unsafe { hal::mem::fill_shared(self.ptr.as_ptr(), byte, self.len) };
@@ -1553,6 +1556,7 @@ impl core::fmt::Debug for PageRun {
 }
 
 impl Drop for PageRun {
+    #[inline]
     fn drop(&mut self) {
         // A page's hold goes with its field, taking no lock: a run may be
         // dropped as a socket's buffer is, with its locks held.
@@ -1828,6 +1832,7 @@ impl Default for IoBuf {
 }
 
 impl From<Vec<u8>> for IoBuf {
+    #[inline]
     fn from(v: Vec<u8>) -> Self {
         Self::Owned(v)
     }
@@ -2739,6 +2744,7 @@ impl Object {
 
     /// Holds this object's page frames in place for a transfer through
     /// them (see [`reclaim_clean`]): take it before looking pages up.
+    #[inline]
     pub fn io(&self) -> IoGuard<'_> {
         self.io.fetch_add(1, Ordering::SeqCst);
         IoGuard(self)

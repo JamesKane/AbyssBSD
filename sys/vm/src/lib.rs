@@ -55,6 +55,7 @@ impl Pfn {
 
     /// The frame's first byte.
     #[must_use]
+    #[inline]
     pub const fn addr(self) -> PhysAddr {
         PhysAddr::new(self.0 * PAGE_SIZE)
     }

@@ -244,10 +244,12 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    #[inline]
     fn issue(&self) {
         self.issued.fetch_add(1, Ordering::Relaxed);
     }
 
+    #[inline]
     fn give_back(&self) {
         self.returned.fetch_add(1, Ordering::Relaxed);
     }
@@ -446,6 +448,7 @@ pub struct IrqLine {
 }
 
 impl Drop for IrqLine {
+    #[inline]
     fn drop(&mut self) {
         self.ledger.give_back();
     }
@@ -520,24 +523,28 @@ impl<'a> AttachCx<'a> {
 
     /// The device's identity.
     #[must_use]
+    #[inline]
     pub fn ident(&self) -> &Ident {
         self.ident
     }
 
     /// The node being attached (a bus's children's parent).
     #[must_use]
+    #[inline]
     pub fn node(&self) -> DeviceId {
         self.node
     }
 
     /// The unit number chosen for the device.
     #[must_use]
+    #[inline]
     pub fn unit(&self) -> u32 {
         self.unit
     }
 
     /// The thread context, for bounded sleeps during attach.
     #[must_use]
+    #[inline]
     pub fn sleepable(&self) -> &'a Sleepable {
         self.s
     }
@@ -1310,6 +1317,7 @@ fn thread_shim<D: Driver>(p: usize, s: &Sleepable) {
 struct Leave<'a>(&'a AtomicU32);
 
 impl Drop for Leave<'_> {
+    #[inline]
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Release);
     }
@@ -1882,6 +1890,7 @@ impl StopCx<'_> {
 
     /// The thread context.
     #[must_use]
+    #[inline]
     pub fn sleepable(&self) -> &Sleepable {
         self.s
     }

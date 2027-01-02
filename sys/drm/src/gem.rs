@@ -394,6 +394,7 @@ impl Gem {
     /// What the driver tagged it with (the memory range a device buffer
     /// holds, or the tag of [`Gem::new_tagged`]).
     #[must_use]
+    #[inline]
     pub fn tag(&self) -> Option<&Arc<dyn core::any::Any + Send + Sync>> {
         self.range.as_ref()
     }
@@ -426,6 +427,7 @@ impl Gem {
 
     /// Its fake file offset in bytes.
     #[must_use]
+    #[inline]
     pub fn mmap_offset(&self) -> u64 {
         self.offset * PAGE_SIZE
     }

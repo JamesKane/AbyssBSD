@@ -732,6 +732,7 @@ fn wait_for_dispatch(line: &Line) {
 }
 
 impl Installed {
+    #[inline]
     fn line(&self) -> &Line {
         // SAFETY: the entry and its line live until `remove`.
         unsafe { &*(*self.entry).line }
@@ -740,6 +741,7 @@ impl Installed {
     /// The line's number, as `vmstat -i` shows it: its pin's, or an
     /// MSI's from [`MSI_FIRST`] on.
     #[must_use]
+    #[inline]
     pub fn number(&self) -> u32 {
         self.line().number
     }

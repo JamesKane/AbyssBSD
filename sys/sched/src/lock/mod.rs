@@ -79,6 +79,10 @@ pub(crate) fn exports() {
         RawSx::write,
         RawMutex::owner,
         report,
+        // The lock order checks, which a build with them calls from every inlined lock.
+        witness::acquire,
+        witness::acquire_try,
+        witness::release,
     );
     mutex::exports();
     rw::exports();

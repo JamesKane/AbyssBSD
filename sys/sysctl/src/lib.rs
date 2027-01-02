@@ -415,6 +415,7 @@ impl Tree {
 
     /// The root (its OID is empty).
     #[must_use]
+    #[inline]
     pub fn root(&self) -> NodeId {
         NodeId {
             index: ROOT,

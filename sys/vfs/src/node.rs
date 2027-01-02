@@ -182,6 +182,7 @@ pub struct Perm {
 }
 
 impl From<&Attr> for Perm {
+    #[inline]
     fn from(a: &Attr) -> Self {
         Self {
             mode: a.mode,
@@ -807,6 +808,7 @@ pub trait CharDevice: Send + Sync {
 /// `poll` on an object that cannot wait (`poll_no_poll`): readable and
 /// writable, and `POLLNVAL` for anything beyond the standard events.
 #[must_use]
+#[inline]
 pub fn poll_no_poll(events: i16) -> i16 {
     use abi::event::{POLLIN, POLLNVAL, POLLOUT, POLLRDNORM, POLLSTANDARD, POLLWRNORM};
     if events & !POLLSTANDARD != 0 {
@@ -871,6 +873,7 @@ impl NodeOps {
         }
     }
 
+    #[inline]
     pub fn node_mut(&mut self) -> &mut dyn Node {
         match self {
             Self::Regular(n) => &mut **n,

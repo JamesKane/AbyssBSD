@@ -580,6 +580,7 @@ impl PerCpu {
 
     /// The CPU's number.
     #[must_use]
+    #[inline]
     pub fn id(&self) -> CpuId {
         self.id
     }
@@ -878,6 +879,7 @@ impl<'a> Builder<'a> {
     /// A kernel thread named `name` at [`Priority::KERNEL`], unbound,
     /// without FP/SIMD state.
     #[must_use]
+    #[inline]
     pub const fn new(name: &'a str) -> Self {
         Self {
             name,
@@ -893,6 +895,7 @@ impl<'a> Builder<'a> {
     /// Gives the thread a stack of at least `bytes` rather than the
     /// default (for deep recursion such as the AML interpreter).
     #[must_use]
+    #[inline]
     pub const fn stack(mut self, bytes: usize) -> Self {
         self.stack = Some(bytes);
         self
@@ -900,6 +903,7 @@ impl<'a> Builder<'a> {
 
     /// Runs at `p`.
     #[must_use]
+    #[inline]
     pub const fn priority(mut self, p: Priority) -> Self {
         self.priority = p;
         self

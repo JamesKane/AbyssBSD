@@ -43,6 +43,7 @@ impl core::fmt::Debug for Chain {
 }
 
 impl Default for Chain {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }
@@ -79,6 +80,7 @@ pub fn carve_cost(len: usize) -> u32 {
 
 impl Chain {
     #[must_use]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             head: ptr::null_mut(),
@@ -93,11 +95,13 @@ impl Chain {
 
     /// Bytes of data.
     #[must_use]
+    #[inline]
     pub fn len(&self) -> usize {
         self.len
     }
 
     #[must_use]
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.head.is_null()
     }

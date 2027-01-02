@@ -199,6 +199,7 @@ impl Namespace {
 
     /// The root directory.
     #[must_use]
+    #[inline]
     pub fn root(&self) -> &Arc<Vnode> {
         &self.root
     }

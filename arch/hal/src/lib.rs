@@ -34,6 +34,7 @@ impl CpuId {
 
     /// The number as an index.
     #[must_use]
+    #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
     }

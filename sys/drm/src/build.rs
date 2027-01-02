@@ -40,6 +40,7 @@ impl core::fmt::Debug for KmsBuilder {
 
 impl KmsBuilder {
     #[must_use]
+    #[inline]
     pub fn new(limits: KmsLimits) -> Self {
         Self {
             limits,

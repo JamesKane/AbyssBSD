@@ -31,7 +31,7 @@ Boot riscv64 (Sv48) and riscv64-sv39 for `arch/riscv64` and the paging or addres
 | A kernel subsystem with a `#[ktest]` | `ABYSS_TEST_ONLY=<test path prefix> cargo xtask test --tier boot --case x86_64` |
 | A system call or process behavior | The one program in `tests/user` (below) |
 | `sys/vm`, `kernel/src/mm`, reclaim | `--case x86_64`; for memory pressure `x86_64-lowmem`, `x86_64-kld-lowmem` |
-| `modules/`, `kernel/src/exports.rs`, `sys/kld`, `sys/module` | `--case x86_64-kld`, **and** `cargo xtask build --arch all --release`: a missing export shows only in a release build |
+| `modules/`, `kernel/src/exports.rs`, `sys/kld`, `sys/module` | `--case x86_64-kld`, **and** `cargo xtask build --arch all`: every build fails on an import the kernel does not export, and each architecture has its own modules |
 | `modules/zfs` | `x86_64-kld`; root on ZFS: `x86_64-zfsroot` * |
 | `boot/` (loader) | `x86_64-warm-reset`, `x86_64-nextboot` *, `x86_64-kaslr` as they apply |
 | `drivers/iommu`, DMA | `aarch64-smmu`, `aarch64-smmu-warm-reset` |

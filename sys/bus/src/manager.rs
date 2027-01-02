@@ -668,6 +668,7 @@ impl Manager {
         self.platform.console_hold(hold);
     }
 
+    #[inline]
     pub(crate) fn platform(&self) -> &'static dyn Platform {
         self.platform
     }

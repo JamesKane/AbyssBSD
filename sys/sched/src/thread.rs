@@ -649,6 +649,7 @@ impl Thread {
 
     /// The thread's ID.
     #[must_use]
+    #[inline]
     pub fn tid(&self) -> Tid {
         self.tid
     }

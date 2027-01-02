@@ -347,6 +347,7 @@ pub enum AttachError {
 }
 
 impl From<ResourceError> for AttachError {
+    #[inline]
     fn from(e: ResourceError) -> Self {
         Self::Resource(e)
     }

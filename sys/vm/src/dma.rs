@@ -137,6 +137,7 @@ const RECLAIM_TRIES: u32 = 3;
 
 /// A byte count as `usize` (DMA lengths are far below `usize::MAX` on
 /// every supported target).
+#[inline]
 fn to_usize(n: u64) -> usize {
     usize::try_from(n).unwrap_or(usize::MAX)
 }
@@ -590,6 +591,7 @@ impl DmaTag {
 
     /// The domain of a translated tag.
     #[must_use]
+    #[inline]
     pub fn domain(&self) -> Option<&Arc<dyn IoDomain>> {
         self.domain.as_ref()
     }
@@ -635,12 +637,14 @@ impl DmaTag {
 
     /// The effective constraints.
     #[must_use]
+    #[inline]
     pub fn constraints(&self) -> &DmaConstraints {
         &self.constraints
     }
 
     /// The backend chosen.
     #[must_use]
+    #[inline]
     pub fn backend(&self) -> Backend {
         self.backend
     }

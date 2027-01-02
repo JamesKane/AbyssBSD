@@ -42,6 +42,7 @@ struct Pollers {
 }
 
 impl Pollers {
+    #[inline]
     const fn new() -> Self {
         Self {
             first: None,
@@ -134,6 +135,7 @@ impl Default for Notify {
 
 impl Notify {
     #[must_use]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             armed: AtomicBool::new(false),

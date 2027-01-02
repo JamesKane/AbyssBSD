@@ -741,6 +741,7 @@ static MOUNTS: AtomicU64 = AtomicU64::new(0);
 /// moves a colliding type to the next free number; the types here do not
 /// collide.
 #[must_use]
+#[inline]
 pub const fn type_num(name: &str) -> u32 {
     let b = name.as_bytes();
     let mut h: u32 = 33_554_467; // FreeBSD's `FNV1_32_INIT`

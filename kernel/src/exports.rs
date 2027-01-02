@@ -408,6 +408,7 @@ pub(crate) fn keep() {
         arc_clock,
         arc_domain,
         arc_power_domain,
+        arc_pager,
         arc_reset,
         arc_managed,
         arc_card,

@@ -64,6 +64,7 @@ struct Spins {
 }
 
 impl Spins {
+    #[inline]
     const fn new() -> Self {
         Self { n: 0, since: 0 }
     }

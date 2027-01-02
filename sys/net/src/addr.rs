@@ -24,12 +24,14 @@ pub const LOOPBACK6: In6 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 
 /// An IPv4 address in PCB form.
 #[must_use]
+#[inline]
 pub const fn from_v4(a: [u8; 4]) -> In6 {
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, a[0], a[1], a[2], a[3]]
 }
 
 /// The IPv4 address of a PCB-form or mapped one.
 #[must_use]
+#[inline]
 pub const fn v4_of(a: &In6) -> [u8; 4] {
     [a[12], a[13], a[14], a[15]]
 }
@@ -92,6 +94,7 @@ pub const fn is_multicast6(a: &In6) -> bool {
 /// `IN6_IS_ADDR_LINKLOCAL` (and link-local multicast, which has a zone
 /// too).
 #[must_use]
+#[inline]
 pub const fn is_linklocal6(a: &In6) -> bool {
     (a[0] == 0xfe && a[1] & 0xc0 == 0x80) || (a[0] == 0xff && a[1] & 0x0f == 0x02)
 }

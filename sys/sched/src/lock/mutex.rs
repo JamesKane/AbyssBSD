@@ -50,6 +50,7 @@ pub struct MutexCore {
 }
 
 impl MutexCore {
+    #[inline]
     const fn new(class: &'static LockClass) -> Self {
         Self {
             owner: AtomicUsize::new(0),

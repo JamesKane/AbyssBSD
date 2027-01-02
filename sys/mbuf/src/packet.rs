@@ -210,6 +210,7 @@ impl Packet {
 
     /// Its length (`m_pkthdr.len`).
     #[must_use]
+    #[inline]
     pub fn len(&self) -> usize {
         self.data.len()
     }

@@ -44,6 +44,7 @@ pub(crate) struct ThreadList {
 unsafe impl Send for ThreadList {}
 
 impl ThreadList {
+    #[inline]
     pub(crate) const fn new() -> Self {
         Self {
             head: ptr::null(),

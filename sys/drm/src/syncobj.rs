@@ -185,6 +185,7 @@ pub(crate) fn wait_for_word_or_signal(
 pub struct Done;
 
 impl Fence for Done {
+    #[inline]
     fn signaled(&self) -> bool {
         true
     }

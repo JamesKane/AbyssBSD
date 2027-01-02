@@ -379,11 +379,13 @@ impl Uio for WriteBuf<'_> {
 /// What modules import from this crate that only it can name (docs/drivers/modules.md §5.3).
 pub fn exports() {
     export::keep!(
+        crate::mount::std_pathconf,
+        crate::mount::Mount::try_busy,
+        <crate::mount::FsRef as core::ops::Deref>::deref,
         crate::mount::Mount::fs,
         crate::mount::Mount::flags,
         crate::mount::Mount::on,
         crate::mount::Mount::read_only,
-        crate::mount::Mount::try_busy,
         crate::node::Kind::ifmt,
         crate::ops::access_perm,
     );

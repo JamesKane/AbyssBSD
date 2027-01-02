@@ -147,7 +147,12 @@ LTO deletes or inlines most functions a module needs, so each kernel crate names
   named.
 - **A name is not enough.** Fat LTO changes a local function's calling convention, or a local
   static's layout, wherever it sees every use. It cannot when the address escapes into a table, so
-  xtask exports a local symbol only if a table holds it.
+  xtask exports a Rust symbol only if a table holds it.
+- **The rule is the same in every build.** A debug kernel still has every function under its own
+  name, but xtask does not give a module one that no table holds: a debug build fails on the
+  import a release build would fail on, and lists every module's at once. A small function a
+  module calls (an accessor, a constructor, a `Drop`) is therefore `#[inline]`, so that the module
+  has its own copy whatever the optimizer decides, and what it calls in turn is named or inline.
 - Private standard-library functions cannot be named. `Arc::drop_slow` and the out-of-memory
   handler get **stand-ins**: kernel functions with the same signature and effect.
 - A generic instantiation is named from the crate that instantiates it. Below `opt-level` 2 rustc

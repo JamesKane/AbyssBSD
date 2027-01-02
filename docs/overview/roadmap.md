@@ -213,7 +213,7 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 | Orange Pi graphics | a possible reboot under Sway; witness violations and grant leaks at reboot; the display link relight path has never run; unloading `linlondp` leaks the 7 MiB console framebuffer and answers no unplug |
 | Machines | Orange Pi: `nvme0` fatal status at boot seen once; xHCI first-transfer timeouts; the board sometimes does not return from a reboot (deviations). X870E: USB port 11 fails enumeration at boot (not compared with stock); other RTL8125 revisions untested on hardware |
 | Desktop | See [desktop open items](desktop-open-items.md) and `desktop/otorongo/docs/` |
-| Tools | `cargo xtask deploy` knows only a UFS `abyssroot`, so a ZFS-root install takes a copied kernel. Exports used only by modules break only in release builds, and no check covers it. Image builds need FreeBSD's source tree for its test programs, so they do not run on AbyssBSD; the loader's PE time stamp differs between builds |
+| Tools | `cargo xtask deploy` knows only a UFS `abyssroot`, so a ZFS-root install takes a copied kernel. Image builds need FreeBSD's source tree for its test programs, so they do not run on AbyssBSD; the loader's PE time stamp differs between builds |
 | Tests | QEMU 11.1.3 or later is needed (10.1 and 10.2 race); the `aarch64-el2` boot case times out now and then |
 | Hardware | SMMUv2 for the Radxa; x86 VT-d and AMD-Vi with interrupt remapping, ATS and PASIDs come after Release 2 ([IOMMU](../drivers/iommu.md)) |
 

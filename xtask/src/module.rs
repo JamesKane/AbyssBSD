@@ -455,6 +455,7 @@ fn link_and_export(
     // Beside the output directory: the objects outlive a link that fails.
     let release = out.parent().is_some_and(|p| p.ends_with("release"));
     let mut exports: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    let mut unexported: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for module in for_arch(arch) {
         let objects = match module.c {
             Some(c) => cmod::compile(
@@ -489,15 +490,21 @@ fn link_and_export(
                 Err(e) => missing.push(e.to_string()),
             }
         }
-        if !missing.is_empty() {
-            missing.sort();
-            return Err(format!(
-                "{}.ko imports what the {arch} kernel does not export (docs/drivers/modules.md §5.3):\n  {}",
-                module.name,
-                missing.join("\n  ")
-            )
-            .into());
+        for what in missing {
+            unexported.entry(what).or_default().push(module.name);
         }
+    }
+    // Every module's, at once: one build shows the whole list.
+    if !unexported.is_empty() {
+        let list: Vec<String> = unexported
+            .iter()
+            .map(|(what, modules)| format!("{what}\n    (imported by {})", modules.join(", ")))
+            .collect();
+        return Err(format!(
+            "modules import what the {arch} kernel does not export (docs/drivers/modules.md §5.3):\n  {}",
+            list.join("\n  ")
+        )
+        .into());
     }
     write_hints(arch, out)?;
     write_kernel(&kernel, &exports, linked, out)
@@ -1049,7 +1056,12 @@ impl<'a> Resolver<'a> {
             return Ok(Some(addr));
         }
         match self.by_name.get(name) {
-            Some(Some(t)) if !t.local || self.kept.contains(&t.addr) => Ok(Some(t.addr)),
+            // A Rust symbol that is global in this build is local, changed or gone in an
+            // optimized one, so it is held to the same rule in every build: a debug build
+            // fails where a release build would. C's few names are exported as they are.
+            Some(Some(t)) if self.kept.contains(&t.addr) || !name.starts_with(b"_R") => {
+                Ok(Some(t.addr))
+            }
             Some(Some(t)) if is_grow_one(&wanted) && self.called_by_kept.contains(&t.addr) => {
                 Ok(Some(t.addr))
             }
@@ -1058,8 +1070,9 @@ impl<'a> Resolver<'a> {
                 self.witness(&wanted)
             }
             Some(Some(_)) => Err(format!(
-                "{wanted} is in the kernel, but in no table, so the optimizer may have changed \
-                 how it is called or laid out: name it with export::keep! or give it a stand-in"
+                "{wanted} is in the kernel, but in no table, so an optimized kernel may lack it, \
+                 or call it or lay it out differently: name it with export::keep!, mark a small \
+                 function #[inline], or give it a stand-in"
             )
             .into()),
             Some(None) => Err(format!("the kernel has two of {wanted}").into()),

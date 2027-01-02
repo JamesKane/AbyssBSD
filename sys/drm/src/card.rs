@@ -236,6 +236,7 @@ pub fn retire_firmware_cards(s: &Sleepable) -> usize {
 impl Card {
     /// Its unit number: `card<N>`.
     #[must_use]
+    #[inline]
     pub fn unit(&self) -> u32 {
         self.unit
     }
@@ -788,6 +789,7 @@ impl Open {
 
     /// The file's identity.
     #[must_use]
+    #[inline]
     pub fn id(&self) -> u64 {
         self.id
     }

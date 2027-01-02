@@ -31,6 +31,7 @@ pub struct WaitQueue {
 impl WaitQueue {
     /// An empty queue.
     #[must_use]
+    #[inline]
     pub const fn new() -> Self {
         Self {
             waiters: SpinLock::new(ThreadList::new()),
@@ -217,6 +218,7 @@ impl WaitQueue {
 }
 
 impl Default for WaitQueue {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }

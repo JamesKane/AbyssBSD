@@ -566,12 +566,14 @@ pub fn reserve_unit(name: &'static str, unit: u32) -> bool {
 impl Disk {
     /// Its name (`vtbd0`, `vtbd0p1`).
     #[must_use]
+    #[inline]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Logical sector size in bytes.
     #[must_use]
+    #[inline]
     pub fn sector_size(&self) -> u32 {
         self.sector_size
     }
@@ -612,6 +614,7 @@ impl Disk {
 
     /// The largest transfer one request may make, in bytes.
     #[must_use]
+    #[inline]
     pub fn max_transfer(&self) -> usize {
         self.max_transfer
     }
