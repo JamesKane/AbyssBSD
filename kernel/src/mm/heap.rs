@@ -29,6 +29,10 @@ unsafe impl PageSource for KernelPages {
         {
             return None;
         }
+        #[cfg(feature = "ktest")]
+        if starved() {
+            return None;
+        }
         let pa = super::alloc_pages_for(order, super::pageout::heap_class())?;
         let va = dmap(pa)?;
         NonNull::new(va.get() as *mut u8)
@@ -41,7 +45,7 @@ unsafe impl PageSource for KernelPages {
     }
 
     fn wait_more(&self, bytes: usize, since: &mut u64) -> bool {
-        bytes <= WAITED_FOR && super::pageout::wait_longer(since)
+        bytes <= WAITED_FOR && super::pageout::wait_longer(bytes, since)
     }
 
     fn may_wait(&self) -> bool {
@@ -61,10 +65,18 @@ unsafe impl PageSource for KernelPages {
     }
 
     fn alloc_mapped(&self, bytes: usize) -> Option<NonNull<u8>> {
+        #[cfg(feature = "ktest")]
+        if starved() {
+            return None;
+        }
         super::kmem::alloc(bytes)
     }
 
     fn alloc_mapped_aligned(&self, bytes: usize) -> Option<NonNull<u8>> {
+        #[cfg(feature = "ktest")]
+        if starved() {
+            return None;
+        }
         super::kmem::alloc_aligned(bytes)
     }
 
@@ -103,6 +115,28 @@ unsafe impl PageSource for KernelPages {
 #[cfg(feature = "ktest")]
 pub(crate) static NO_BLOCKS: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+
+/// The thread the heap finds no memory for, and until when (monotonic nanoseconds): a machine
+/// out of memory, as one thread sees it.
+#[cfg(feature = "ktest")]
+pub(crate) static STARVED: (
+    core::sync::atomic::AtomicUsize,
+    core::sync::atomic::AtomicU64,
+) = (
+    core::sync::atomic::AtomicUsize::new(0),
+    core::sync::atomic::AtomicU64::new(0),
+);
+
+/// Whether the calling thread is the one [`STARVED`] names, and its time is not over.
+#[cfg(feature = "ktest")]
+fn starved() -> bool {
+    use core::sync::atomic::Ordering;
+    let me = hal::current_thread() as usize;
+    me != 0
+        && !hal::interrupt::active()
+        && me == STARVED.0.load(Ordering::Relaxed)
+        && crate::time::now_ns() < STARVED.1.load(Ordering::Relaxed)
+}
 
 /// The largest request a thread waits on for: any larger one's caller must
 /// cope without.

@@ -19,6 +19,8 @@ pub(crate) mod blocks;
 mod combining;
 pub(crate) mod dma;
 mod heap;
+#[cfg(feature = "ktest")]
+pub(crate) use heap::STARVED;
 pub(crate) mod held;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod isolation;

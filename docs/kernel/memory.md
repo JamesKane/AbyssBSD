@@ -155,8 +155,12 @@ caches.
   allocator so pages can merge. Reclaim never takes a lock it would wait for, so it is safe anywhere;
   interrupt handlers never reclaim. A heap allocation that may sleep then waits for the daemon (except
   the daemon itself), and only then takes the pages below `Waiting`'s mark. One of 64 KiB or less that
-  finds nothing even there goes round again, for half a minute. One that may not sleep takes them at
-  once.
+  finds nothing even there pauses and goes round again until memory comes, as `malloc(M_WAITOK)` does:
+  the daemon waits for no lock its caller could hold, and kills a process every ten seconds while
+  nothing else frees memory. After half a minute it reclaims for itself once a round only, and the
+  console reports the wait (`vm: a kernel allocation of ... has waited ... for memory`), at most every
+  half minute. A larger one fails. One that may not sleep (`sched::no_wait`, or preemption or
+  interrupts off) takes the kept pages at once and does not wait.
 - A large block keeps the pages it has while it waits for the rest (`kmem_back_domain`). One that gives
   up leaves its pages to the `kmem` thread, which unmaps them on every CPU.
 - A fault or program loader that finds no page waits, holding no lock, and fails only after several

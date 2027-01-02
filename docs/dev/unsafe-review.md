@@ -862,6 +862,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `alloc_pages` runs with magazines borrowed and a class's lock held: it never sleeps or enters the heap. `alloc_mapped`, `reclaim` and `wait_more` may sleep, where the caller may, and are called with no heap lock held; `at_last` sets only the thread's `no_wait`.
 - `PageSource`: buddy blocks through the direct map, size-aligned physically and virtually; mapped blocks come from and go back to `kmem` with the same page-rounded size, are the caller's alone between, and are not promised zeroed. Slabs mapped from single pages come from the kernel zone while it has any.
 - `heap_reclaim` and the last resort of a fault short of memory give up `kmem`'s kept blocks; the periodic trim leaves them (4.2 MiB at most), so a use after free of one does not fault.
+- The test kernel's hooks in `alloc_pages` and the mapped allocations (`NO_BLOCKS`, `STARVED`) only make them return `None` sooner: they read atomics and the clock, take no lock and never enter the heap.
 - The test kernel's `GlobalAlloc`, `Trapped`, panics once when `NO_ALLOC` is set (a dump may not allocate) and otherwise passes every call to `HEAP` unchanged; the flag is cleared before the panic.
 
 ### kernel/src/mm/held.rs

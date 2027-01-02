@@ -201,7 +201,7 @@ Behavior differences are in [deviations](deviations.md). This table is work and 
 
 | Area | Open |
 |---|---|
-| Memory | Partial unmaps and shared memory are not charged as FreeBSD does; files and tmpfs have no reservations; no wired file mappings or `md` swap backing. A small request that finds no memory for half a minute panics where `M_WAITOK` waits. A heap panic under extreme swap pressure is possible; the aarch64 shared-memory swap test has not run. |
+| Memory | Partial unmaps and shared memory are not charged as FreeBSD does; files and tmpfs have no reservations; no wired file mappings or `md` swap backing. A heap panic under extreme swap pressure is possible; the aarch64 shared-memory swap test has not run. |
 | Networking on hardware | `vlan`, `lagg`, `gif`, `wg` and bridge spanning tree have run in virtual machines only; `wg` under overload; spanning tree against another maker's switch ([interfaces](../net/interfaces.md)) |
 | Modules | Detecting a module's symbol needs for the witness; a module allocation ledger; other drivers as modules; kernel address placement; firmware packaging; revoking GPU files at unload; ACPI device matching has not run on the board ([modules](../drivers/modules.md)) |
 | Performance leads | X870E: `syscall.getpid` runs at one of two levels per boot; tmpfs create, rename and unlink slow down while UFS writes back. bhyve: `wakeup` follows which of two levels FreeBSD takes, so its pass is weak evidence. Older board diagnostics inside passing components: loopback `tcp.rr` and `tcp.lo.s4`, `pty.raw`, `thr.rwlock.t2`, contended `mtx` and write locks, `kevent.pipe1000` after `p5`. bhyve: `thr.sem.pingpong` and `thr.cond.pingpong` take about 3.2 µs instead of 2.0 and 2.6 in some boots |

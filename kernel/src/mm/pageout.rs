@@ -248,23 +248,45 @@ pub(super) fn mapping_class() -> AllocClass {
     }
 }
 
-/// Whether an allocation that has waited since `since` may go on waiting: for [`LONGEST_WAIT_NS`]
-/// in all, as the caller may hold what everyone waits for. `since` is 0 at first, and set here.
+/// Whether an allocation that has waited since `since` may go on reclaiming for itself and keeping
+/// a large block's pieces: for [`longest_wait`] in all, as the caller may hold what everyone waits
+/// for. `since` is 0 at first, and set here.
 pub(super) fn may_wait_since(since: &mut u64) -> bool {
     let now = crate::time::now_ns().max(1);
     if *since == 0 {
         *since = now;
     }
-    now.saturating_sub(*since) < LONGEST_WAIT_NS
+    now.saturating_sub(*since) < longest_wait()
 }
 
-/// A heap allocation found nothing even in the pages kept for want of others:
-/// pauses, if this context may sleep, for pages on their way to the disk to
-/// arrive, or a process to be killed. False once it has waited long enough
-/// ([`may_wait_since`]).
-pub(super) fn wait_longer(since: &mut u64) -> bool {
-    if !may_wait() || !may_wait_since(since) {
+/// A heap allocation of `bytes` found nothing even in the pages kept for want of others: pauses,
+/// if this context may sleep, for pages on their way to the disk to arrive, or a process to be
+/// killed, and says to ask again. For as long as it takes, as `malloc(M_WAITOK)` does
+/// (`keg_fetch_slab` and `kmem_back_domain` go round `vm_wait_domain` until a page comes): the
+/// daemon waits for no lock the caller could hold, and kills a process every
+/// [`VICTIM_WAIT_NS`] while nothing else frees memory. A wait longer than [`longest_wait`] is
+/// said on the console, since then something holds memory that no pass and no kill gives back.
+pub(super) fn wait_longer(bytes: usize, since: &mut u64) -> bool {
+    if !may_wait() {
         return false;
+    }
+    if !may_wait_since(since) {
+        /// When a long wait was last reported, by anyone.
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        let now = crate::time::now_ns();
+        let last = SAID.load(Ordering::Relaxed);
+        if (last == 0 || now.saturating_sub(last) >= longest_wait())
+            && SAID
+                .compare_exchange(last, now.max(1), Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            kprintln!(
+                "vm: a kernel allocation of {} bytes has waited {} s for memory ({} pages free)",
+                bytes,
+                now.saturating_sub(*since) / 1_000_000_000,
+                free_count()
+            );
+        }
     }
     // SAFETY: a thread with interrupts and preemption enabled may sleep.
     let s = unsafe { Sleepable::assume() };
@@ -272,10 +294,26 @@ pub(super) fn wait_longer(since: &mut u64) -> bool {
     true
 }
 
-/// The longest an allocation goes on trying, give or take a round of it (a large block's pieces
-/// have as long again each time they are tried): twice what the daemon gives the disk
-/// before it kills a process.
+/// The longest an allocation goes on reclaiming for itself, give or take a round of it (a large
+/// block's pieces have as long again each time they are tried): twice what the daemon gives the
+/// disk before it kills a process.
 const LONGEST_WAIT_NS: u64 = 30_000_000_000;
+
+/// [`LONGEST_WAIT_NS`], or what a test has put in its place.
+fn longest_wait() -> u64 {
+    #[cfg(feature = "ktest")]
+    {
+        let ns = TEST_LONGEST_WAIT_NS.load(Ordering::Relaxed);
+        if ns != 0 {
+            return ns;
+        }
+    }
+    LONGEST_WAIT_NS
+}
+
+/// A shorter [`LONGEST_WAIT_NS`] for a test, while not 0.
+#[cfg(feature = "ktest")]
+pub(crate) static TEST_LONGEST_WAIT_NS: AtomicU64 = AtomicU64::new(0);
 
 /// Starts the daemon.
 pub(crate) fn start() {

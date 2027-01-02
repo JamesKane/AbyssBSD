@@ -507,6 +507,35 @@ ktest! {
 }
 
 ktest! {
+    /// A small request that finds no memory waits until there is some, however long
+    /// (`malloc(M_WAITOK)`): past the time it reclaims for itself, it still gets its block.
+    fn a_small_request_waits_for_memory_as_long_as_it_takes() {
+        use crate::mm::{STARVED, pageout::TEST_LONGEST_WAIT_NS};
+        const STARVE_NS: u64 = 1_500_000_000;
+        TEST_LONGEST_WAIT_NS.store(200_000_000, Ordering::Relaxed);
+        let start = crate::time::now_ns();
+        STARVED.1.store(start + STARVE_NS, Ordering::Relaxed);
+        STARVED.0.store(hal::current_thread() as usize, Ordering::Relaxed);
+        let mut v = alloc::vec::Vec::<u8>::new();
+        let got = v.try_reserve_exact(32 << 10);
+        let took = crate::time::now_ns() - start;
+        STARVED.0.store(0, Ordering::Relaxed);
+        TEST_LONGEST_WAIT_NS.store(0, Ordering::Relaxed);
+        assert!(got.is_ok(), "the request gave up after {took} ns");
+        assert!(took >= STARVE_NS, "memory came after {took} ns");
+        // One that may not wait still fails at once.
+        STARVED.1.store(crate::time::now_ns() + STARVE_NS, Ordering::Relaxed);
+        STARVED.0.store(hal::current_thread() as usize, Ordering::Relaxed);
+        let start = crate::time::now_ns();
+        let mut w = alloc::vec::Vec::<u8>::new();
+        let got = sched::no_wait(|| w.try_reserve_exact(32 << 10));
+        let took = crate::time::now_ns() - start;
+        STARVED.0.store(0, Ordering::Relaxed);
+        assert!(got.is_err() && took < STARVE_NS / 2, "{got:?} after {took} ns");
+    }
+}
+
+ktest! {
     fn a_large_request_that_fails_part_way_gives_all_back() {
         use crate::mm::kmem;
         // A size nobody else asks for.
