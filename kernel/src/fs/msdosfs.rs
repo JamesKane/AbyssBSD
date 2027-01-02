@@ -25,6 +25,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use abi::stat::{UF_ARCHIVE, UF_HIDDEN, UF_READONLY, UF_SYSTEM};
 use abi::time::Timespec;
 use fat::fs::dir::{
@@ -36,8 +37,8 @@ use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
 use sync::SpinLock;
 use vfs::{
-    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node,
-    NodeOps, Rename, SetAttr, Uio,
+    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, Mount, NewNode,
+    Node, NodeOps, Rename, SetAttr, Uio, Vnode,
 };
 use vm::object::{Object, PageIndex, Pager, PagerError};
 
@@ -465,6 +466,67 @@ impl FileSystem for MsdosFs {
             FatKind::Directory => NodeOps::Directory(node),
             FatKind::File => NodeOps::Regular(node),
         })
+    }
+
+    /// `msdosfs_vptofh`: `struct defid`, where the file's directory entry lies. A
+    /// directory is named by its own `.` entry, which is how its number is made here; the
+    /// root by the cluster number that stands for it.
+    fn handle(&self, _s: &Sleepable, v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        let loc = if v.ino() == 1 {
+            fat::fs::dir::ROOT_LOC
+        } else {
+            self.shared
+                .loc_of(v.ino())
+                .filter(|l| *l != GONE)
+                .ok_or(Errno::ESTALE)?
+        };
+        let mut data = [0; 18];
+        data[2..6].copy_from_slice(&loc.dirclust.to_ne_bytes());
+        data[6..10].copy_from_slice(&loc.diroffset.to_ne_bytes());
+        Ok(Fid { len: 12, data })
+    }
+
+    /// `msdosfs_fhtovp`. FAT has no generation numbers, so a handle names whatever file
+    /// has its entry there now. The place comes from a program: it is checked against the
+    /// volume before an entry is read, and an entry that is no file's is `ESTALE`.
+    fn by_handle(&self, s: &Sleepable, m: &Arc<Mount>, fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        let word = |at: usize| {
+            let mut b = [0; 4];
+            b.copy_from_slice(&fid.data[at..at + 4]);
+            u32::from_ne_bytes(b)
+        };
+        let loc = Loc {
+            dirclust: word(2),
+            diroffset: word(6),
+        };
+        if loc == fat::fs::dir::ROOT_LOC {
+            return m.vget(s, 1);
+        }
+        let fat = &self.shared.fat;
+        let g = fat.geometry();
+        let room = if loc.dirclust == ROOT {
+            g.root_bytes
+        } else if (fat::fs::CLUST_FIRST..=g.max_cluster).contains(&loc.dirclust) {
+            u64::from(g.cluster)
+        } else {
+            0
+        };
+        if !loc.diroffset.is_multiple_of(32) || u64::from(loc.diroffset) + 32 > room {
+            return Err(Errno::ESTALE);
+        }
+        let entry = fat.entry_at(s, loc).map_err(|_| Errno::ESTALE)?;
+        // Never used, removed, or a label or a piece of a long name.
+        if matches!(entry.name[0], 0x00 | 0xe5) || entry.attr & fat::fs::dir::ATTR_VOLUME != 0 {
+            return Err(Errno::ESTALE);
+        }
+        let id = self.shared.id_of(&Name {
+            name: Vec::new(),
+            entry,
+            loc,
+            diroff: 0,
+            slots: 0,
+        });
+        m.vget(s, id).map_err(|_| Errno::ESTALE)
     }
 
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {

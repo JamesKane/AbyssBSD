@@ -82,6 +82,12 @@ pub fn verify(sb: &Superblock, b: &[u8], cg: u32) -> Result<(), Error> {
 /// that checks it as it reads from the disk, [`BlockIo::hashes_groups`]).
 ///
 /// [`BlockIo::hashes_groups`]: crate::BlockIo::hashes_groups
+/// How many of a checked group's inodes have been written (`cg_initediblk`).
+pub(crate) fn initediblk(b: &[u8]) -> u32 {
+    let at = off::INITEDIBLK;
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
 pub(crate) fn check(sb: &Superblock, b: &[u8], cg: u32, hashed: bool) -> Result<(), Error> {
     if b.len() < 168 {
         return Err(Error::Corrupt("cylinder group size"));

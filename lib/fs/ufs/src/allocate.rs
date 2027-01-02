@@ -188,6 +188,29 @@ impl<B: BlockIo> Ufs<B> {
         Ok(())
     }
 
+    /// Whether inode `ino`'s place on the disk has been written: UFS2 makes a
+    /// group's inode blocks as they are first needed, and one not yet made
+    /// holds whatever was there (`ffs_inotovp`'s look at `cg_initediblk`,
+    /// for numbers that come from outside).
+    pub fn inode_initialized(&self, cx: &B::Cx, ino: u32) -> Result<bool, Error> {
+        let sb = &self.sb;
+        if ino >= sb.ncg.saturating_mul(sb.ipg) {
+            return Ok(false);
+        }
+        let cg = ino / sb.ipg;
+        let hashed = self.io.hashes_groups();
+        let mut out = Err(Error::Io);
+        self.io.read(
+            cx,
+            sb.cgtod(cg) * u64::from(sb.fsize),
+            idx(sb.cgsize),
+            &mut |b| {
+                out = cg::check(sb, b, cg, !hashed).map(|()| cg::initediblk(b));
+            },
+        )?;
+        Ok(ino % sb.ipg < out?)
+    }
+
     /// Changes group `cg`'s header with `f` (a delayed write), after
     /// checking it; its check-hash is kept.
     pub(crate) fn with_cg<R>(

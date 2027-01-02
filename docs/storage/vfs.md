@@ -24,8 +24,7 @@ on disk (`sys/kern/vfs_*.c`, `sys/ufs`, `sys/fs/*`, `sys/vm/vnode_pager.c`); it 
 
 ### 1.2 Not built
 
-UFS1 writing, UFS snapshots and background `fsck`, disk quotas on UFS, NFS, unionfs, file handles on UFS,
-msdosfs and cd9660 (§16.11). Differences from FreeBSD are listed in [deviations.md](../overview/deviations.md).
+UFS1 writing, UFS snapshots and background `fsck`, disk quotas on UFS, NFS, unionfs. Differences from FreeBSD are listed in [deviations.md](../overview/deviations.md).
 
 ## 2. Principles
 
@@ -573,8 +572,12 @@ lets the parent's file system take such mounts down first. ZFS snapshots use thi
 
 `getfh`, `lgetfh`, `getfhat`, `fhopen`, `fhstat`, `fhstatfs`, `fhlink`, `fhlinkat` and `fhreadlink` are in
 `kernel/src/syscall/handle.rs`. A handle is the mount's identity and a `Fid` that the file system makes (`FileSystem::handle`) and
-finds a vnode by (`by_handle`). `fusefs` and tmpfs have them, nullfs passes on those of the file system below, and elsewhere the
-default is `EOPNOTSUPP`. The calls are for the superuser outside jails, as a handle goes past every directory on the way.
+finds a vnode by (`by_handle`). UFS, msdosfs, cd9660, tmpfs and `fusefs` have them, nullfs passes on those of the file system
+below, and elsewhere (ZFS, devfs) the default is `EOPNOTSUPP`. A `Fid` holds what FreeBSD's does: on UFS the inode's number and
+generation (`struct ufid`), on msdosfs where the directory entry lies (`struct defid`), on cd9660 the file's number and first
+block (`struct ifid`). What a program passes is checked before anything on the disk is read as an inode or an entry; a handle
+that names no file is `ESTALE`. On UFS a removed file's handle goes stale when its inode is freed, which soft updates put off,
+as on FreeBSD; FAT has no generation numbers, so a handle there names whatever file has that entry now. The calls are for the superuser outside jails, as a handle goes past every directory on the way.
 
 ### 16.12 Files that are elsewhere
 

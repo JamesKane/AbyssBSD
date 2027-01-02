@@ -41,6 +41,7 @@ use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use abi::time::Timespec;
 use sched::lock::{LockClass, Mutex, MutexGuard};
 use sched::{Sleepable, WaitQueue};
@@ -50,8 +51,8 @@ use ufs::{Mode, Reserve, Timestamp};
 
 use crate::fs::block::{DiskIo, SoftDeps};
 use vfs::{
-    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node,
-    NodeOps, Rename, SetAttr, SymlinkNode, Uio,
+    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, Mount, NewNode,
+    Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
 };
 use vm::object::{FreshPages, IoBuf, Object, PageIndex, Pager, PagerError, PendingFill};
 
@@ -1271,6 +1272,48 @@ impl FileSystem for UfsFs {
         let ino32 = u32::try_from(ino).map_err(|_| Errno::ENOENT)?;
         let cell = self.shared.cell(s, ino32)?;
         node_of(&self.shared, s, cell, None)
+    }
+
+    /// `ffs_vptofh`: `struct ufid`, the inode's number and generation.
+    fn handle(&self, s: &Sleepable, v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        let ino = u32::try_from(v.ino()).map_err(|_| Errno::EOVERFLOW)?;
+        let generation = u32::try_from(v.attr(s)?.generation).map_err(|_| Errno::EOVERFLOW)?;
+        let mut data = [0; 18];
+        data[2..6].copy_from_slice(&ino.to_ne_bytes());
+        data[6..10].copy_from_slice(&generation.to_ne_bytes());
+        Ok(Fid { len: 12, data })
+    }
+
+    /// `ffs_fhtovp` and `ffs_inotovp`: every failure is `ESTALE`. The number comes from a
+    /// program, so it is checked against the file system's size and against what its group
+    /// has written before anything is read as an inode.
+    fn by_handle(&self, s: &Sleepable, m: &Arc<Mount>, fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        let word = |at: usize| {
+            let mut b = [0; 4];
+            b.copy_from_slice(&fid.data[at..at + 4]);
+            u32::from_ne_bytes(b)
+        };
+        let (ino, generation) = (word(2), word(6));
+        let ufs = &self.shared.ufs;
+        let sb = ufs.superblock();
+        if ino < ufs::ROOT_INO || ino >= sb.ncg.saturating_mul(sb.ipg) {
+            return Err(Errno::ESTALE);
+        }
+        if !ufs.inode_initialized(s, ino).map_err(|_| Errno::ESTALE)? {
+            return Err(Errno::ESTALE);
+        }
+        // The inode in core, which the vnode made below shares: a free one is not made
+        // into a vnode, and the file is the same one before and after.
+        let cell = self.shared.cell(s, ino).map_err(|_| Errno::ESTALE)?;
+        let live = |s: &Sleepable| {
+            let st = cell.lock(s);
+            st.ip.mode != 0 && st.ip.generation == generation
+        };
+        if !live(s) {
+            return Err(Errno::ESTALE);
+        }
+        let v = m.vget(s, u64::from(ino)).map_err(|_| Errno::ESTALE)?;
+        if live(s) { Ok(v) } else { Err(Errno::ESTALE) }
     }
 
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {

@@ -24,13 +24,14 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use abi::errno::Errno;
+use abi::mount::Fid;
 use abi::time::Timespec;
 use cd9660::{Error as IsoError, Found, Inode, Options, Volume};
 use sched::Sleepable;
 use sync::{Once, SpinLock};
 use vfs::{
     Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, Mount, NewNode,
-    Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio,
+    Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
 };
 use vm::object::{Object, PageIndex, Pager, PagerError};
 
@@ -162,6 +163,29 @@ impl Shared {
 impl FileSystem for Cd9660Fs {
     fn root(&self) -> u64 {
         self.shared.vol.root_ino()
+    }
+
+    /// `cd9660_vptofh`: `struct ifid`, which is packed: the file's number and the block
+    /// its data starts at.
+    fn handle(&self, s: &Sleepable, v: &Arc<Vnode>) -> Result<Fid, Errno> {
+        let sh = &self.shared;
+        let ip = sh.vol.load(&sh.io, s, v.ino(), None).map_err(errno)?;
+        let mut data = [0; 18];
+        data[2..10].copy_from_slice(&v.ino().to_ne_bytes());
+        data[10..18].copy_from_slice(&ip.start.to_ne_bytes());
+        Ok(Fid { len: 20, data })
+    }
+
+    /// `cd9660_fhtovp`: the file of that number (the start is not looked at); a number
+    /// that names no file's record is `ESTALE`.
+    fn by_handle(&self, s: &Sleepable, m: &Arc<Mount>, fid: &Fid) -> Result<Arc<Vnode>, Errno> {
+        let mut b = [0; 8];
+        b.copy_from_slice(&fid.data[2..10]);
+        m.vget(s, u64::from_ne_bytes(b)).map_err(|e| match e {
+            // A record of no type (`iso_mode` 0).
+            Errno::EBADF => Errno::ESTALE,
+            e => e,
+        })
     }
 
     fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {

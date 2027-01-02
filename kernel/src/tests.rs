@@ -9629,7 +9629,8 @@ mod user_memory {
         // nothing of what the block held before to read back once the file
         // grows over it again, the cache gone. The disk's free space holds
         // random bytes from `full_checks`.
-        let cut_checks = "mkdir /mnt/cut && cd /mnt/cut || exit 31; \
+        // Files by handle (`getfh`, `fhopen`), stale ones refused.
+        let cut_checks = "/usr/tests/abyss/fhandle /mnt || exit 91; mkdir /mnt/cut && cd /mnt/cut || exit 31; \
                 zeros() { [ \"$(dd if=$1 bs=4k skip=$2 count=$3 2>/dev/null | md5 -q)\" = \
                     \"$(dd if=/dev/zero bs=4k count=$3 2>/dev/null | md5 -q)\" ]; }; \
                 dd if=/dev/random of=m bs=32k count=20 2>/dev/null && sync && \
@@ -9828,6 +9829,7 @@ mod user_memory {
                  mv 'Test Dir/A Long File Name.txt' 'Test Dir/Sub/renamed file.TXT' || exit 7; \
                  [ \"$(cat 'test dir/sub/RENAMED FILE.txt')\" = hello ] || exit 8; \
                  mv 'Test Dir/Sub' Moved && [ -d Moved ] && [ ! -e 'Test Dir/Sub' ] || exit 9; \
+                 /usr/tests/abyss/fhandle /boot/efi '/boot/efi/Test Dir' /boot/efi/Moved || exit 92; \
                  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo $i > \"many entries number $i\"; done; \
                  rm many* SHORT.TXT || exit 10; \
                  echo old > reuse.txt; exec 3< reuse.txt; rm reuse.txt; echo new > reuse.txt; \
@@ -10069,6 +10071,7 @@ mod user_memory {
                  md=$(mdconfig -a -t vnode -f /mnt/t.iso) || exit 4; \
                  case $md in md[0-9]*) ;; *) exit 5;; esac; \
                  mount -t cd9660 /dev/$md /mnt/cd || exit 6; \
+                 /usr/tests/abyss/fhandle /mnt/cd || exit 93; \
                  ( cd /mnt/cd && while IFS= read -r f; do md5 -r \"$f\"; done \
                    < /usr/tests/iso/iso-test.files > /mnt/iso.md5 ) || exit 7; \
                  mdconfig -d -u $md 2>/dev/null && exit 8; \
