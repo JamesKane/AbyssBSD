@@ -29,7 +29,7 @@
 
 use alloc::sync::Arc;
 
-use crate::map::{Entry, Inherit, Prot, Role, VmMap};
+use crate::map::{Charger, Entry, Inherit, Prot, Role, VmMap};
 use crate::object::{
     Evicted, Found, Held, InCore, LookupError, MemAttr, Object, PageIndex, PageOps, WINDOW,
 };
@@ -143,7 +143,14 @@ fn is_shared_and_there(entry: &Entry, page: VirtAddr) -> bool {
 
 /// Gives `entry` an object if it has none yet, and for a write to a
 /// copy-on-write one an object of its own.
-fn give_object(entry: &mut Entry, pages: &'static dyn PageOps, write: bool) {
+fn give_object(
+    entry: &mut Entry,
+    pages: &'static dyn PageOps,
+    write: bool,
+    payer: Option<&'static dyn Charger>,
+) {
+    // What the entry paid for its swap is its object's from here on.
+    entry.back();
     let object = entry
         .object
         .get_or_insert_with(|| Held::new(Object::process_anonymous(pages)));
@@ -152,6 +159,7 @@ fn give_object(entry: &mut Entry, pages: &'static dyn PageOps, write: bool) {
         // this entry's offset on.
         *object = Held::new(Object::shadow(Arc::clone(object), entry.offset));
         entry.offset = 0;
+        entry.copied(payer);
         entry.needs_copy = false;
     }
 }
@@ -168,12 +176,13 @@ pub fn locate(
     access: Access,
 ) -> Result<(Arc<Object>, u64, Inherit), FaultError> {
     let pages = map.pages;
+    let payer = map.charger();
     let page = va.align_down(PAGE_SIZE);
     let entry = map.entry_mut(page).ok_or(FaultError::NotMapped)?;
     if !entry.prot.contains(access.needs()) {
         return Err(FaultError::Protection);
     }
-    give_object(entry, pages, access == Access::Write);
+    give_object(entry, pages, access == Access::Write, payer);
     let object = entry.object().cloned().ok_or(FaultError::NotMapped)?;
     let offset = entry.index_of(page) * PAGE_SIZE + va.get() % PAGE_SIZE;
     Ok((object, offset, entry.inherit()))
@@ -190,6 +199,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
     {
         map.grow_stack(page).map_err(|_| FaultError::Protection)?;
     }
+    let payer = map.charger();
     let entry = map.entry_mut(page).ok_or(FaultError::NotMapped)?;
     let mut access = access;
     if !entry.prot.contains(access.needs()) {
@@ -205,7 +215,7 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
         return Err(FaultError::Protection);
     }
     let write = matches!(access, Access::Write | Access::Copy);
-    give_object(entry, pages, write);
+    give_object(entry, pages, write, payer);
     let entry = &*entry;
     // Made above.
     let Some(object) = &entry.object else {

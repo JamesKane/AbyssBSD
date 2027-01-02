@@ -22,6 +22,7 @@ use core::ops::Range;
 
 use crate::object::{Held, Object, PageIndex, PageOps};
 use crate::{PAGE_SIZE, VirtAddr};
+use charge::Anon;
 use entries::Entries;
 
 /// Access rights, with FreeBSD's `PROT_*` values.
@@ -125,6 +126,9 @@ pub trait Account: Send + Sync {
     fn reserve(&self, pages: u64) -> bool;
     /// Gives back `pages` reserved.
     fn release(&self, pages: u64);
+    /// Reserves `pages` whatever the limits say (`swap_reserve_force`): for what is in use
+    /// already and cannot be refused any more.
+    fn force(&self, pages: u64);
 }
 
 /// Names the account of the thread that is mapping, if any.
@@ -157,8 +161,14 @@ pub struct Entry {
     /// Kept while mapped; every piece and every `fork`'s copy keeps it.
     keep: Option<Keep>,
     /// Who paid for the swap its private writable memory may need (the pages of the entry),
-    /// and gets it back when the entry goes.
+    /// and gets it back when the entry goes (`entry->cred`): while the memory has no object
+    /// of its own, which pays from then on.
     charge: Option<&'static dyn Account>,
+    /// What FreeBSD's anonymous object would be here, which holds the reservation once the
+    /// entry was touched, clipped or copied ([`charge`]).
+    anon: Option<Arc<Anon>>,
+    /// The page of `anon` that `start` maps.
+    anon_off: u64,
 }
 
 impl Entry {
@@ -179,6 +189,8 @@ impl Entry {
             cow: false,
             keep: None,
             charge: None,
+            anon: None,
+            anon_off: 0,
         }
     }
 
@@ -217,6 +229,8 @@ impl Entry {
             cow: false,
             keep: None,
             charge: None,
+            anon: None,
+            anon_off: 0,
         }
     }
 
@@ -244,6 +258,8 @@ impl Entry {
             cow: true,
             keep: None,
             charge: None,
+            anon: None,
+            anon_off: 0,
         }
     }
 
@@ -350,30 +366,107 @@ impl Entry {
         let mut right = self.clone();
         right.start = at;
         right.offset = self.index_of(at);
+        if right.anon.is_some() {
+            right.anon_off += (at.get() - self.start.get()) / PAGE_SIZE;
+        }
         self.end = at;
         right
     }
 
-    /// Whether the entry's memory is private and may ever be written, so that it may need swap
-    /// (`vm_map_insert` charges anonymous memory by the maximum rights: a read-only anonymous
-    /// mapping costs as much as a writable one; a private mapping of an object only once it is
-    /// writable, at `mmap` or at `mprotect`).
+    /// Whether the entry is to be paid for when it is mapped: writable memory with no object
+    /// yet, or a private view of one (`vm_map_insert`). Memory that cannot be written yet
+    /// costs nothing until `mprotect` lets it be.
     fn wants_charge(&self) -> bool {
         matches!(self.role, Role::Normal | Role::Stack)
-            && self.max_prot.contains(Prot::WRITE)
-            && if self.object.is_none() {
-                // An inaccessible mapping costs nothing until it is made writable.
-                self.prot != Prot::NONE
-            } else {
-                self.cow && self.prot.contains(Prot::WRITE)
-            }
+            && self.prot.contains(Prot::WRITE)
+            && (self.object.is_none() || self.needs_copy)
     }
 
-    /// Releases the pages of a removed entry that nothing else can reach.
+    /// Whether FreeBSD would have no object here yet: memory nothing has touched or clipped.
+    fn unbacked(&self) -> bool {
+        self.object.is_none() && self.anon.is_none()
+    }
+
+    /// Whether the memory is paid for, by the entry or by its object (`ENTRY_CHARGED`).
+    fn charged(&self) -> bool {
+        self.charge.is_some()
+            || (!self.needs_copy && self.anon.as_ref().is_some_and(|a| a.account().is_some()))
+    }
+
+    /// The memory gets its object, which takes over what the entry paid
+    /// (`vm_map_entry_back`, and `vm_map_lookup`'s for a first fault).
+    pub(crate) fn back(&mut self) {
+        if self.unbacked() {
+            self.anon = Some(Anon::new(self.pages(), self.charge.take()));
+            self.anon_off = 0;
+        }
+    }
+
+    /// Before the entry is clipped: its object is made, or takes over what the entry paid,
+    /// and then pays for all of itself (`vm_map_entry_charge_object`).
+    fn charge_object(&mut self) {
+        if !matches!(self.role, Role::Normal | Role::Stack) {
+            return;
+        }
+        if self.unbacked() {
+            self.back();
+        } else if !self.needs_copy
+            && let Some(anon) = &self.anon
+            && let Some(who) = self.charge.take()
+        {
+            if self.pages() < anon.size() {
+                who.force(anon.size() - self.pages());
+            }
+            anon.set_account(Some(who));
+        }
+    }
+
+    /// A write has given the copy-on-write entry memory of its own (`vm_map_lookup`): an
+    /// object over the one it copied from, which takes over what the entry paid. If nothing
+    /// else holds the one it copied from, that one is its own already, and what the entry
+    /// paid for a copy goes back. An entry nobody paid for yet (a file's private mapping in a
+    /// `fork`'s child) is paid for by `who` now.
+    pub(crate) fn copied(&mut self, who: Option<&'static dyn Charger>) {
+        let size = self.pages();
+        if self.charge.is_none()
+            && matches!(self.role, Role::Normal | Role::Stack)
+            && let Some(w) = who.and_then(Charger::current)
+        {
+            w.force(size);
+            self.charge = Some(w);
+        }
+        match self.anon.take() {
+            Some(a)
+                if {
+                    Anon::skip_folded(&a);
+                    Anon::holders(&a) == 1
+                } =>
+            {
+                if let Some(w) = self.charge.take() {
+                    w.release(size);
+                }
+                self.anon = Some(a);
+            }
+            below => {
+                self.anon = Some(Anon::over(below, size, self.charge.take()));
+                self.anon_off = 0;
+            }
+        }
+    }
+
+    /// Releases the pages of a removed entry that nothing else can reach, and what it paid;
+    /// its object gives back its own as far as this was its end, or all if this was its last
+    /// holder (`vm_map_entry_delete`).
     /// What it kept is returned, to let go of with the map unlocked.
-    fn release(self) -> Option<Keep> {
-        if let Some(a) = &self.charge {
+    fn release(mut self) -> Option<Keep> {
+        if let Some(a) = self.charge.take() {
             a.release(self.pages());
+        }
+        if let Some(anon) = self.anon.take() {
+            if Anon::holders(&anon) != 1 {
+                anon.unmapped(self.anon_off, self.anon_off + self.pages());
+            }
+            Anon::put(anon);
         }
         if self.writecnt
             && let Some(object) = &self.object
@@ -473,6 +566,14 @@ pub struct Forked {
     pub write_protect: Vec<Range<VirtAddr>>,
 }
 
+/// [`VmMap::fork`] found no swap to reserve for the child. The parent's entries are
+/// copy-on-write all the same, as `vmspace_fork` leaves them.
+#[derive(Debug)]
+pub struct ForkRefused {
+    /// As [`Forked::write_protect`]: still to be done.
+    pub write_protect: Vec<Range<VirtAddr>>,
+}
+
 impl VmMap {
     /// An empty map over `bounds` (page aligned).
     #[must_use]
@@ -492,6 +593,11 @@ impl VmMap {
     /// Charges the swap that private writable memory may need to `charger`'s account.
     pub const fn set_charger(&mut self, charger: &'static dyn Charger) {
         self.charger = Some(charger);
+    }
+
+    /// What names who pays for what a thread maps here.
+    pub(crate) const fn charger(&self) -> Option<&'static dyn Charger> {
+        self.charger
     }
 
     /// Reserves swap for `e` if it needs it and has none yet.
@@ -590,8 +696,87 @@ impl VmMap {
         {
             object.add_writemappings(entry.pages() * PAGE_SIZE);
         }
-        self.entries.insert_at(at, entry);
+        if !self.coalesce(&mut entry) {
+            self.entries.insert_at(at, entry);
+        }
         Ok(())
+    }
+
+    /// New anonymous memory right after an entry of the same kind joins that entry's object,
+    /// if the object can take it (`vm_map_insert`'s `vm_object_coalesce`). Returns whether
+    /// the entry before was made longer instead, which is what happens when the two have
+    /// the same rights and inheritance and no page yet.
+    fn coalesce(&mut self, entry: &mut Entry) -> bool {
+        if entry.role != Role::Normal
+            || !entry.unbacked()
+            || entry.needs_copy
+            || entry.cow
+            || entry.writecnt
+            || entry.keep.is_some()
+        {
+            return false;
+        }
+        let start = entry.start;
+        let Some(prev) = start
+            .get()
+            .checked_sub(1)
+            .and_then(|k| self.entries.at_or_before_mut(k))
+            .filter(|p| p.end == start)
+        else {
+            return false;
+        };
+        // Another kind of entry, or one over a file's or a device's object.
+        if prev.role != Role::Normal
+            || prev.needs_copy
+            || prev.cow
+            || prev.writecnt
+            || prev.keep.is_some()
+            || (prev.object.is_some() && prev.anon.is_none())
+        {
+            return false;
+        }
+        let who = entry.charge;
+        let same_payer = match (prev.charge, who) {
+            (None, None) => true,
+            (Some(a), Some(b)) => core::ptr::addr_eq(a, b),
+            _ => false,
+        };
+        if !same_payer && !prev.anon.as_ref().is_some_and(|a| a.paid_by(who)) {
+            return false;
+        }
+        if let Some(a) = &prev.anon
+            && !Anon::coalesce(a, prev.anon_off, prev.pages(), entry.pages(), who.is_some())
+        {
+            return false;
+        }
+        let object_pays = prev.anon.as_ref().is_some_and(|a| a.account().is_some());
+        // The entry's pages are in an object only it reaches: none can be left where the
+        // new memory goes, and any that were are freed.
+        let alone = prev
+            .object
+            .as_ref()
+            .is_none_or(|o| o.one_mapping() && Arc::strong_count(o) == 1);
+        if prev.inherit == entry.inherit
+            && prev.prot == entry.prot
+            && prev.max_prot == entry.max_prot
+            && alone
+        {
+            // One entry: what the new one paid is the longer entry's, or its object's.
+            if let Some(o) = &prev.object {
+                let from = prev.offset + prev.pages();
+                o.free_range(from, from + entry.pages());
+            }
+            prev.end = entry.end;
+            return true;
+        }
+        if let Some(a) = &prev.anon {
+            entry.anon = Some(Arc::clone(a));
+            entry.anon_off = prev.anon_off + prev.pages();
+            if object_pays {
+                entry.charge = None;
+            }
+        }
+        false
     }
 
     /// The lowest free range of `len` bytes aligned to `align` at or above
@@ -663,6 +848,7 @@ impl VmMap {
         if let Some(e) = self.entry_mut(at)
             && e.start < at
         {
+            e.charge_object();
             let right = e.split_at(at);
             self.entries.insert(right);
         }
@@ -789,28 +975,50 @@ impl VmMap {
         }
         self.clip(range.start);
         self.clip(range.end);
-        // Private memory made writable now needs its swap (`vm_map_protect`'s
-        // `swap_reserve`); nothing changes if any of it is refused.
-        let needs = |e: &Entry| {
-            prot.contains(Prot::WRITE)
-                && e.charge.is_none()
-                && matches!(e.role, Role::Normal | Role::Stack)
-                && (e.object.is_none() || e.cow)
-                && e.max_prot.contains(Prot::WRITE)
-        };
-        let total: u64 = self
-            .range_mut(&range)
-            .filter(|e| needs(e))
-            .map(|e| e.pages())
-            .sum();
-        if total > 0
+        // Memory made writable now needs its swap (`vm_map_protect`'s `swap_reserve`): the
+        // entry's pages while it has no object of its own, else all of its object, clipped
+        // or not. Nothing changes if any of it is refused.
+        if prot.contains(Prot::WRITE)
             && let Some(a) = self.charger.and_then(Charger::current)
         {
-            if !a.reserve(total) {
-                return Err(MapError::NoReserve);
+            let mut entries: Vec<VirtAddr> = Vec::new();
+            let mut objects: Vec<Arc<Anon>> = Vec::new();
+            let mut refused = false;
+            for e in self.range_mut(&range) {
+                if !matches!(e.role, Role::Normal | Role::Stack)
+                    || e.prot.contains(Prot::WRITE)
+                    || e.charged()
+                {
+                    continue;
+                }
+                if e.unbacked() || e.needs_copy {
+                    if !a.reserve(e.pages()) {
+                        refused = true;
+                        break;
+                    }
+                    e.charge = Some(a);
+                    entries.push(e.start);
+                } else if let Some(anon) = &e.anon {
+                    if !a.reserve(anon.size()) {
+                        refused = true;
+                        break;
+                    }
+                    anon.set_account(Some(a));
+                    objects.push(Arc::clone(anon));
+                }
             }
-            for e in self.range_mut(&range).filter(|e| needs(e)) {
-                e.charge = Some(a);
+            if refused {
+                for e in self.range_mut(&range) {
+                    if entries.contains(&e.start) {
+                        e.charge = None;
+                        a.release(e.pages());
+                    }
+                }
+                for anon in &objects {
+                    anon.set_account(None);
+                    a.release(anon.size());
+                }
+                return Err(MapError::NoReserve);
             }
         }
         for e in self.range_mut(&range) {
@@ -974,34 +1182,23 @@ impl VmMap {
 
     /// The child's map for `fork`, by each entry's inheritance.
     ///
+    /// The swap the child's memory may need is reserved at the end, as `vmspace_fork`'s
+    /// `fork_charge` is: a child's copy of what the parent paid for, and once more for the
+    /// parent where a written object becomes copy-on-write (`vm_map_copy_swap_object`), which
+    /// the parent gets back when it next writes there with no child left.
+    ///
     /// # Errors
     ///
-    /// `NoReserve` if swap cannot be reserved for the child's private writable memory.
-    pub fn fork(&mut self) -> Result<Forked, MapError> {
+    /// [`ForkRefused`] if that swap cannot be reserved.
+    pub fn fork(&mut self) -> Result<Forked, ForkRefused> {
         let mut child = Self::new(self.bounds.clone(), self.pages);
         child.charger = self.charger;
-        // Reserve the child's swap before anything changes, so that a refusal leaves the parent
-        // as it was (`vmspace_fork` fails the same way).
-        let mut taken: Vec<(&'static dyn Account, u64)> = Vec::new();
-        for e in self.entries.iter() {
-            let copied = match e.inherit {
-                Inherit::Zero => true,
-                Inherit::Copy => !e.object.as_ref().is_some_and(|o| o.is_device()),
-                _ => false,
-            };
-            if let (true, Some(a)) = (copied, e.charge) {
-                if !a.reserve(e.pages()) {
-                    for (a, n) in taken {
-                        a.release(n);
-                    }
-                    return Err(MapError::NoReserve);
-                }
-                taken.push((a, e.pages()));
-            }
-        }
+        let payer = self.charger.and_then(Charger::current);
+        let mut fork_charge = 0;
         child.stack.clone_from(&self.stack);
         child.stack_limit = self.stack_limit;
         let mut write_protect = Vec::new();
+        let ops = self.pages;
         for e in self.entries.iter_mut() {
             // Fold away what only this entry still reaches: the last fork's
             // child has usually exited, and without this every fork whose
@@ -1012,15 +1209,24 @@ impl VmMap {
             {
                 object.collapse();
             }
+            let size = e.pages();
+            let memory = matches!(e.role, Role::Normal | Role::Stack);
             match e.inherit {
                 Inherit::None => {}
                 Inherit::Zero => {
+                    let charge = payer.filter(|_| memory);
+                    if charge.is_some() {
+                        fork_charge += size;
+                    }
                     let fresh = Entry {
                         object: None,
                         offset: 0,
                         needs_copy: false,
                         writecnt: false,
                         keep: None,
+                        charge,
+                        anon: None,
+                        anon_off: 0,
                         ..e.clone()
                     };
                     child.entries.insert(fresh);
@@ -1029,7 +1235,9 @@ impl VmMap {
                     // Both must reach the same object: make it now, and if
                     // this entry was still to copy, take that copy first,
                     // so the sharing is of memory nobody else sees.
-                    let ops = self.pages;
+                    if memory {
+                        e.back();
+                    }
                     let object = e
                         .object
                         .get_or_insert_with(|| Held::new(Object::process_anonymous(ops)));
@@ -1037,6 +1245,20 @@ impl VmMap {
                         *object = Held::new(Object::shadow(Arc::clone(object), e.offset));
                         e.offset = 0;
                         e.needs_copy = false;
+                        let below = e.anon.take();
+                        if let Some(b) = &below {
+                            Anon::skip_folded(b);
+                        }
+                        let over = Anon::over(below, size, e.charge.take());
+                        over.set_shared();
+                        e.anon = Some(over);
+                        e.anon_off = 0;
+                    } else if let Some(a) = &e.anon {
+                        a.set_shared();
+                        if let Some(who) = e.charge.take() {
+                            a.set_account(Some(who));
+                            fork_charge += size;
+                        }
                     }
                     object.set_shared();
                     let shared = Entry {
@@ -1058,6 +1280,50 @@ impl VmMap {
                     });
                 }
                 Inherit::Copy => {
+                    // Clipped memory nothing has touched has its object in FreeBSD, which
+                    // parent and child then copy from: it gets one here too.
+                    if e.object.is_none() && e.anon.is_some() {
+                        e.object = Some(Held::new(Object::process_anonymous(ops)));
+                    }
+                    let mut child_charge = None;
+                    if let Some(mut anon) = e.anon.take() {
+                        let charged =
+                            e.charge.is_some() || (!e.needs_copy && anon.account().is_some());
+                        Anon::skip_folded(&anon);
+                        // One piece of a clipped mapping gets its part of the object as
+                        // one of its own, paid for again (`vm_object_split`); the last
+                        // piece keeps the whole.
+                        if anon.one_mapping() && Anon::holders(&anon) > 1 {
+                            let who = anon.account().and(payer);
+                            if let Some(w) = who {
+                                w.force(size);
+                            }
+                            let part = Anon::split(&anon, size, who);
+                            Anon::put(core::mem::replace(&mut anon, part));
+                            e.anon_off = 0;
+                        }
+                        anon.set_shared();
+                        if !e.needs_copy
+                            && let Some(who) = e.charge.take()
+                        {
+                            anon.set_account(Some(who));
+                            fork_charge += anon.size().saturating_sub(size);
+                        }
+                        e.anon = Some(anon);
+                        if charged && let Some(p) = payer {
+                            child_charge = Some(p);
+                            fork_charge += size;
+                            if !e.needs_copy {
+                                e.charge = Some(p);
+                                fork_charge += size;
+                            }
+                        }
+                    } else if e.object.is_none() && e.charge.is_some() && payer.is_some() {
+                        child_charge = payer;
+                        fork_charge += size;
+                    }
+                    // (A private view of a file is paid for in the child when it first
+                    // writes there.)
                     if let Some(object) = &e.object {
                         object.set_shared();
                         // One still to copy can write no page: whatever
@@ -1073,11 +1339,21 @@ impl VmMap {
                     // A private copy writes nobody's object.
                     let copy = Entry {
                         writecnt: false,
+                        charge: child_charge,
                         ..e.clone()
                     };
                     child.entries.insert(copy);
                 }
             }
+        }
+        if fork_charge > 0
+            && let Some(p) = payer
+            && !p.reserve(fork_charge)
+        {
+            // The child's entries give back their part as they go (`vm_forkproc`).
+            p.force(fork_charge);
+            drop(child);
+            return Err(ForkRefused { write_protect });
         }
         Ok(Forked {
             child,
@@ -1100,6 +1376,7 @@ impl fmt::Debug for VmMap {
     }
 }
 
+mod charge;
 mod entries;
 
 #[cfg(test)]

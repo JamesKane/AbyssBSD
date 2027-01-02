@@ -2069,6 +2069,11 @@ impl Account for Budget {
         self.held
             .fetch_sub(pages, std::sync::atomic::Ordering::SeqCst);
     }
+
+    fn force(&self, pages: u64) {
+        self.held
+            .fetch_add(pages, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 struct Who(&'static Budget);
@@ -2083,11 +2088,11 @@ fn held(b: &Budget) -> u64 {
     b.held.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-#[test]
-fn swap_is_reserved_for_private_writable_memory_and_given_back() {
+/// A map charged to a budget of `limit` pages, and the budget.
+fn charged_map(limit: u64) -> (VmMap, &'static Budget) {
     let budget: &'static Budget = Box::leak(Box::new(Budget {
         held: 0.into(),
-        limit: 100,
+        limit,
     }));
     let who: &'static Who = Box::leak(Box::new(Who(budget)));
     let mut map = VmMap::new(
@@ -2095,36 +2100,329 @@ fn swap_is_reserved_for_private_writable_memory_and_given_back() {
         Pages::new(),
     );
     map.set_charger(who);
-    let at = |p: u64| VirtAddr::new(0x10000 + p * PAGE_SIZE);
-    // Memory that can never be written costs nothing; memory that can, costs its pages even
-    // while it is read-only.
+    (map, budget)
+}
+
+/// Page `p` of the charged maps.
+fn at(p: u64) -> VirtAddr {
+    VirtAddr::new(0x10000 + p * PAGE_SIZE)
+}
+
+fn write(map: &mut VmMap, pages: core::ops::Range<u64>) {
+    for p in pages {
+        assert!(resolve(map, at(p), Access::Write).is_ok(), "page {p}");
+    }
+}
+
+fn rw(map: &mut VmMap, pages: core::ops::Range<u64>) {
+    map.insert(Entry::anonymous(
+        at(pages.start)..at(pages.end),
+        Prot::RW,
+        Prot::ALL,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn swap_is_reserved_for_writable_memory_and_given_back() {
+    let (mut map, budget) = charged_map(100);
+    // Memory that cannot be written costs nothing until it can be; then it stays paid for.
     map.insert(Entry::anonymous(at(0)..at(10), Prot::READ, Prot::READ))
         .unwrap();
     assert_eq!(held(budget), 0);
-    map.insert(Entry::anonymous(at(10)..at(30), Prot::READ, Prot::ALL))
+    map.insert(Entry::anonymous(at(20)..at(40), Prot::READ, Prot::ALL))
         .unwrap();
+    assert_eq!(held(budget), 0);
+    map.protect(at(20)..at(40), Prot::RW, None).unwrap();
     assert_eq!(held(budget), 20);
-    // Changing the rights within the maximum changes nothing.
-    map.protect(at(10)..at(20), Prot::RW, None).unwrap();
+    map.protect(at(20)..at(40), Prot::READ, None).unwrap();
     assert_eq!(held(budget), 20);
     assert_eq!(
-        map.insert(Entry::anonymous(at(40)..at(140), Prot::RW, Prot::ALL)),
+        map.insert(Entry::anonymous(at(50)..at(150), Prot::RW, Prot::ALL)),
         Err(MapError::NoReserve)
     );
     assert_eq!(held(budget), 20);
-    // Taking part of an entry back gives back that part.
-    map.remove(at(10)..at(20)).unwrap();
-    assert_eq!(held(budget), 10);
-    // A fork reserves the child's copy, or fails whole.
-    let forked = map.fork().unwrap();
-    assert_eq!(held(budget), 20);
-    drop(forked);
-    assert_eq!(held(budget), 10);
-    map.insert(Entry::anonymous(at(50)..at(120), Prot::RW, Prot::ALL))
+    map.remove(at(20)..at(40)).unwrap();
+    assert_eq!(held(budget), 0);
+    // Memory with no access, made writable in part: clipped, it has its object, and the
+    // object is paid for whole.
+    map.insert(Entry::anonymous(at(20)..at(28), Prot::NONE, Prot::ALL))
         .unwrap();
-    assert_eq!(held(budget), 80);
-    assert!(map.fork().is_err());
-    assert_eq!(held(budget), 80);
+    map.protect(at(20)..at(24), Prot::RW, None).unwrap();
+    assert_eq!(held(budget), 8);
+    map.protect(at(24)..at(28), Prot::RW, None).unwrap();
+    assert_eq!(held(budget), 8);
+    // A refusal leaves nothing paid.
+    map.insert(Entry::anonymous(at(50)..at(150), Prot::READ, Prot::ALL))
+        .unwrap();
+    assert_eq!(
+        map.protect(at(50)..at(150), Prot::RW, None),
+        Err(MapError::NoReserve)
+    );
+    assert_eq!(held(budget), 8);
     drop(map);
+    assert_eq!(held(budget), 0);
+}
+
+/// What `vm.swap_reserved` shows on FreeBSD 15.2 as 8 MiB of anonymous memory is unmapped in
+/// parts (`tests/user/swapobj.c`): the object pays once the entry is clipped, and gives back
+/// only what is unmapped from its end.
+#[test]
+fn a_clipped_mappings_object_pays_until_its_end_is_unmapped() {
+    for touched in [false, true] {
+        let (mut map, budget) = charged_map(100);
+        let fresh = |map: &mut VmMap| {
+            rw(map, 0..8);
+            if touched {
+                write(map, 0..8);
+            }
+            assert_eq!(held(budget), 8);
+        };
+        let unmap = |map: &mut VmMap, pages: core::ops::Range<u64>, left: u64| {
+            map.remove(at(pages.start)..at(pages.end)).unwrap();
+            assert_eq!(held(budget), left, "after {pages:?}, touched {touched}");
+        };
+        // Head first.
+        fresh(&mut map);
+        unmap(&mut map, 0..4, 8);
+        unmap(&mut map, 4..8, 0);
+        // Tail first.
+        fresh(&mut map);
+        unmap(&mut map, 4..8, 4);
+        unmap(&mut map, 0..4, 0);
+        // The middle first.
+        fresh(&mut map);
+        unmap(&mut map, 2..4, 8);
+        unmap(&mut map, 6..8, 6);
+        unmap(&mut map, 4..6, 4);
+        unmap(&mut map, 0..2, 0);
+        // Rights taken from a part give nothing back.
+        fresh(&mut map);
+        map.protect(at(0)..at(4), Prot::READ, None).unwrap();
+        assert_eq!(held(budget), 8);
+        map.protect(at(0)..at(4), Prot::NONE, None).unwrap();
+        assert_eq!(held(budget), 8);
+        unmap(&mut map, 4..8, 4);
+        unmap(&mut map, 0..4, 0);
+    }
+}
+
+/// A mapping right after another joins its object (`vm_object_coalesce`).
+#[test]
+fn memory_mapped_after_other_memory_joins_its_object() {
+    for touched in [false, true] {
+        let (mut map, budget) = charged_map(100);
+        rw(&mut map, 0..4);
+        if touched {
+            write(&mut map, 0..4);
+        }
+        rw(&mut map, 4..8);
+        assert_eq!(held(budget), 8);
+        // The two are one entry.
+        assert_eq!(map.entries().count(), 1);
+        if touched {
+            // Nothing of the first is seen in the second, and the first is as it was.
+            write(&mut map, 4..8);
+        }
+        map.remove(at(0)..at(4)).unwrap();
+        assert_eq!(held(budget), 8, "touched {touched}");
+        map.remove(at(4)..at(8)).unwrap();
+        assert_eq!(held(budget), 0);
+    }
+    // Read-only memory after an object that is paid for is paid for too, as it may be made
+    // writable, which the object's payment would not then show.
+    let (mut map, budget) = charged_map(100);
+    rw(&mut map, 0..4);
+    write(&mut map, 0..4);
+    map.insert(Entry::anonymous(at(4)..at(8), Prot::READ, Prot::ALL))
+        .unwrap();
+    assert_eq!(held(budget), 8);
+    map.remove(at(4)..at(8)).unwrap();
+    assert_eq!(held(budget), 4);
+    map.remove(at(0)..at(4)).unwrap();
+    assert_eq!(held(budget), 0);
+    // Not after memory of another kind.
+    map.insert(Entry::anonymous(at(0)..at(4), Prot::READ, Prot::ALL))
+        .unwrap();
+    rw(&mut map, 4..8);
+    assert_eq!((held(budget), map.entries().count()), (4, 2));
+}
+
+/// Shared memory is paid for until its last mapper is gone, and a fork adds nothing for it.
+#[test]
+fn shared_memory_stays_paid_for_while_anyone_maps_it() {
+    for minherit in [false, true] {
+        let (mut map, budget) = charged_map(100);
+        if minherit {
+            rw(&mut map, 0..8);
+            map.set_inherit(at(0)..at(8), Inherit::Share).unwrap();
+        } else {
+            map.insert(
+                Entry::anonymous(at(0)..at(8), Prot::RW, Prot::ALL).with_inherit(Inherit::Share),
+            )
+            .unwrap();
+        }
+        assert_eq!(held(budget), 8);
+        let child = map.fork().unwrap().child;
+        assert_eq!(held(budget), 8);
+        map.remove(at(0)..at(8)).unwrap();
+        assert_eq!(held(budget), 8);
+        drop(child);
+        assert_eq!(held(budget), 0);
+    }
+    // Touched and clipped before the fork.
+    let (mut map, budget) = charged_map(100);
+    map.insert(Entry::anonymous(at(0)..at(8), Prot::RW, Prot::ALL).with_inherit(Inherit::Share))
+        .unwrap();
+    write(&mut map, 0..8);
+    map.remove(at(0)..at(4)).unwrap();
+    assert_eq!(held(budget), 8);
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 8);
+    drop(child);
+    assert_eq!(held(budget), 8);
+    map.remove(at(4)..at(8)).unwrap();
+    assert_eq!(held(budget), 0);
+}
+
+/// FreeBSD 15.2's figures for private memory across forks (`tests/user/swapobj.c`).
+#[test]
+fn a_fork_pays_for_the_childs_copy_and_for_the_parents() {
+    // Untouched: the child's copy only.
+    let (mut map, budget) = charged_map(100);
+    rw(&mut map, 0..8);
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 16);
+    drop(child);
+    assert_eq!(held(budget), 8);
+    write(&mut map, 0..1);
+    assert_eq!(held(budget), 8);
+    // Written: the child's copy, and one for the parent to write into.
+    let mut child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 24);
+    write(&mut child, 0..1);
+    write(&mut map, 0..1);
+    assert_eq!(held(budget), 24);
+    // The child gone, the parent's copy takes in what both copied from.
+    drop(child);
+    assert_eq!(held(budget), 8);
+    write(&mut map, 0..1);
+    assert_eq!(held(budget), 8);
+    // A child that unmaps gives back its part; the parent's second payment stays until it
+    // writes, or unmaps.
+    let mut child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 24);
+    child.remove(at(0)..at(4)).unwrap();
+    assert_eq!(held(budget), 20);
+    drop(child);
+    assert_eq!(held(budget), 16);
+    map.remove(at(0)..at(8)).unwrap();
+    assert_eq!(held(budget), 0);
+
+    // With no child left, the parent's next write finds the memory its own.
+    rw(&mut map, 0..8);
+    write(&mut map, 0..8);
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 24);
+    drop(child);
+    assert_eq!(held(budget), 16);
+    write(&mut map, 0..1);
+    assert_eq!(held(budget), 8);
+    map.remove(at(0)..at(8)).unwrap();
+    assert_eq!(held(budget), 0);
+
+    // In two pieces: the first gets its part of the object as one of its own, paid again
+    // (`vm_object_split`); the last keeps the whole.
+    rw(&mut map, 0..8);
+    write(&mut map, 0..8);
+    map.remove(at(4)..at(5)).unwrap();
+    assert_eq!(held(budget), 8);
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 8 + 4 + 7 + 7);
+    drop(child);
+    assert_eq!(held(budget), 19);
+    write(&mut map, 0..1);
+    write(&mut map, 6..7);
+    assert_eq!(held(budget), 12);
+    let mut child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 26);
+    write(&mut child, 0..1);
+    write(&mut child, 6..7);
+    write(&mut map, 0..1);
+    write(&mut map, 6..7);
+    assert_eq!(held(budget), 26);
+    drop(child);
+    assert_eq!(held(budget), 7);
+    map.remove(at(0)..at(8)).unwrap();
+    assert_eq!(held(budget), 0);
+}
+
+/// A fork with no swap for the child fails, and leaves nothing paid that was not before,
+/// but for the parent's own second payments.
+#[test]
+fn a_refused_fork_gives_the_childs_part_back() {
+    let (mut map, budget) = charged_map(20);
+    rw(&mut map, 0..8);
+    rw(&mut map, 10..16);
+    assert_eq!(held(budget), 14);
+    assert!(map.fork().is_err());
+    assert_eq!(held(budget), 14);
+    // Memory inherited as zeros is the child's to pay for.
+    map.remove(at(10)..at(16)).unwrap();
+    map.set_inherit(at(0)..at(8), Inherit::Zero).unwrap();
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 16);
+    drop(child);
+    drop(map);
+    assert_eq!(held(budget), 0);
+}
+
+/// Memory grown in touched steps is one entry over one object, so a fork pays for it as for
+/// any other: no piece of it twice.
+#[test]
+fn memory_grown_in_steps_is_paid_for_once_at_a_fork() {
+    let (mut map, budget) = charged_map(100);
+    rw(&mut map, 0..4);
+    write(&mut map, 0..4);
+    rw(&mut map, 4..8);
+    write(&mut map, 4..8);
+    let child = map.fork().unwrap().child;
+    assert_eq!(held(budget), 24);
+    drop(child);
+    write(&mut map, 0..1);
+    assert_eq!(held(budget), 8);
+}
+
+/// An object that has one mapping again after a child is gone gives back what is unmapped
+/// from its end (`vm_object_deallocate` sets `OBJ_ONEMAPPING` again).
+#[test]
+fn an_object_with_one_mapping_again_gives_back_its_end() {
+    let (mut map, budget) = charged_map(100);
+    rw(&mut map, 0..16);
+    write(&mut map, 0..16);
+    let child = map.fork().unwrap().child;
+    drop(child);
+    assert_eq!(held(budget), 32);
+    map.remove(at(8)..at(16)).unwrap();
+    assert_eq!(held(budget), 16);
+    map.remove(at(0)..at(8)).unwrap();
+    assert_eq!(held(budget), 0);
+}
+
+/// A copy made to be shared at a fork has more than one mapping: one of them going gives
+/// nothing back.
+#[test]
+fn a_copy_shared_at_a_fork_is_paid_for_until_both_are_gone() {
+    let (mut map, budget) = charged_map(100);
+    rw(&mut map, 0..8);
+    write(&mut map, 0..8);
+    let first = map.fork().unwrap().child;
+    map.set_inherit(at(0)..at(8), Inherit::Share).unwrap();
+    let second = map.fork().unwrap().child;
+    let with_both = held(budget);
+    drop(second);
+    assert_eq!(held(budget), with_both);
+    drop(first);
+    map.remove(at(0)..at(8)).unwrap();
     assert_eq!(held(budget), 0);
 }

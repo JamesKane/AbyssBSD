@@ -1,10 +1,10 @@
 /*-
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * swapres: what vm.swap_reserved counts. Anonymous memory by its maximum rights; a private file
- * mapping only once it is writable (at mmap or mprotect); a shared file mapping never; a POSIX
+ * swapres: what vm.swap_reserved counts. Anonymous memory and a private file mapping only once
+ * they are writable (at mmap or mprotect); a shared file mapping never; a POSIX
  * shared memory object by its size (ftruncate), until it is shrunk or closed; a System V
- * segment by its size, until it is removed. Exits 0 when every figure is the one FreeBSD 15.1 gives.
+ * segment by its size, until it is removed. Exits 0 when every figure is the one FreeBSD 15.2 gives.
  *
  * The count is the whole system's, so a process that starts or exits meanwhile moves it: the
  * figures are taken again, up to ten times, until one pass has them all right.
@@ -92,7 +92,10 @@ pass(void)
 	munmap(p, 8 * MIB);
 	close(fd);
 	unlink(path);
-	p = mmap(NULL, 8 * MIB, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	/* Between guards: right after other anonymous memory it would join that one's object,
+	 * and be paid for with it (swapobj.c). */
+	q = mmap(NULL, 10 * MIB, PROT_NONE, MAP_GUARD, -1, 0);
+	p = mmap(q + MIB, 8 * MIB, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
 	SHOW("anon PROT_NONE", 0);
 	mprotect(p, 8 * MIB, PROT_READ | PROT_WRITE);
 	SHOW("  mprotect rw", 8192);

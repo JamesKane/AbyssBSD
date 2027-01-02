@@ -257,14 +257,33 @@ them by pointer or hands them to devices. `md(4)` swap disks stay in kernel memo
 
 ## 6. Reservations and per-user limits
 
-- **Swap reservation** (`vm.overcommit`, `vm.swap_reserved`, `RLIMIT_SWAP`): each private writable map
-  entry (by maximum rights) is charged to the mapping thread's real user at insert, stack growth and
-  `fork` (before anything changes, so a refusal leaves the parent as it was), and given back at unmap
-  and exit. Anonymous memory is charged by maximum rights unless `PROT_NONE`; a private file mapping
-  only once writable; shared file mappings never; a POSIX shared object by its size; a System V
-  segment from `shmget` to `IPC_RMID` and last detach. A refused `mmap` is `EINVAL`, a refused `fork`
-  `ENOMEM`. FreeBSD 15 keeps `ui_vmsize` in pages and compares it with the limit's raw value, so the
-  limit is in pages here too.
+- **Swap reservation** (`vm.overcommit`, `vm.swap_reserved`, `RLIMIT_SWAP`): private memory is paid
+  for by the mapping thread's real user (root, for what the kernel maps itself, as for init) when it
+  is mapped writable or made so by `mprotect`, and when a stack grows; shared file mappings never; a
+  POSIX shared object by its size; a System V segment from `shmget` to `IPC_RMID` and last detach. A
+  refused `mmap` is `EINVAL`, a refused `fork` `ENOMEM`. FreeBSD 15 keeps `ui_vmsize` in pages and
+  compares it with the limit's raw value, so the limit is in pages here too.
+- Where the payment is kept follows FreeBSD: with the entry while its memory has no object
+  (`entry->cred`), and with the object from then on, for the object's whole size (`object->cred`).
+  The objects that hold the pages here are not made, split and folded exactly when FreeBSD's are,
+  so `sys/vm/src/map/charge.rs` keeps a model of FreeBSD's object beside each entry (`Anon`: size,
+  payer, holders, shadows), which is all that `vm.swap_reserved` depends on:
+  - The object takes over the entry's payment at the first touch, when the entry is clipped
+    (`munmap`, `mprotect` or `minherit` of a part), and when a write copies it.
+  - Unmapping gives back an entry's own payment. An object gives back what is unmapped from its end
+    while one mapping is all it has, and the rest when its last holder goes: a hole punched in a
+    mapping gives nothing back, and shared memory is paid for until its last mapper is gone.
+  - Anonymous memory mapped right after other anonymous memory joins that one's object, which pays
+    for it if it is paid for at all, even read-only (`vm_object_coalesce`); with equal rights, and no
+    page that a `fork` has shared, the two are one entry.
+  - Memory made writable in part has been clipped, so its whole object is paid for.
+  - `fork` pays for the child's copy of what the parent paid for. Where an object the parent has
+    written becomes copy-on-write, the parent pays once more for the copy it may have to make, and
+    gets that back when it next writes there with no child left; with a child left, its copy keeps
+    it, and takes in the old object once the child is gone. A piece of a clipped mapping gets its
+    part of the object as one of its own, paid again (`vm_object_split`). A child's private view of
+    a file is paid for when the child first writes there. A `fork` refused for want of swap leaves
+    the parent's memory copy-on-write and its second payments in place, as `vmspace_fork` does.
 - `kernel/src/uidinfo.rs` keeps `ui_sbsize`, `ui_pipecnt`, `ui_umtxcnt` and `ui_vmsize` per real user.
   Socket buffers charge through `sync::meter::Meter`; socket creation can fail with `ENOBUFS`.
 
@@ -276,7 +295,6 @@ them by pointer or hands them to devices. `md(4)` swap disks stay in kernel memo
   the exit to the out-of-memory kill. Writers should sleep on the dirty count, woken by write
   completion (`bwillwrite`).
 - `mlock` of a file mapping is not honoured by the daemon; a page wired after aging is not held.
-- Partial unmaps and shared memory are not charged as FreeBSD's object charges are.
 - arm64 has no referenced bits (above).
 - `SHM_LARGEPAGE`; swap-backed `md(4)`.
 - The unit test `anonymous_pages_swap_out_and_come_back` fails about one run in five (parallel tests

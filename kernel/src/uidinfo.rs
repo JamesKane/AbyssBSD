@@ -194,6 +194,12 @@ impl vm::map::Account for UserInfo {
         SWAP_RESERVED.fetch_sub(pages, Ordering::Relaxed);
         self.vmsize.fetch_sub(pages, Ordering::Relaxed);
     }
+
+    /// `swap_reserve_force_by_cred`.
+    fn force(&self, pages: u64) {
+        SWAP_RESERVED.fetch_add(pages, Ordering::Relaxed);
+        self.vmsize.fetch_add(pages, Ordering::Relaxed);
+    }
 }
 
 /// Charges mappings to the calling process's real user.
@@ -201,11 +207,25 @@ pub(crate) struct VmCharger;
 
 impl vm::map::Charger for VmCharger {
     fn current(&self) -> Option<&'static dyn vm::map::Account> {
-        crate::proc::Process::vm_account().map(|u| u as &dyn vm::map::Account)
+        // A kernel thread has the kernel's credential, root's (`thread0`'s `td_ucred`): what it
+        // maps for a program it starts, as for init, is root's to pay for.
+        Some(crate::proc::Process::vm_account().unwrap_or_else(root) as &dyn vm::map::Account)
     }
 }
 
 pub(crate) static CHARGER: VmCharger = VmCharger;
+
+/// Root's account, looked up once.
+fn root() -> &'static UserInfo {
+    static ROOT: sync::Once<&'static UserInfo> = sync::Once::new();
+    if let Some(u) = ROOT.get() {
+        return u;
+    }
+    let u = user_info(0);
+    // Two threads may both look it up: they find the same account.
+    let _ = ROOT.set(u);
+    u
+}
 
 /// `chglimit`: changes `counter` by `diff`; a rise that would pass `max` is refused (and
 /// undone). A `max` of 0 asks for no limit on a rise.

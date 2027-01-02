@@ -1707,14 +1707,18 @@ impl AddressSpace {
     /// The child's address space for `fork`.
     pub(crate) fn fork(&self, s: &Sleepable) -> Result<Arc<Self>, SpaceError> {
         let mut map = self.map.lock(s);
-        let forked = map.fork()?;
+        // Refused or not, the parent's written memory is copy-on-write now.
+        let (child, write_protect) = match map.fork() {
+            Ok(f) => (Some(f.child), f.write_protect),
+            Err(r) => (None, r.write_protect),
+        };
         // The pages that lose write: usually the few the parent wrote since
         // the last fork, which are flushed one by one; past a batch, the
         // whole space.
         let mut changed = Batch::default();
         {
             let mut tables = self.tables.lock();
-            for r in forked.write_protect {
+            for r in write_protect {
                 let len = r.end.get() - r.start.get();
                 tables.protect(
                     &mut Frames,
@@ -1730,6 +1734,9 @@ impl AddressSpace {
             Some(pages) => self.flush_pages(pages),
             None => self.flush(VirtAddr::new(USER_START), user_end() - USER_START),
         }
+        let Some(child_map) = child else {
+            return Err(SpaceError::Map(vm::map::MapError::NoReserve));
+        };
         // The large mappings the parent has now (read-only, as every
         // copy-on-write page is) are the child's too, as far as it has the
         // same pages: a whole 2 MiB inside one entry it copies. Made with
@@ -1738,7 +1745,7 @@ impl AddressSpace {
         let mut large: alloc::vec::Vec<(VirtAddr, PhysAddr, Attrs)> = alloc::vec::Vec::new();
         {
             let tables = self.tables.lock();
-            for e in forked.child.entries() {
+            for e in child_map.entries() {
                 // Only a whole 2 MiB inside a copy-on-write entry (small
                 // entries, most of them, are passed by at once).
                 let from = e.start().get().next_multiple_of(LARGE);
@@ -1746,7 +1753,7 @@ impl AddressSpace {
                 if from >= to
                     || !e.needs_copy()
                     || e.inherit() != vm::map::Inherit::Copy
-                    || device_backed(&forked.child, e.start())
+                    || device_backed(&child_map, e.start())
                 {
                     continue;
                 }
@@ -1758,7 +1765,7 @@ impl AddressSpace {
                 });
             }
         }
-        let child = Self::with_map(forked.child)?;
+        let child = Self::with_map(child_map)?;
         {
             let mut tables = child.tables.lock();
             for (va, pa, a) in large {
