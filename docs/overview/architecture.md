@@ -300,8 +300,8 @@ FreeBSD's Mach-derived design, adapted to Rust ownership. Details, including rec
   moves one waiting thread from each of the most loaded CPUs to the least loaded, as ULE's `sched_balance` does; loads
   that differ by one are swapped, so that three threads on two CPUs take turns at waiting. When no CPU has more than
   one thread, one running thread is told to choose its CPU again. The CPUs are searched as one flat group, not
-  through the topology tree; a CPU with its core to itself is preferred among equally loaded ones. The settings
-  `kern.sched.balance` and `kern.sched.balance_interval` are not there.
+  through the topology tree; a CPU with its core to itself is preferred among equally loaded ones.
+  `kern.sched.ule.balance` turns it off and `kern.sched.ule.balance_interval` sets the period.
 - A thread runs only on the CPUs of its set (`cpuset(2)`): waking, stealing and switching all look at its mask, and a
   change moves a thread that is queued or running outside it. The kernel's own binding to one CPU goes before the mask.
 - Priorities below 120 are fixed (interrupt, real-time, kernel). Time-sharing threads, from 120 up,

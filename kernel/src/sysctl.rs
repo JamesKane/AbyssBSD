@@ -846,6 +846,72 @@ pub(crate) fn init() {
         })),
     )
     .expect("kern.sched.cpusetsizemin");
+    // `kern.sched.ule` (`sched_ule.c`): the periodic balancer's two settings.
+    let ule = t
+        .add_node(sched_node, Number::Auto, "ule", "ULE Scheduler")
+        .expect("kern.sched.ule");
+    t.add_writable(
+        ule,
+        Number::Auto,
+        "balance",
+        "Enables the long-term load balancer",
+        abi::sysctl::ctlflag::TUN,
+        Value::Int(alloc::boxed::Box::new(sched::balance_enabled)),
+        sysctl::int_writer(|v| {
+            sched::set_balance_enabled(v);
+            Ok(())
+        }),
+    )
+    .expect("kern.sched.ule.balance");
+    t.add_writable(
+        ule,
+        Number::Auto,
+        "balance_interval",
+        "Average period in stathz ticks to run the long-term balancer",
+        0,
+        Value::Int(alloc::boxed::Box::new(sched::balance_interval)),
+        sysctl::int_writer(|v| {
+            sched::set_balance_interval(v);
+            Ok(())
+        }),
+    )
+    .expect("kern.sched.ule.balance_interval");
+    // `kern.cam.sort_io_queues` (`cam.c`) and `debug.bioq_batchsize`
+    // (`subr_disk.c`): how waiting disk requests are ordered.
+    let cam_node = t
+        .child(k, "cam")
+        .or_else(|| t.add_node(k, Number::Auto, "cam", "CAM Subsystem").ok())
+        .expect("kern.cam");
+    t.add_writable(
+        cam_node,
+        Number::Auto,
+        "sort_io_queues",
+        "Sort IO queues to try and optimise disk access patterns",
+        abi::sysctl::ctlflag::TUN,
+        Value::Int(alloc::boxed::Box::new(storage::bioq::cam_sort_io_queues)),
+        sysctl::int_writer(|v| {
+            storage::bioq::set_cam_sort_io_queues(v);
+            Ok(())
+        }),
+    )
+    .expect("kern.cam.sort_io_queues");
+    let debug_node = t
+        .child(root, "debug")
+        .or_else(|| t.add_node(root, Number::Auto, "debug", "Debugging").ok())
+        .expect("debug node");
+    t.add_writable(
+        debug_node,
+        Number::Auto,
+        "bioq_batchsize",
+        "BIOQ batch size",
+        0,
+        Value::Int(alloc::boxed::Box::new(storage::bioq::batch_size)),
+        sysctl::int_writer(|v| {
+            storage::bioq::set_batch_size(v);
+            Ok(())
+        }),
+    )
+    .expect("debug.bioq_batchsize");
     // `kern.vty`: the console's terminal driver, which `kbdcontrol` and
     // `vidcontrol` check for `vt`.
     t.add_value(

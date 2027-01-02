@@ -56,7 +56,8 @@ use core::cell::Cell;
 use core::fmt;
 use core::ptr;
 use core::sync::atomic::{
-    AtomicBool, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, fence,
+    AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize,
+    Ordering, fence,
 };
 
 use hal::{CpuId, MAX_CPUS};
@@ -1851,11 +1852,36 @@ fn steal(c: &PerCpu) -> Option<Arc<Thread>> {
 }
 
 /// The statistics ticks between runs of the balancer, on average
-/// (`kern.sched.balance_interval`, which `sched_initticks` sets to `stathz`).
-const BALANCE_INTERVAL: u32 = 127;
+/// (`kern.sched.ule.balance_interval`, which `sched_initticks` sets to `stathz`).
+static BALANCE_INTERVAL: AtomicI32 = AtomicI32::new(127);
+/// Whether the balancer runs (`kern.sched.ule.balance`).
+static BALANCE_ON: AtomicBool = AtomicBool::new(true);
 /// Ticks left to the next run (`balance_ticks`). Only the boot CPU's clock
 /// counts them.
-static BALANCE_LEFT: AtomicU32 = AtomicU32::new(BALANCE_INTERVAL);
+static BALANCE_LEFT: AtomicU32 = AtomicU32::new(127);
+
+/// `kern.sched.ule.balance`: 1 while the periodic balancer runs.
+#[must_use]
+pub fn balance_enabled() -> i32 {
+    i32::from(BALANCE_ON.load(Ordering::Relaxed))
+}
+
+/// Sets `kern.sched.ule.balance`: any value but 0 lets the balancer run.
+pub fn set_balance_enabled(v: i32) {
+    BALANCE_ON.store(v != 0, Ordering::Relaxed);
+}
+
+/// `kern.sched.ule.balance_interval`: the average statistics ticks between runs.
+#[must_use]
+pub fn balance_interval() -> i32 {
+    BALANCE_INTERVAL.load(Ordering::Relaxed)
+}
+
+/// Sets `kern.sched.ule.balance_interval`, which takes effect after the next
+/// run. Any value is kept; one below 1 runs the balancer every tick.
+pub fn set_balance_interval(v: i32) {
+    BALANCE_INTERVAL.store(v, Ordering::Relaxed);
+}
 /// A run is owed, at the boot CPU's next [`preempt_point`].
 static BALANCE_DUE: AtomicBool = AtomicBool::new(false);
 /// The balancer's random sequence. Only the boot CPU uses it.
@@ -1875,7 +1901,7 @@ pub fn balance_moves() -> u64 {
 /// An idle stretch's ticks count too, when the CPU next runs a thread. Any
 /// context, on the boot CPU.
 pub fn balance_clock(ticks: u64) {
-    if online_cpus() < 2 {
+    if online_cpus() < 2 || !BALANCE_ON.load(Ordering::Relaxed) {
         return;
     }
     let ticks = u32::try_from(ticks).unwrap_or(u32::MAX);
@@ -1886,10 +1912,8 @@ pub fn balance_clock(ticks: u64) {
         return;
     }
     let mut r = balance::Random(BALANCE_RANDOM.load(Ordering::Relaxed));
-    BALANCE_LEFT.store(
-        balance::next_after(BALANCE_INTERVAL, &mut r),
-        Ordering::Relaxed,
-    );
+    let interval = u32::try_from(BALANCE_INTERVAL.load(Ordering::Relaxed)).unwrap_or(0);
+    BALANCE_LEFT.store(balance::next_after(interval, &mut r), Ordering::Relaxed);
     BALANCE_RANDOM.store(r.0, Ordering::Relaxed);
     BALANCE_DUE.store(true, Ordering::Relaxed);
 }

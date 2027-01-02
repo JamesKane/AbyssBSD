@@ -544,8 +544,10 @@ impl DiskQueues for Queues {
         let mut queue = self.inner.queue.lock();
         match queue.bios.get_mut(u) {
             Some(mine) => {
+                // `cam_iosched_sort_queue`: `kern.cam.sort_io_queues`.
+                let sorted = storage::bioq::cam_sorts();
                 for bio in bios.drain() {
-                    mine.disksort(bio);
+                    mine.push(bio, sorted);
                 }
             }
             None => {

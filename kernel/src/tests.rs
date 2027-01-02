@@ -1821,6 +1821,27 @@ ktest! {
 }
 
 ktest! {
+    fn sysctl_queue_and_balancer_settings() {
+        // FreeBSD 15.2's names and defaults.
+        let s = cx();
+        for (name, want) in [
+            ("kern.sched.ule.balance", 1),
+            ("kern.sched.ule.balance_interval", 127),
+            ("kern.cam.sort_io_queues", 1),
+            ("debug.bioq_batchsize", 128),
+        ] {
+            let v = crate::sysctl::read(&s, |t| {
+                let oid = t.name2oid(name).expect(name);
+                let mut v = alloc::vec::Vec::new();
+                t.read(&oid, &mut v).expect("read");
+                v
+            });
+            assert_eq!(v, i32::to_ne_bytes(want), "{name}");
+        }
+    }
+}
+
+ktest! {
     fn sysctl_boot_nodes() {
         let s = cx();
         let (oid, value, next) = crate::sysctl::read(&s, |t| {

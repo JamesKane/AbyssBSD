@@ -2,7 +2,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{BATCH, Bioq};
+use super::{Bioq, batch_size};
 use crate::bio::{Bio, BioOp};
 
 fn bio(op: BioOp, offset: u64, len: usize) -> Bio {
@@ -133,7 +133,7 @@ fn a_barrier_sets_the_head_until_it_is_passed() {
 fn a_full_batch_makes_a_barrier() {
     let mut q = Bioq::new();
     // One more than the batch is sorted in; each goes in front of the last.
-    let sorted = u64::from(BATCH) + 1;
+    let sorted = u64::try_from(batch_size()).expect("a batch") + 1;
     for i in 0..sorted {
         q.disksort(read(10_000 - i));
     }

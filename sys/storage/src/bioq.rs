@@ -10,19 +10,52 @@
 //!
 //! A request that is not a read, write or delete (a flush) goes to the end
 //! and is a barrier: nothing sorted later passes it. So does every request
-//! once more than [`BATCH`] have been sorted in without a barrier, which
+//! once more than a batch ([`batch_size`], 128) have been sorted in without a barrier, which
 //! bounds how long a request far behind the head can be passed over.
 //!
 //! Behavior reference: sys/kern/subr_disk.c (`bioq_disksort`, `bioq_remove`,
 //! `bioq_insert_head`, `bioq_insert_tail`).
 
 use alloc::collections::VecDeque;
+use core::sync::atomic::{AtomicI32, Ordering};
 
 use crate::bio::{Bio, BioOp};
 
 /// Sorted insertions without a barrier before one is made
-/// (`debug.bioq_batchsize`).
-pub const BATCH: u32 = 128;
+/// (`debug.bioq_batchsize`); 0 or less for no such barrier.
+static BATCH: AtomicI32 = AtomicI32::new(128);
+/// Whether CAM's disk drivers sort their queues, where the disk itself does
+/// not decide (`kern.cam.sort_io_queues`).
+static CAM_SORT: AtomicI32 = AtomicI32::new(1);
+
+/// `debug.bioq_batchsize`.
+#[must_use]
+pub fn batch_size() -> i32 {
+    BATCH.load(Ordering::Relaxed)
+}
+
+/// Sets `debug.bioq_batchsize`.
+pub fn set_batch_size(v: i32) {
+    BATCH.store(v, Ordering::Relaxed);
+}
+
+/// `kern.cam.sort_io_queues`.
+#[must_use]
+pub fn cam_sort_io_queues() -> i32 {
+    CAM_SORT.load(Ordering::Relaxed)
+}
+
+/// Sets `kern.cam.sort_io_queues`.
+pub fn set_cam_sort_io_queues(v: i32) {
+    CAM_SORT.store(v, Ordering::Relaxed);
+}
+
+/// Whether a CAM disk that may spin sorts what waits for it
+/// (`cam_iosched_sort_queue` for a disk with no setting of its own).
+#[must_use]
+pub fn cam_sorts() -> bool {
+    cam_sort_io_queues() != 0
+}
 
 /// A queue of requests, first in front.
 #[derive(Debug, Default)]
@@ -97,7 +130,9 @@ impl Bioq {
     pub fn disksort(&mut self, bio: Bio) {
         // Only what has an offset is sorted; the rest implies an order.
         let placed = matches!(bio.op, BioOp::Read | BioOp::Write | BioOp::Delete(_));
-        if !placed || self.batched > BATCH {
+        // Its value alone matters.
+        let batch = u32::try_from(batch_size()).unwrap_or(0);
+        if !placed || (batch > 0 && self.batched > batch) {
             self.push_back(bio);
             return;
         }

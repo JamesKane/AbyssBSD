@@ -648,7 +648,8 @@ impl Disk {
     /// meets them, not the order they came in. A driver says so for a disk that spins or
     /// may: CAM's `ada` and `da` sort unless the disk reports that it does not rotate
     /// (`cam_iosched_set_sort_queue` in `adaregister` and `dadone_probebdc`), and `nda` and
-    /// `vtblk` never do. A partition has no queue of its own.
+    /// `vtblk` never do. `kern.cam.sort_io_queues` set to 0 turns it off for all. A
+    /// partition has no queue of its own.
     pub fn set_sorted(&self, on: bool) {
         if let Target::Device { sorted, .. } = &self.target {
             sorted.store(on, Ordering::Relaxed);
@@ -801,7 +802,10 @@ impl Disk {
                 }
                 // Behind anything already waiting, to keep order, or where the head meets it.
                 // Only its value matters.
-                waiting.push(bio, sorted.load(Ordering::Relaxed));
+                waiting.push(
+                    bio,
+                    sorted.load(Ordering::Relaxed) && crate::bioq::cam_sorts(),
+                );
                 if waiting.len() == 1 {
                     let rest = queues.submit(s, q, &mut waiting);
                     note_rest(rest, &starved[q]);
