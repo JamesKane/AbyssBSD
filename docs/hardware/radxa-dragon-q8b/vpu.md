@@ -57,9 +57,11 @@ the test program (raw HEVC, VP9 in IVF; 108 runs in nine orders) and from FFmpeg
 
 - **10 bits.** A stream of more than 8 bits (HEVC Main 10, VP9 profile 2) has its pictures in `P010`: 16 bits a sample,
   lines of twice the width rounded up to 256 bytes. The capture format becomes that when the stream's settings come,
-  whatever the program chose. Four streams of 320x240 and 1280x720 in three orders of set-up. FFmpeg's `*_v4l2m2m`
-  decoders do not decode such a stream: they ask for NV12, and when the settings come with the size they guessed they
-  do not make their buffers anew, so no picture fits and they wait for ever.
+  whatever the program chose. Four streams of 320x240 and 1280x720 in three orders of set-up. A stream's first four
+  buffers each wait up to a quarter of a second for the firmware to say the settings, because FFmpeg asks for the
+  pictures' format right after them and keeps the answer: told NV12 for such a stream, it made buffers no picture fits
+  and waited for ever. It is now told `P010`, and its `*_v4l2m2m` decoders end with an error of their own ("Internal
+  bug, should not have happened"): this FFmpeg's V4L2 decoders take no 10-bit pictures from any device.
 - **A change of settings within a stream.** The firmware pauses the stream's port, gives the pictures of the old
   settings, the last flagged, and says the change again on the pictures' port. The driver raises the event at once and
   passes the flag; the program's new start of its queue takes the stream's working buffers back, gives new ones and

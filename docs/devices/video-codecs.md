@@ -89,7 +89,9 @@ As the interface's stateful decoder has it:
 3. The program makes the capture queue's buffers for that format, gives them all and starts the queue. Pictures come.
 4. A program that knows the stream from its container may do step 3 before step 2, with the format the device says for
    the size the program set. If the stream's settings then fit those buffers, pictures come with no more from the
-   program; the event is raised either way.
+   program; the event is raised either way. A driver may hold the first stream buffers' `VIDIOC_QBUF` back for a moment
+   until the settings are read, so that a program which asks for the capture format straight after them, without
+   waiting for the event, is told the stream's (FFmpeg does; the Dragon's decoder waits up to 0.25 s, four times).
 5. At the stream's end the program sends `V4L2_DEC_CMD_STOP`. The pictures the device still holds come, the last
    flagged `V4L2_BUF_FLAG_LAST`, with `V4L2_EVENT_EOS`.
 6. When the settings change within the stream, the event is raised, the pictures of the old settings still come, and

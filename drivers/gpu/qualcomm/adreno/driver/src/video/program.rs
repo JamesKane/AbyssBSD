@@ -48,6 +48,10 @@ const MOST: u32 = 8192;
 const FIRST: (u32, u32) = (320, 240);
 /// How many pictures' buffers a stream needs until the firmware has said (03 §4).
 const PICTURES: u32 = 4;
+/// How long one of a stream's first buffers waits for the firmware to say the stream's
+/// settings, and how many of them do.
+const SETTINGS_NS: u64 = 250_000_000;
+const HURRIED: u32 = 4;
 /// How long a new stream waits for the sessions of closed files to be closed.
 const CLOSING_NS: u64 = 5_000_000_000;
 /// The firmware's picture types (02 §5.10): a picture decodable alone, one predicted from
@@ -150,6 +154,7 @@ impl v4l2::Device for Decoder {
                 format: Picture::Nv12,
                 set,
                 known: false,
+                hurried: 0,
                 stream_on: false,
                 capture_on: false,
                 pictures_on: false,
@@ -188,6 +193,8 @@ struct State {
     /// said of the stream before.
     set: Settings,
     known: bool,
+    /// How many stream buffers have waited for the settings.
+    hurried: u32,
     /// The program has started the queue.
     stream_on: bool,
     capture_on: bool,
@@ -748,7 +755,7 @@ impl Context for Ctx {
         }
     }
 
-    fn give(&self, _: &Sleepable, side: Side, b: &Given) -> Result<(), Errno> {
+    fn give(&self, s: &Sleepable, side: Side, b: &Given) -> Result<(), Errno> {
         let v = self.video()?;
         let session = {
             let mut state = self.state.lock();
@@ -772,9 +779,31 @@ impl Context for Ctx {
                 );
                 Ok(())
             }
-            Side::Output => session
-                .queue_stream(v, b.index, b.address, b.length, b.used, b.stamp_ns)
-                .map_err(|e| self.fail("a stream buffer", &e)),
+            Side::Output => {
+                session
+                    .queue_stream(v, b.index, b.address, b.length, b.used, b.stamp_ns)
+                    .map_err(|e| self.fail("a stream buffer", &e))?;
+                // A program may ask for the pictures' format right after its first stream
+                // buffers, without waiting to be told that the stream's settings are known
+                // (FFmpeg does), and then keeps what it was told: a format of 8 bits for a
+                // stream of 10, whose pictures never fit. The firmware says the settings in
+                // some tens of milliseconds, so the first buffers wait that long for them.
+                let wait = {
+                    let mut state = self.state.lock();
+                    let wait = !state.known && state.hurried < HURRIED;
+                    state.hurried += u32::from(wait);
+                    wait
+                };
+                if wait {
+                    let _ = bus::manager().wait_timeout(
+                        s,
+                        &v.answered,
+                        &mut || self.state.lock().known,
+                        SETTINGS_NS,
+                    );
+                }
+                Ok(())
+            }
             Side::Capture => session
                 .queue_picture(v, b.index, b.address, b.length)
                 .map_err(|e| self.fail("a picture's buffer", &e)),
