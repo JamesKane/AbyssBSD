@@ -426,7 +426,7 @@ directory; never `zpool import -a`; afterwards `zpool export` and `mdconfig -d`,
 - Automounted snapshots are never expired: there is no `vfs.zfs.expire_snapshot` task.
 - `vfs.zfs.dio_enabled` can be set to 1, and `O_DIRECT` then reaches stubs that panic.
 - `ACE_READ_ATTRIBUTES` is not checked by `getattr` ([vfs.md](vfs.md) §16.3).
-- Named attributes (`O_NAMEDATTR`), file handles and `vfs.zfs.super_owner` are not offered.
+- Named attributes (`O_NAMEDATTR`) and `vfs.zfs.super_owner` are not offered.
 - Raw statistics and the debug ring (`dbufs`, `dbgmsg`, import progress) are not shown; `abdstats` is not kept.
 - Znodes in the pre-system-attribute layout are not upgraded on write; `ZFS_IOC_REWRITE` is absent.
 - A mount point at either end of a rename is `EBUSY` where FreeBSD answers `EXDEV`.

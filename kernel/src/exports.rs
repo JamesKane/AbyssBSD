@@ -438,6 +438,7 @@ pub(crate) fn keep() {
         arc_entry,
         arc_jail,
         fs_ref_drop,
+        mount_busy_drop,
         arc_withdrawn,
         arc_claim_watch,
         arc_any,
@@ -639,6 +640,18 @@ export::standin!(
     /// # Safety
     /// As `drop_in_place`'s: `this` is a live guard, unused after.
     unsafe fn io_guard_drop(this: &mut vm::object::IoGuard<'static>) {
+        // SAFETY: the caller's contract; the module's drop glue calls it once, as the guard goes.
+        unsafe { core::ptr::drop_in_place(this) }
+    }
+);
+export::standin!(
+    "<vfs::mount::Busy as core::ops::drop::Drop>::drop",
+    /// What the guard's `drop` does: a trait's method cannot be named in a table. Its one field
+    /// is a reference, so dropping it in place is its `drop` and nothing else.
+    ///
+    /// # Safety
+    /// As `drop_in_place`'s: `this` is a live guard, unused after.
+    unsafe fn mount_busy_drop(this: &mut vfs::mount::Busy<'static>) {
         // SAFETY: the caller's contract; the module's drop glue calls it once, as the guard goes.
         unsafe { core::ptr::drop_in_place(this) }
     }

@@ -4242,6 +4242,9 @@ zfs_snapshots(void)
 	    "statfs: from %s on %s flags %jx", sf.f_mntfromname, sf.f_mntonname, (uintmax_t)sf.f_flags);
 	CHECK(open("/tmp/zmnt/.zfs/snapshot/s1/sn/f", O_WRONLY) < 0 && errno == EROFS, "a write: %s",
 	    strerror(errno));
+	/* Files by handle, in the dataset and in the snapshot. */
+	CHECK(shell("/usr/tests/abyss/fhandle /tmp/zmnt /tmp/zmnt/sn /tmp/zmnt/.zfs/snapshot/s1/sn")
+	    == 0, "files by handle");
 	CHECK(mkdir("/tmp/zmnt/.zfs/snapshot/s1/new", 0755) != 0 && errno == EROFS, "a mkdir: %s",
 	    strerror(errno));
 	CHECK(unlink("/tmp/zmnt/.zfs/snapshot/s1/sn/f") != 0, "an unlink");

@@ -383,6 +383,7 @@ pub fn exports() {
         crate::mount::Mount::flags,
         crate::mount::Mount::on,
         crate::mount::Mount::read_only,
+        crate::mount::Mount::try_busy,
         crate::node::Kind::ifmt,
         crate::ops::access_perm,
     );

@@ -21,6 +21,17 @@ show sh -c 'mount -p | grep "diffy/s@" | wc -l | tr -d " "'
 show sh -c 'echo x > m/.zfs/snapshot/one/f 2>&1'
 show sh -c 'rm -f m/.zfs/snapshot/one/f 2>&1 < /dev/null'
 show sh -c 'ls -ld m/.zfs/snapshot/one | cut -c1-10'
+
+# Files by handle: a file, a directory, the control directories, a snapshot's file (whose handle
+# names the snapshot too, and finds the file through the dataset while the snapshot is mounted).
+show zfsprobe fh m/f
+show zfsprobe fh m/d
+show zfsprobe fh m/.zfs
+show zfsprobe fh m/.zfs/snapshot
+show zfsprobe fh m/.zfs/snapshot/one/f
+show zfsprobe fhsnap m/.zfs/snapshot/one/d/g m
+echo gone > m/h
+show zfsprobe fhforge m/h
 zfs set snapdir=visible diffy/s
 show sh -c 'ls -a m | tr "\n" " "; echo'
 zfs set snapdir=hidden diffy/s

@@ -13,7 +13,7 @@ use core::ffi::c_int;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use abi::errno::Errno;
-use abi::mount::{MNT_LOCAL, MNT_NFS4ACLS, MNT_RDONLY};
+use abi::mount::{Fid, MNT_LOCAL, MNT_NFS4ACLS, MNT_RDONLY};
 use sched::Sleepable;
 use vfs::node::{Kind, NodeOps};
 use vfs::types::{FsType, MountRequest};
@@ -258,7 +258,67 @@ fn domount(
     ))
 }
 
-impl Zfs {}
+/// `SHORT_FID_LEN`: what follows the length in a `zfid_short_t`, six bytes of object number and
+/// four of generation, each with the low byte first.
+const SHORT_FID_LEN: u16 = 10;
+/// `LONG_FID_LEN`: a `zfid_long_t`, of a file in a mounted snapshot: the short one, then six
+/// bytes of the snapshot's object number and two that are zero.
+const LONG_FID_LEN: u16 = 18;
+/// `ZFSCTL_INO_ROOT` and `ZFSCTL_INO_SNAPDIR`, as a handle has them.
+const FID_CTL_ROOT: u64 = 1;
+const FID_CTL_SNAPDIR: u64 = 2;
+
+/// The `len` bytes at `at` of a handle's data as a number, the low byte first.
+fn fid_number(fid: &Fid, at: usize, len: usize) -> u64 {
+    let mut b = [0; 8];
+    b[..len].copy_from_slice(&fid.data[at..at + len]);
+    u64::from_le_bytes(b)
+}
+
+impl Zfs {
+    /// The rest of `zfs_fhtovp`, in the file system the handle is of, which is `m`'s: the
+    /// file of object number `object` and generation `generation`.
+    fn by_object(
+        &self,
+        s: &Sleepable,
+        m: &Arc<Mount>,
+        object: u64,
+        generation: u64,
+    ) -> Result<Arc<vfs::Vnode>, Errno> {
+        // No file's handle has generation 0: these are `.zfs` and `.zfs/snapshot`.
+        if generation == 0 && (object == FID_CTL_ROOT || object == FID_CTL_SNAPDIR) {
+            return m.vget(
+                s,
+                if object == FID_CTL_ROOT {
+                    super::ctldir::ROOT
+                } else {
+                    super::ctldir::SNAPDIR
+                },
+            );
+        }
+        // `zfs_zget`'s errors as they are: no such object, or one that is not a file.
+        let v = m.vget(s, object)?;
+        {
+            let st = v.read(s);
+            let n = st
+                .live()
+                .map_err(|_| Errno::ENOENT)?
+                .node()
+                .as_any()
+                .downcast_ref::<super::znode::ZNode>()
+                .ok_or(Errno::EINVAL)?;
+            let zp = n.zp();
+            let mut now = rd!(zp, z_gen) & 0xffff_ffff;
+            if now == 0 {
+                now = 1;
+            }
+            if rd!(zp, z_unlinked) != 0 || now != generation {
+                return Err(Errno::EINVAL);
+            }
+        }
+        Ok(v)
+    }
+}
 
 /// `zfs_enter`'s hold on a `zfsvfs_t` against its teardown: `EIO` once it is unmounted.
 pub(crate) struct Entered(*mut Zfsvfs);
@@ -327,6 +387,93 @@ impl FileSystem for Zfs {
             return super::ctldir::load(self.zfsvfs, ino);
         }
         super::znode::load(s, self.zfsvfs, ino)
+    }
+
+    /// `zfs_fid`, and `zfsctl_common_fid` for `.zfs` and `.zfs/snapshot`: the object number
+    /// and the low half of the generation, which is 1 where the file's is 0 so that only the
+    /// control directories have 0. A file of a mounted snapshot has the snapshot's object
+    /// number after them. A snapshot's own directory, with nothing mounted on it, has none.
+    fn handle(&self, s: &Sleepable, v: &Arc<vfs::Vnode>) -> Result<Fid, Errno> {
+        let z = self.zfsvfs;
+        let mut fid = Fid {
+            len: SHORT_FID_LEN,
+            data: [0; 18],
+        };
+        let ino = v.ino();
+        if super::ctldir::is_ctl(ino) {
+            let object = match ino {
+                super::ctldir::ROOT => FID_CTL_ROOT,
+                super::ctldir::SNAPDIR => FID_CTL_SNAPDIR,
+                _ => return Err(Errno::EOPNOTSUPP),
+            };
+            fid.data[..6].copy_from_slice(&object.to_le_bytes()[..6]);
+            return Ok(fid);
+        }
+        let st = v.read(s);
+        let n = st
+            .live()?
+            .node()
+            .as_any()
+            .downcast_ref::<super::znode::ZNode>()
+            .ok_or(Errno::EINVAL)?;
+        let zp = n.zp();
+        let _in = Entered::new(z)?;
+        // `zfs_enter_verify_zp`: a znode a rollback left with no handle.
+        if rd!(zp, z_sa_hdl).is_null() {
+            return Err(Errno::EIO);
+        }
+        #[allow(clippy::cast_possible_truncation, reason = "the low half, as the C's")]
+        let mut generation = rd!(zp, z_gen) as u32;
+        if generation == 0 {
+            generation = 1;
+        }
+        fid.data[..6].copy_from_slice(&ino.to_le_bytes()[..6]);
+        fid.data[6..10].copy_from_slice(&generation.to_le_bytes());
+        if rd!(z, z_parent) != z {
+            // SAFETY: the objset is owned while mounted, and entered.
+            let set = unsafe { dmu_objset_id(rd!(z, z_os)) };
+            fid.len = LONG_FID_LEN;
+            fid.data[10..16].copy_from_slice(&set.to_le_bytes()[..6]);
+        }
+        Ok(fid)
+    }
+
+    /// `zfs_fhtovp`: a handle of neither length, a generation that is not the file's, or a
+    /// file with no links left is `EINVAL`. A long handle given to the dataset a snapshot is
+    /// of names a file of that snapshot, which must be mounted (`zfsctl_lookup_objset`).
+    fn by_handle(
+        &self,
+        s: &Sleepable,
+        m: &Arc<Mount>,
+        fid: &Fid,
+    ) -> Result<Arc<vfs::Vnode>, Errno> {
+        let long = match fid.len {
+            SHORT_FID_LEN => false,
+            LONG_FID_LEN => true,
+            _ => return Err(Errno::EINVAL),
+        };
+        let (object, generation) = (fid_number(fid, 0, 6), fid_number(fid, 6, 4));
+        if long {
+            let (set, set_generation) = (fid_number(fid, 10, 6), fid_number(fid, 16, 2));
+            if rd!(self.zfsvfs, z_parent) == self.zfsvfs {
+                let dir = m
+                    .vget(s, super::ctldir::snapshot_ino(set))
+                    .map_err(|_| Errno::EINVAL)?;
+                let snapshot = dir.mounted().ok_or(Errno::EINVAL)?;
+                // Not unmounted under this: its `zfsvfs_t` lives as long as it is mounted.
+                let _busy = snapshot.try_busy().ok_or(Errno::EINVAL)?;
+                let fs = snapshot.fs();
+                let zfs = fs.as_any().downcast_ref::<Self>().ok_or(Errno::EINVAL)?;
+                if set_generation != 0 {
+                    return Err(Errno::EINVAL);
+                }
+                return zfs.by_object(s, &snapshot, object, generation);
+            }
+            if set_generation != 0 {
+                return Err(Errno::EINVAL);
+            }
+        }
+        self.by_object(s, m, object, generation)
     }
 
     /// `zfsctl_snapdir_lookup`'s `mount_snapshot`.

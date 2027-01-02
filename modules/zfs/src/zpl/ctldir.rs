@@ -40,6 +40,11 @@ const SNAPSHOT: u64 = CTL | 1 << 61;
 /// `z_ctldir`'s value on a mounted dataset that has a `.zfs`: nothing but not null.
 pub(crate) const MARK: usize = 1;
 
+/// The inode of the directory of the snapshot whose object number is `id`.
+pub(crate) fn snapshot_ino(id: u64) -> u64 {
+    SNAPSHOT | id
+}
+
 /// Whether `ino` is one of the control directory's.
 pub(crate) fn is_ctl(ino: u64) -> bool {
     ino & CTL != 0

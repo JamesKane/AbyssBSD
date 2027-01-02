@@ -733,6 +733,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `drop_slow` does what `Arc::drop_slow` does (strong count zero, the caller synchronized, `this` unused after), drops the value once and releases the weak reference. It relies on the pinned standard library's `Arc` layout; `panic = "abort"` covers the library's unwind guard.
 - A `drop_slow!` stand-in's symbol name and type are the same, or end in the same name (asserted at compile time). For a `dyn Fn` the assertion says little (`arc_limit`), so that pair is matched by reading. Re-exported types are named by their defining path.
 - `io_guard_drop` stands for `IoGuard`'s drop: it relies on `IoGuard` having no field that needs dropping.
+- `mount_busy_drop` stands for `vfs::mount::Busy`'s drop in the same way: its one field is a reference.
 - Vnode stand-ins (`Arc<Vnode>`, `VnodeUse`'s drop, `Mount::vget`, `Mount::cached`) have the generic's signature and call exactly its body; `VnodeUse`'s calls `release` only (no extra `drop_in_place`). Each is listed in `keep!`.
 - `alloc_error`: `size` and `align` are a valid `Layout`'s. `arc_from_slice` stands for the private `Arc<[u8]>::copy_from_slice`; its own symbol differs, so it cannot call itself.
 - Witnesses are read for the one call they make and never run.
@@ -1485,6 +1486,7 @@ None is known to be a memory error that current code can reach unless stated.
 - `Entered` holds the teardown lock as a reader for an operation and fails once unmounted; `load_guard` enters for a vnode load before the VFS's load lock is taken and is dropped after it.
 - `no_fault_io` (`MNTK_NO_IOPF`): every read and write reaches the file system through `io_fault`.
 - `vnode_ioctl` takes the vnode lock itself (`Mount::vnode_ioctl`'s contract); `project_ioctl` may sleep in `dmu_tx_assign` there.
+- `handle` and `by_object` read a znode's members with its vnode locked and live; `by_handle`'s caller keeps the mount busy, and the mount of a snapshot it goes on to is kept busy by itself. A handle's numbers come from a program: the object number is at most 48 bits, so it is never a control directory's inode, and the C's `zfs_zget` path checks that it is a file's.
 - `Zfs::set_read_only`/`make_writable` need a mounted `zfsvfs_t` owning its objset; an objset has no enforced read-only flag, and writes are gated by the mount flags, `spa_writeable` and `z_issnap`. The incompatible encryption version is checked on the way to read-write.
 
 ### modules/zfs/src/zpl/prune.rs

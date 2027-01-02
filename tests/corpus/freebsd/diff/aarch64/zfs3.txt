@@ -19,6 +19,27 @@ rm: m/.zfs/snapshot/one/f: Read-only file system
 $ sh -c ls -ld m/.zfs/snapshot/one | cut -c1-10
 drwxr-xr-x
 (exit 0)
+$ zfsprobe fh m/f
+length 10, generation set, fhstat: the file, fhopen: 0
+(exit 0)
+$ zfsprobe fh m/d
+length 10, generation set, fhstat: the file, fhopen: 0
+(exit 0)
+$ zfsprobe fh m/.zfs
+length 10, generation 0, fhstat: the file, fhopen: 0
+(exit 0)
+$ zfsprobe fh m/.zfs/snapshot
+length 10, generation 0, fhstat: the file, fhopen: 0
+(exit 0)
+$ zfsprobe fh m/.zfs/snapshot/one/f
+length 18, generation set, fhstat: the file, fhopen: 0
+(exit 0)
+$ zfsprobe fhsnap m/.zfs/snapshot/one/d/g m
+by the dataset: the file; no such snapshot: Invalid argument; a snapshot generation: Invalid argument
+(exit 0)
+$ zfsprobe fhforge m/h
+as made: the file; another generation: Invalid argument; no such object: No such file or directory; another length: Invalid argument; removed: No such file or directory
+(exit 0)
 $ sh -c ls -a m | tr "\n" " "; echo
 . .. .zfs d f
 (exit 0)

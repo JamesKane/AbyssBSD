@@ -503,6 +503,7 @@ unsafe extern "C" {
     pub(crate) fn dmu_objset_rele(os: *mut Objset, tag: *const c_void);
     pub(crate) fn dmu_objset_type(os: *mut Objset) -> c_int;
     pub(crate) fn dmu_objset_spa(os: *mut Objset) -> *mut Spa;
+    pub(crate) fn dmu_objset_id(os: *mut Objset) -> u64;
     pub(crate) fn dmu_objset_pool(os: *mut Objset) -> *mut DslPool;
     pub(crate) fn dmu_objset_ds(os: *mut Objset) -> *mut DslDataset;
     pub(crate) fn dmu_objset_is_snapshot(os: *mut Objset) -> Bool;

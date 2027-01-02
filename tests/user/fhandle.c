@@ -199,13 +199,16 @@ written(const char *dir, const char *type)
 	/*
 	 * A removed file's handle goes stale when its inode is freed, which
 	 * soft updates put off: until then it still finds the file. FAT has
-	 * nothing to tell by, and tmpfs says EINVAL.
+	 * nothing to tell by, tmpfs says EINVAL, and ZFS ENOENT (EINVAL while
+	 * the file is still in use).
 	 */
 	CHECK(unlink(path) == 0, "unlink %s", path);
 	if (strcmp(type, "msdosfs") != 0) {
 		errno = 0;
 		CHECK(fhstat(&fh, &st) == 0 || errno == ESTALE ||
-		    (errno == EINVAL && strcmp(type, "tmpfs") == 0),
+		    (errno == EINVAL && strcmp(type, "tmpfs") == 0) ||
+		    ((errno == ENOENT || errno == EINVAL) &&
+		    strcmp(type, "zfs") == 0),
 		    "the handle of a removed file");
 	}
 }
