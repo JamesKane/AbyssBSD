@@ -929,7 +929,9 @@ impl File {
             FileKind::Socket(so) => socket::filter(&so.so, kev),
             FileKind::Inet(so) => inet::filter(&so.so, kev),
             FileKind::Netlink(nl) => nl.kqfilter(kev),
-            // No `EVFILT_JAILDESC` yet (docs/overview/deviations.md).
+            FileKind::Jail(_) if kev.filter == abi::event::EVFILT_JAILDESC => Ok(
+                alloc::boxed::Box::new(crate::event::JaildescFilter(Arc::clone(this))),
+            ),
             FileKind::Process(_)
             | FileKind::Jail(_)
             | FileKind::Shm(_)

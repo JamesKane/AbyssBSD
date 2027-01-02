@@ -14,10 +14,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use abi::errno::Errno;
 use abi::event::{
     EV_ADD, EV_CLEAR, EV_DROP, EV_ENABLE, EV_EOF, EV_FLAG1, EV_FLAG2, EV_ONESHOT, EVFILT_EMPTY,
-    EVFILT_FS, EVFILT_PROC, EVFILT_PROCDESC, EVFILT_READ, EVFILT_SIGNAL, EVFILT_TIMER, EVFILT_USER,
-    EVFILT_VNODE, EVFILT_WRITE, Kevent, NOTE_CHILD, NOTE_EXEC, NOTE_EXIT, NOTE_FILE_POLL,
-    NOTE_FORK, NOTE_PCTRLMASK, NOTE_PDSIGCHLD, NOTE_REAP, NOTE_REVOKE, NOTE_SIGNAL, NOTE_TRACK,
-    NOTE_TRACKERR,
+    EVFILT_FS, EVFILT_JAIL, EVFILT_JAILDESC, EVFILT_PROC, EVFILT_PROCDESC, EVFILT_READ,
+    EVFILT_SIGNAL, EVFILT_TIMER, EVFILT_USER, EVFILT_VNODE, EVFILT_WRITE, Kevent, NOTE_CHILD,
+    NOTE_EXEC, NOTE_EXIT, NOTE_FILE_POLL, NOTE_FORK, NOTE_PCTRLMASK, NOTE_PDSIGCHLD, NOTE_REAP,
+    NOTE_REVOKE, NOTE_SIGNAL, NOTE_TRACK, NOTE_TRACKERR,
 };
 use event::{Filter, Ident, Knote, Kqueue, Note, Notify, Source, Wake};
 use sched::{Sleepable, WaitQueue};
@@ -150,11 +150,12 @@ impl Changes<'_> {
 impl Source for Changes<'_> {
     fn ident(&self, kev: &Kevent) -> Result<Ident, Errno> {
         match kev.filter {
-            EVFILT_READ | EVFILT_WRITE | EVFILT_EMPTY | EVFILT_VNODE | EVFILT_PROCDESC => {
+            EVFILT_READ | EVFILT_WRITE | EVFILT_EMPTY | EVFILT_VNODE | EVFILT_PROCDESC
+            | EVFILT_JAILDESC => {
                 self.file(kev)?;
                 Ok(Ident::Fd)
             }
-            EVFILT_PROC | EVFILT_SIGNAL | EVFILT_TIMER | EVFILT_USER | EVFILT_FS => {
+            EVFILT_PROC | EVFILT_SIGNAL | EVFILT_TIMER | EVFILT_USER | EVFILT_FS | EVFILT_JAIL => {
                 Ok(Ident::Other)
             }
             f if crate::aio::user_filter(f).is_some() => Ok(Ident::Other),
@@ -165,6 +166,7 @@ impl Source for Changes<'_> {
     fn filter(&self, kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
         match kev.filter {
             EVFILT_PROC => proc_filter(kev),
+            EVFILT_JAIL => jail_filter(self.p, kev),
             EVFILT_SIGNAL => {
                 let sig = u32::try_from(kev.ident).map_err(|_| Errno::EINVAL)?;
                 if !(1..=abi::signal::SIG_MAXSIG).contains(&sig) {
@@ -565,6 +567,153 @@ impl Filter for FsFilter {
 
     fn fork(&self, _kn: &Knote) -> Option<Box<dyn Filter>> {
         Some(Box::new(Self))
+    }
+}
+
+/// What a jail's notification does to a note (`filt_jail` and `jaildesc_kqops_event`): what
+/// was asked for is recorded; a new child or an attach leaves the jail's or the process's id
+/// as the data, or none and `NOTE_JAIL_MULTI` once there were several; the removal ends the
+/// note, dropped unreported if it saw nothing it asked for. Returns whether the note is
+/// active and whether the jail is gone.
+fn jail_event(note: &mut Note, hint: u32) -> (bool, bool) {
+    use abi::event::{
+        NOTE_JAIL_ATTACH, NOTE_JAIL_CHILD, NOTE_JAIL_CTRLMASK, NOTE_JAIL_MULTI, NOTE_JAIL_REMOVE,
+    };
+    // A jail's id is any positive number: with `NOTE_JAIL_CHILD` all the rest is one.
+    let event = if hint & NOTE_JAIL_CHILD != 0 {
+        NOTE_JAIL_CHILD
+    } else {
+        hint & NOTE_JAIL_CTRLMASK
+    };
+    if note.sfflags & event != 0 {
+        note.kev.fflags |= event;
+        if event == NOTE_JAIL_CHILD || event == NOTE_JAIL_ATTACH {
+            if note.kev.data != 0 {
+                note.kev.fflags |= NOTE_JAIL_MULTI;
+            }
+            note.kev.data = if note.kev.fflags & NOTE_JAIL_MULTI != 0 {
+                0
+            } else {
+                i64::from(hint & !event)
+            };
+        }
+    }
+    if event == NOTE_JAIL_REMOVE {
+        note.kev.flags |= EV_EOF | EV_ONESHOT;
+        if note.kev.fflags == 0 {
+            note.kev.flags |= EV_DROP;
+        }
+        return (true, true);
+    }
+    (note.kev.fflags != 0, false)
+}
+
+/// `EVFILT_JAIL` (`filt_jailattach`): a jail by its id, below the caller's; 0 is the caller's
+/// own. Always `EV_CLEAR`.
+pub(crate) struct JailFilter {
+    pr: Weak<crate::prison::Prison>,
+    /// It was removed: nothing more comes (`kn_ptr.p_prison` cleared).
+    gone: AtomicBool,
+}
+
+fn jail_filter(p: &Process, kev: &Kevent) -> Result<Box<dyn Filter>, Errno> {
+    let mine = crate::prison::of(&p.cred());
+    let pr = if kev.ident == 0 {
+        mine
+    } else {
+        let id = i32::try_from(kev.ident).map_err(|_| Errno::ENOENT)?;
+        crate::prison::find_child(&mine, id).ok_or(Errno::ENOENT)?
+    };
+    Ok(Box::new(JailFilter {
+        pr: Arc::downgrade(&pr),
+        gone: AtomicBool::new(false),
+    }))
+}
+
+impl Filter for JailFilter {
+    fn attach(&self, kn: &Arc<Knote>) -> Result<(), Errno> {
+        let pr = self.pr.upgrade().ok_or(Errno::ENOENT)?;
+        kn.trigger(|n| {
+            n.kev.flags |= EV_CLEAR;
+            false
+        });
+        pr.klist.add(kn);
+        // Removed since it was looked up: the note would hear nothing. (FreeBSD holds the
+        // jail's lock from the lookup on.)
+        if !pr.is_alive() {
+            pr.klist.remove(kn);
+            return Err(Errno::ENOENT);
+        }
+        Ok(())
+    }
+
+    fn detach(&self, kn: &Knote) {
+        if let Some(pr) = self.pr.upgrade() {
+            pr.klist.remove(kn);
+        }
+    }
+
+    fn event(&self, _kn: &Knote, note: &mut Note, hint: u64) -> bool {
+        if self.gone.load(Ordering::Relaxed) {
+            return false;
+        }
+        let (active, gone) = jail_event(note, u32::try_from(hint).unwrap_or(0));
+        if gone {
+            self.gone.store(true, Ordering::Relaxed);
+        }
+        active
+    }
+
+    fn fork(&self, _kn: &Knote) -> Option<Box<dyn Filter>> {
+        Some(Box::new(Self {
+            pr: Weak::clone(&self.pr),
+            gone: AtomicBool::new(self.gone.load(Ordering::Relaxed)),
+        }))
+    }
+}
+
+/// `EVFILT_JAILDESC` (`jaildesc_kqops`): the jail a descriptor names. Always `EV_CLEAR`.
+pub(crate) struct JaildescFilter(pub(crate) Arc<File>);
+
+impl JaildescFilter {
+    fn desc(&self) -> &crate::prison::JailDesc {
+        match self.0.kind() {
+            crate::fs::file::FileKind::Jail(jd) => jd,
+            _ => unreachable!("a jail descriptor filter on a jail descriptor"),
+        }
+    }
+}
+
+impl Filter for JaildescFilter {
+    fn attach(&self, kn: &Arc<Knote>) -> Result<(), Errno> {
+        kn.trigger(|n| {
+            n.kev.flags |= EV_CLEAR;
+            false
+        });
+        self.desc().notes().add(kn);
+        Ok(())
+    }
+
+    fn detach(&self, kn: &Knote) {
+        self.desc().notes().remove(kn);
+    }
+
+    fn event(&self, _kn: &Knote, note: &mut Note, hint: u64) -> bool {
+        // The check after registration: the jail may have gone before it.
+        let hint = if hint == 0 {
+            if self.desc().removed() {
+                abi::event::NOTE_JAIL_REMOVE
+            } else {
+                0
+            }
+        } else {
+            u32::try_from(hint).unwrap_or(0)
+        };
+        jail_event(note, hint).0
+    }
+
+    fn fork(&self, _kn: &Knote) -> Option<Box<dyn Filter>> {
+        Some(Box::new(Self(Arc::clone(&self.0))))
     }
 }
 

@@ -131,6 +131,10 @@ pub(crate) struct Prison {
     procs: AtomicUsize,
     /// The jail descriptors naming it (`pr_descs`).
     descs: SpinLock<Vec<Arc<DescState>>>,
+    /// The `EVFILT_JAIL` notes watching it (`pr_klist`).
+    pub(crate) klist: event::Notify,
+    /// Its notes heard `NOTE_JAIL_REMOVE`, which they hear once.
+    told_removed: AtomicBool,
     /// Its root CPU set (`pr_cpuset`): set 1 for prison0.
     cpuset: i32,
     /// Its network stack (`pr_vnet`): its own with `vnet=new`, else its
@@ -373,11 +377,26 @@ impl Prison {
     /// It started dying (`prison_cleanup_locked`): its descriptors see
     /// it removed (`NOTE_JAIL_REMOVE`, `POLLHUP`) and let it go.
     fn started_dying(&self) {
+        use abi::event::NOTE_JAIL_REMOVE;
+        if !self.told_removed.swap(true, Ordering::AcqRel) {
+            self.klist.knote(u64::from(NOTE_JAIL_REMOVE));
+        }
         let descs = core::mem::take(&mut *self.descs.lock());
         for d in descs {
             *d.prison.lock() = None;
             d.removed.store(true, Ordering::Release);
-            d.sel.notify(0);
+            // `jaildesc_knote`: the pollers wake, and the notes hear of the removal.
+            d.sel.notify(u64::from(NOTE_JAIL_REMOVE));
+        }
+    }
+
+    /// `prison_knote`: `hint` (a `NOTE_JAIL_` bit, and with it the id of the new child or of
+    /// the process that attached) for the notes on the jail and on its descriptors.
+    pub(crate) fn knote(&self, hint: u32) {
+        self.klist.knote(u64::from(hint));
+        let descs = self.descs.lock().clone();
+        for d in descs {
+            d.sel.knote(u64::from(hint));
         }
     }
 
@@ -485,6 +504,16 @@ impl JailDesc {
             return Err(Errno::ENOENT);
         }
         Ok((pr, Arc::clone(&self.cred)))
+    }
+
+    /// Whether its jail is removed (`JDF_REMOVED`).
+    pub(crate) fn removed(&self) -> bool {
+        self.st.removed.load(Ordering::Acquire)
+    }
+
+    /// Where its `EVFILT_JAILDESC` notes are kept (`jd_selinfo.si_note`).
+    pub(crate) fn notes(&self) -> &event::Notify {
+        &self.st.sel
     }
 
     /// `jaildesc_poll`: hung up once its jail is removed.
@@ -620,6 +649,8 @@ pub(crate) fn prison0() -> &'static Arc<Prison> {
             }),
             procs: AtomicUsize::new(0),
             descs: SpinLock::new(Vec::new()),
+            klist: event::Notify::new(),
+            told_removed: AtomicBool::new(false),
             cpuset: crate::cpuset::DEFAULT,
             vnet: Arc::clone(net::vnet0()),
             ipnet: inet::jailnet::JailNet::new(None, false),
@@ -805,6 +836,8 @@ pub(crate) fn create(n: New) -> Arc<Prison> {
         }),
         procs: AtomicUsize::new(0),
         descs: SpinLock::new(Vec::new()),
+        klist: event::Notify::new(),
+        told_removed: AtomicBool::new(false),
         cpuset: crate::cpuset::create_root(n.parent.cpuset()),
         vnet: if n.vnet {
             net::Vnet::new(crate::net::now_s())

@@ -868,7 +868,9 @@ fn set(
             alloc::format!("unknown parameter: {u}"),
         ));
     }
-    // Set what was asked.
+    // Set what was asked. A jail that was there hears `NOTE_JAIL_SET` from here on, however
+    // the call ends (`maybe_changed`).
+    let changed = (!created).then(|| Changed(&pr));
     if created || zfs_jsys.is_some() || zfs_snap.is_some() {
         // A new jail starts from its parent's value (not `inherit`, which follows its changes).
         let value = if zfs_jsys == Some(JAIL_SYS_INHERIT) && zfs_snap.is_none() {
@@ -981,6 +983,12 @@ fn set(
             d.update(|st| st.allow &= !cleared);
         }
     }
+    // Before the jail can go for having lost `persist`, as FreeBSD's order is.
+    drop(changed);
+    // A new jail is ready to be seen.
+    if created {
+        ppr.knote(abi::event::NOTE_JAIL_CHILD | pr.id().cast_unsigned());
+    }
     if flags & JAIL_ATTACH != 0 {
         if let Err(e) = attach(s, p, &pr) {
             if created {
@@ -993,6 +1001,15 @@ fn set(
         pr.maybe_die();
     }
     Ok(pr.id())
+}
+
+/// `NOTE_JAIL_SET` for a jail when the call that may have changed it ends.
+struct Changed<'a>(&'a Prison);
+
+impl Drop for Changed<'_> {
+    fn drop(&mut self) {
+        self.0.knote(abi::event::NOTE_JAIL_SET);
+    }
 }
 
 fn meta_max() -> usize {
@@ -1146,6 +1163,7 @@ fn attach(s: &Sleepable, p: &Arc<crate::proc::Process>, pr: &Arc<Prison>) -> Res
             crate::signal::user_info(abi::signal::SIGKILL, 0, abi::signal::code::SI_KERNEL),
         );
     }
+    pr.knote(abi::event::NOTE_JAIL_ATTACH | p.pid().cast_unsigned());
     Ok(())
 }
 
@@ -1558,6 +1576,7 @@ pub(super) fn jail(s: &Sleepable, ptr: u64) -> SysResult {
     if let Some(h) = host {
         pr.update(|st| st.hostname = h.into_bytes());
     }
+    mypr.knote(abi::event::NOTE_JAIL_CHILD | id.cast_unsigned());
     if let Err(e) = alone(s, &p, || attach(s, &p, &pr)) {
         pr.remove();
         return Err(e);

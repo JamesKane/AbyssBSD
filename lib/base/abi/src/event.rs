@@ -95,6 +95,15 @@ pub const NOTE_REAP: u32 = 0x0400_0000;
 /// The hint bits (15.2 added `NOTE_SIGNAL` and `NOTE_REAP`).
 pub const NOTE_PCTRLMASK: u32 = 0xfc00_0000;
 pub const NOTE_PDATAMASK: u32 = 0x000f_ffff;
+/// `EVFILT_JAIL` and `EVFILT_JAILDESC` (15.2): a jail made below (the data its id), the jail
+/// changed, attached to (the data the process's id), removed.
+pub const NOTE_JAIL_CHILD: u32 = 0x8000_0000;
+pub const NOTE_JAIL_SET: u32 = 0x4000_0000;
+pub const NOTE_JAIL_ATTACH: u32 = 0x2000_0000;
+pub const NOTE_JAIL_REMOVE: u32 = 0x1000_0000;
+/// Several children or attaches since the note was last read: no one id to give.
+pub const NOTE_JAIL_MULTI: u32 = 0x0800_0000;
+pub const NOTE_JAIL_CTRLMASK: u32 = 0xf000_0000;
 pub const NOTE_TRACK: u32 = 0x0000_0001;
 pub const NOTE_TRACKERR: u32 = 0x0000_0002;
 pub const NOTE_CHILD: u32 = 0x0000_0004;
@@ -306,6 +315,12 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     ev("NOTE_REAP", NOTE_REAP as i64),
     ev("NOTE_PCTRLMASK", NOTE_PCTRLMASK as i64),
     ev("NOTE_PDATAMASK", NOTE_PDATAMASK as i64),
+    ev("NOTE_JAIL_CHILD", NOTE_JAIL_CHILD as i64),
+    ev("NOTE_JAIL_SET", NOTE_JAIL_SET as i64),
+    ev("NOTE_JAIL_ATTACH", NOTE_JAIL_ATTACH as i64),
+    ev("NOTE_JAIL_REMOVE", NOTE_JAIL_REMOVE as i64),
+    ev("NOTE_JAIL_MULTI", NOTE_JAIL_MULTI as i64),
+    ev("NOTE_JAIL_CTRLMASK", NOTE_JAIL_CTRLMASK as i64),
     ev("NOTE_TRACK", NOTE_TRACK as i64),
     ev("NOTE_TRACKERR", NOTE_TRACKERR as i64),
     ev("NOTE_CHILD", NOTE_CHILD as i64),
