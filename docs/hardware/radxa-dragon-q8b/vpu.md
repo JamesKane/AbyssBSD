@@ -60,8 +60,12 @@ the test program (raw HEVC, VP9 in IVF; 108 runs in nine orders) and from FFmpeg
   whatever the program chose. Four streams of 320x240 and 1280x720 in three orders of set-up. A stream's first four
   buffers each wait up to a quarter of a second for the firmware to say the settings, because FFmpeg asks for the
   pictures' format right after them and keeps the answer: told NV12 for such a stream, it made buffers no picture fits
-  and waited for ever. It is now told `P010`, and its `*_v4l2m2m` decoders end with an error of their own ("Internal
-  bug, should not have happened"): this FFmpeg's V4L2 decoders take no 10-bit pictures from any device.
+  and waited for ever. It is now told `P010`, takes all sixty pictures from the device and refuses each ("An invalid
+  frame was output by a decoder"): the table of picture formats in FFmpeg 9.0.2's `libavcodec` that its V4L2 code
+  goes by has 8-bit formats, `Y16` and Bayer ones, and neither `P010` nor any other format of 10 bits, so it has no
+  name for what it was given. The codec gives a 10-bit stream in 10-bit formats only (`03` §3), as Linux's driver
+  does, so FFmpeg's hardware decoders are for 8-bit streams; the pictures themselves are right, as the test program
+  shows.
 - **A change of settings within a stream.** The firmware pauses the stream's port, gives the pictures of the old
   settings, the last flagged, and says the change again on the pictures' port. The driver raises the event at once and
   passes the flag; the program's new start of its queue takes the stream's working buffers back, gives new ones and
