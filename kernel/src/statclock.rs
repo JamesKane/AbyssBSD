@@ -100,6 +100,9 @@ pub(crate) fn resume() {
     crate::fs::coarse_refresh();
     let missed = passed(cpu, now);
     CP_TIME[cpu][CP_IDLE].fetch_add(missed, Ordering::Relaxed);
+    if cpu == hal::CpuId::BOOT.index() {
+        sched::balance_clock(missed);
+    }
     ARMED[cpu].store(true, Ordering::Relaxed);
     t.reset(NEXT[cpu].load(Ordering::Relaxed) - now, tick, cpu);
 }
@@ -144,6 +147,9 @@ fn tick(cpu: usize, _: &IrqCx) {
         n => n,
     };
     CP_TIME[cpu][state].fetch_add(runs, Ordering::Relaxed);
+    if cpu == hal::CpuId::BOOT.index() {
+        sched::balance_clock(runs);
+    }
     if state == CP_IDLE {
         ARMED[cpu].store(false, Ordering::Relaxed);
         return;

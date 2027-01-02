@@ -20,6 +20,10 @@
 //!
 //! Locks nest as wait queue → thread → run queue.
 //!
+//! CPUs that are all busy do not steal, so about once a second the boot CPU
+//! moves waiting threads from the most loaded CPUs to the least loaded
+//! ([`balance`], ULE's `sched_balance`).
+//!
 //! An idle CPU that has been switching often spins for a while before
 //! halting, and a waker skips the IPI to an idle CPU that is still
 //! spinning: in rapid hand-offs between CPUs, waking from a halt would cost
@@ -33,6 +37,7 @@
 
 extern crate alloc;
 
+mod balance;
 mod context;
 mod fpu;
 mod list;
@@ -528,6 +533,10 @@ pub struct PerCpu {
     /// The idle thread is halted (or about to): a waker must interrupt it.
     /// While the idle thread spins this is false and a waker need not.
     halted: AtomicBool,
+    /// The balancer asked the thread running here to choose its CPU again at
+    /// its next switch (`TDF_PICKCPU`, kept by the CPU: only its own thread
+    /// may be looked at from another).
+    repick: AtomicBool,
     /// Context switches in the current and the previous window.
     switches: Cell<(u32, u32)>,
     /// When the current switch-counting window ends, in platform time.
@@ -550,7 +559,7 @@ pub struct PerCpu {
 // masked (`fpu_ts` also in a kernel FP/SIMD section with preemption off:
 // no interrupt handler touches it, and the section holds off switches).
 // Other CPUs use only `runq` (locked) and the atomic fields
-// (`need_resched`, `current_prio`, `capacity`, `smt`, `halted`).
+// (`need_resched`, `current_prio`, `capacity`, `smt`, `halted`, `repick`).
 unsafe impl Sync for PerCpu {}
 
 impl fmt::Debug for PerCpu {
@@ -648,6 +657,7 @@ fn new_percpu(id: CpuId) -> &'static mut PerCpu {
         capacity: AtomicU16::new(CAPACITY[id.index()].load(Ordering::Relaxed)),
         smt: AtomicBool::new(SMT[id.index()].load(Ordering::Relaxed)),
         halted: AtomicBool::new(false),
+        repick: AtomicBool::new(false),
         switches: Cell::new((0, 0)),
         window_end: Cell::new(0),
         space: Cell::new(None),
@@ -1302,6 +1312,12 @@ pub(crate) fn make_runnable(t: Arc<Thread>) {
     };
     drop(inner);
     drop(t);
+    announce(c, prio, was_empty);
+}
+
+/// Tells `c` that a thread of priority `prio` was put on its queue, which
+/// was empty before if `was_empty`.
+fn announce(c: &PerCpu, prio: Priority, was_empty: bool) {
     // Preempt the target if the newcomer beats what it runs (racy, but
     // only a hint: the target rechecks its queue when it reschedules).
     let running_prio = Priority::new(c.current_prio.load(Ordering::Relaxed));
@@ -1597,6 +1613,12 @@ pub unsafe fn tick(slice: u64) {
 pub fn preempt_point() {
     let irq = hal::irq::disable();
     let c = this_cpu();
+    // Here and not in the clock's interrupt: out of every critical section
+    // this CPU holds no thread's lock and no queue's.
+    if BALANCE_DUE.load(Ordering::Relaxed) && c.id == CpuId::BOOT && hal::critical::depth() == 0 {
+        BALANCE_DUE.store(false, Ordering::Relaxed);
+        rebalance();
+    }
     if c.need_resched.load(Ordering::Relaxed) {
         if hal::critical::depth() == 0 {
             switch_away();
@@ -1654,8 +1676,11 @@ pub(crate) fn switch_away() {
     // A running thread that may not run here goes elsewhere instead of back
     // on this CPU's queue: it is woken once it is off this CPU
     // (`finish_switch`).
-    // So does one the clock found busy here while a faster CPU idled.
-    let pick = core::mem::take(&mut inner.pick_cpu) && inner.bound.is_none();
+    // So does one the clock found busy here while a faster CPU idled, and one
+    // the balancer told to choose again. (Read before it is written: the
+    // flag is set about once a second, and every switch passes here.)
+    let asked = c.repick.load(Ordering::Relaxed) && c.repick.swap(false, Ordering::Relaxed);
+    let pick = (core::mem::take(&mut inner.pick_cpu) || asked) && inner.bound.is_none();
     let moving = state == State::Running && !cur.idle && (pick || !inner.may_run(c.id));
     if moving {
         inner.state = State::Sleeping;
@@ -1823,6 +1848,127 @@ fn steal(c: &PerCpu) -> Option<Arc<Thread>> {
         looked |= 1 << o.id.index();
     }
     None
+}
+
+/// The statistics ticks between runs of the balancer, on average
+/// (`kern.sched.balance_interval`, which `sched_initticks` sets to `stathz`).
+const BALANCE_INTERVAL: u32 = 127;
+/// Ticks left to the next run (`balance_ticks`). Only the boot CPU's clock
+/// counts them.
+static BALANCE_LEFT: AtomicU32 = AtomicU32::new(BALANCE_INTERVAL);
+/// A run is owed, at the boot CPU's next [`preempt_point`].
+static BALANCE_DUE: AtomicBool = AtomicBool::new(false);
+/// The balancer's random sequence. Only the boot CPU uses it.
+static BALANCE_RANDOM: AtomicU32 = AtomicU32::new(1);
+/// Threads the balancer has moved.
+static BALANCE_MOVES: AtomicU64 = AtomicU64::new(0);
+
+/// Threads the periodic balancer has moved from one CPU's queue to another's
+/// since boot.
+#[must_use]
+pub fn balance_moves() -> u64 {
+    BALANCE_MOVES.load(Ordering::Relaxed)
+}
+
+/// `ticks` statistics ticks passed on the boot CPU, the one that runs the
+/// balancer (`sched_clock` on `balance_tdq`): when enough have, a run is owed.
+/// An idle stretch's ticks count too, when the CPU next runs a thread. Any
+/// context, on the boot CPU.
+pub fn balance_clock(ticks: u64) {
+    if online_cpus() < 2 {
+        return;
+    }
+    let ticks = u32::try_from(ticks).unwrap_or(u32::MAX);
+    // Only this CPU writes them: no update is lost between the two.
+    let left = BALANCE_LEFT.load(Ordering::Relaxed);
+    if left > ticks {
+        BALANCE_LEFT.store(left - ticks, Ordering::Relaxed);
+        return;
+    }
+    let mut r = balance::Random(BALANCE_RANDOM.load(Ordering::Relaxed));
+    BALANCE_LEFT.store(
+        balance::next_after(BALANCE_INTERVAL, &mut r),
+        Ordering::Relaxed,
+    );
+    BALANCE_RANDOM.store(r.0, Ordering::Relaxed);
+    BALANCE_DUE.store(true, Ordering::Relaxed);
+}
+
+/// The CPUs running the scheduler, for the balancer.
+struct Online;
+
+impl Online {
+    fn cpu(i: usize) -> Option<&'static PerCpu> {
+        cpu(CpuId(u32::try_from(i).ok()?))
+    }
+}
+
+impl balance::Cpus for Online {
+    fn count(&self) -> usize {
+        online_cpus()
+    }
+
+    fn load(&self, i: usize) -> usize {
+        Self::cpu(i).map_or(0, PerCpu::load_hint)
+    }
+
+    fn waiting(&self, i: usize) -> usize {
+        Self::cpu(i).map_or(0, |c| c.runq.len_hint())
+    }
+
+    fn shared(&self, i: usize) -> bool {
+        core_shared(&SIBLING, i, |s| cpu(s).is_some_and(|c| c.load_hint() > 0))
+    }
+
+    fn repick(&mut self, i: usize) {
+        let Some(c) = Self::cpu(i) else { return };
+        c.repick.store(true, Ordering::Relaxed);
+        c.request_resched();
+        if c.id != hal::cpu_id() {
+            platform().kick(c.id);
+        }
+    }
+
+    /// `sched_balance_pair` and `tdq_move`. The thread is off every queue for a
+    /// moment, as one an idle CPU takes is ([`steal`]).
+    fn transfer(&mut self, high: usize, low: usize) -> bool {
+        let (Some(from), Some(to)) = (Self::cpu(high), Self::cpu(low)) else {
+            return false;
+        };
+        if from.load_hint() <= to.load_hint() {
+            return false;
+        }
+        let taken = from.runq.lock().pop_if(|t| {
+            !t.on_cpu.load(Ordering::Acquire)
+                && t.inner.try_lock().is_some_and(|i| i.may_run(to.id))
+        });
+        let Some(t) = taken else {
+            return false;
+        };
+        let mut inner = t.inner.lock();
+        inner.cpu = to.id;
+        let prio = inner.priority;
+        // Queued under the thread lock (see `make_runnable`).
+        let was_empty = {
+            let mut q = to.runq.lock();
+            let empty = q.is_empty();
+            q.push(Arc::clone(&t), prio);
+            empty
+        };
+        drop(inner);
+        drop(t);
+        BALANCE_MOVES.fetch_add(1, Ordering::Relaxed);
+        announce(to, prio, was_empty);
+        true
+    }
+}
+
+/// One run of the periodic balancer (`sched_balance`). Interrupts are masked,
+/// and this CPU is in no critical section.
+fn rebalance() {
+    let mut r = balance::Random(BALANCE_RANDOM.load(Ordering::Relaxed));
+    balance::run(&mut Online, &mut r);
+    BALANCE_RANDOM.store(r.0, Ordering::Relaxed);
 }
 
 /// Completes a switch on the incoming side: releases the outgoing thread

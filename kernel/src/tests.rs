@@ -985,6 +985,62 @@ ktest! {
 }
 
 ktest! {
+    fn busy_cpus_are_balanced() {
+        use alloc::sync::Arc;
+        use alloc::vec::Vec;
+        use core::sync::atomic::{AtomicBool, AtomicU64};
+        // Three threads that never sleep, on two CPUs: neither CPU idles, so
+        // none steals, and only the periodic balancer can change which thread
+        // has a CPU to itself (`sched_balance`).
+        if sched::online_cpus() < 3 {
+            return;
+        }
+        const ON: u64 = 0b110;
+        // The boot CPU runs the balancer, and its clock counts while it has
+        // a thread to run: this one.
+        sched::move_to(Some(hal::CpuId::BOOT));
+        let stop = Arc::new(AtomicBool::new(false));
+        let counts: Vec<Arc<AtomicU64>> = (0..3).map(|_| Arc::new(AtomicU64::new(0))).collect();
+        let threads: Vec<_> = counts
+            .iter()
+            .map(|c| {
+                let (c, stop) = (Arc::clone(c), Arc::clone(&stop));
+                let t = sched::spawn("spinner", sched::Priority::KERNEL, move |_| {
+                    while !stop.load(Ordering::Relaxed) {
+                        c.fetch_add(1, Ordering::Relaxed);
+                        core::hint::spin_loop();
+                    }
+                })
+                .unwrap();
+                sched::set_allowed(&t, ON);
+                t
+            })
+            .collect();
+        let before = sched::balance_moves();
+        let mut moved = 0;
+        // A run comes every half a second to a second and a half.
+        for _ in 0..100 {
+            crate::time::sleep_ns(&cx(), 100_000_000);
+            moved = sched::balance_moves() - before;
+            if moved >= 3 {
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for t in &threads {
+            t.join(&cx());
+        }
+        sched::move_to(None);
+        assert!(
+            moved >= 3,
+            "the balancer moved {moved} threads in ten seconds; spinners {:?}",
+            threads.iter().map(|t| (t.last_cpu().0, t.switches())).collect::<Vec<_>>()
+        );
+        assert!(counts.iter().all(|c| c.load(Ordering::Relaxed) > 0), "a spinner never ran");
+    }
+}
+
+ktest! {
     fn mutexes_serialize_threads() {
         use alloc::sync::Arc;
         use alloc::vec::Vec;
