@@ -19,6 +19,7 @@
 extern crate alloc;
 
 pub mod bio;
+pub mod bioq;
 pub mod devstat;
 pub mod disk;
 pub mod dump;
@@ -26,6 +27,7 @@ pub mod fault;
 pub mod hold;
 
 pub use bio::{Bio, BioError, BioOp, Completion};
+pub use bioq::Bioq;
 pub use disk::{
     CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rest, Rotation,
     Table, Use, alloc_bus, alloc_unit, bio_errno, disks, find, find_named, free_bus, partitions,
@@ -38,6 +40,7 @@ pub fn exports() {
     export::keep!(
         Bio::shared,
         Bio::complete,
+        Bioq::pop_front,
         disk::publish_provider,
         disk::withdraw,
         disk::resize,

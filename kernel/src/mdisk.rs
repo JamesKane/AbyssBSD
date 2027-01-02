@@ -23,7 +23,7 @@
 //! `g_md_dumpconf`).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem::offset_of;
@@ -35,7 +35,7 @@ use abi::md::{
     MDIOCRESIZE, MDIOVERSION, MdIoctl,
 };
 use sched::{Sleepable, WaitQueue};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use vfs::CharDevice;
 
@@ -55,7 +55,7 @@ const MAX_SECTOR: u32 = 1024 * 1024;
 /// the size a resize cut it to, if one did: its thread drops the pages
 /// past that before it does anything else.
 struct Queue {
-    bios: SpinLock<(Vec<Bio>, bool, Option<u64>)>,
+    bios: SpinLock<(Bioq, bool, Option<u64>)>,
     wake: WaitQueue,
 }
 
@@ -64,16 +64,19 @@ impl DiskQueues for Queue {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut Bioq) -> Rest {
         let mut q = self.bios.lock();
         if q.1 {
             drop(q);
-            for bio in bios.drain(..) {
+            for bio in bios.drain() {
                 bio.complete(Err(BioError::Gone));
             }
             return Rest::Resumed;
         }
-        q.0.extend(bios.drain(..));
+        // `g_md_start`: `bioq_disksort`.
+        for bio in bios.drain() {
+            q.0.disksort(bio);
+        }
         drop(q);
         self.wake.wake_one();
         Rest::Resumed
@@ -195,14 +198,16 @@ fn worker(s: &Sleepable, q: &Queue, backing: Option<Backing>, null: bool) {
             let b = q.bios.lock();
             !b.0.is_empty() || b.1 || b.2.is_some()
         });
-        let (batch, gone, cut) = {
+        // One at a time from the front, so that what arrives meanwhile is sorted among
+        // what still waits (`md_kthread`'s `bioq_takefirst`).
+        let (next, gone, cut) = {
             let mut b = q.bios.lock();
-            (core::mem::take(&mut b.0), b.1, b.2.take())
+            (b.0.pop_front(), b.1, b.2.take())
         };
         if let Some(size) = cut {
             pages.cut(size);
         }
-        for mut bio in batch {
+        if let Some(mut bio) = next {
             let r = if gone {
                 Err(BioError::Gone)
             } else {
@@ -253,8 +258,7 @@ fn worker(s: &Sleepable, q: &Queue, backing: Option<Backing>, null: bool) {
                 }
             };
             bio.complete(r);
-        }
-        if gone {
+        } else if gone {
             return;
         }
     }
@@ -367,7 +371,7 @@ fn attach(s: &Sleepable, arg: &mut [u8]) -> Result<(), Errno> {
         u
     };
     let queue = Arc::new(Queue {
-        bios: SpinLock::new((Vec::new(), false, None)),
+        bios: SpinLock::new((Bioq::new(), false, None)),
         wake: WaitQueue::new(),
     });
     let q = Arc::clone(&queue);

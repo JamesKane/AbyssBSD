@@ -10,7 +10,6 @@
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zvol_os.c.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::sync::{Arc, Weak};
 use alloc::vec;
@@ -19,7 +18,7 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 
 use abi::errno::Errno;
 use sched::Sleepable;
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 
 /// A request's command, as `zvol_os.c` numbers them.
@@ -98,7 +97,7 @@ impl DiskQueues for Queues {
         1
     }
 
-    fn submit(&self, _s: &Sleepable, _q: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, _s: &Sleepable, _q: usize, bios: &mut Bioq) -> Rest {
         while let Some(bio) = bios.pop_front() {
             self.start(bio);
         }

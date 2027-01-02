@@ -34,7 +34,6 @@ extern crate alloc;
 mod sim;
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -51,7 +50,7 @@ use pci::bus::{Messages, PciChild};
 use regs::Bytes;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use vm::dma::{DmaCoherent, DmaConstraints, DmaError, DmaTag, Mapped, dir};
 use vm::object::IoBuf;
@@ -753,7 +752,7 @@ impl DiskQueues for Port {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut Bioq) -> Rest {
         let mut st = self.state.lock(s);
         let Some(drive) = st.drive.clone() else {
             return Rest::Resumed;
@@ -763,7 +762,7 @@ impl DiskQueues for Port {
             Power::Asleep => return Rest::Resumed,
             Power::Lost => {
                 drop(st);
-                for bio in bios.drain(..) {
+                for bio in bios.drain() {
                     bio.complete(Err(BioError::Gone));
                 }
                 return Rest::Resumed;
@@ -1179,6 +1178,8 @@ impl Driver for AhciCh {
             },
             ..storage::Description::default()
         });
+        // `adaregister`: sorted unless the drive says it does not rotate.
+        disk.set_sorted(drive.rotation != 1);
         disk.set_devstat(storage::devstat::Kind::ATA);
         *self.port.disk.lock() = Some(disk);
         // `ada` on CAM's bus, with its pass device.

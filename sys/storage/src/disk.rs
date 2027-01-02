@@ -4,8 +4,9 @@
 //! A driver publishes a [`DiskInfo`] and its [`DiskQueues`]. Requests to
 //! the disk are checked against its size and sector alignment, then
 //! started on the hardware queue for the submitting CPU; whatever does
-//! not fit waits on that queue's deferred list, in order, until the
-//! driver reports room ([`Disk::resume`]). One stopped by a lack of memory
+//! not fit waits on that queue's deferred list until the
+//! driver reports room ([`Disk::resume`]): in arrival order, or for a disk that
+//! spins in the order its head meets them ([`Disk::set_sorted`], [`Bioq`]). One stopped by a lack of memory
 //! may have nothing on the hardware whose completion would report that, so a
 //! thread tries those lists again ([`retry_starved`]). Withdrawing the disk revokes
 //! its gate (waiting for calls inside the driver), fails what is still
@@ -46,6 +47,7 @@ use sync::{PreemptLock, SpinLock};
 use vm::object::IoBuf;
 
 use crate::bio::{Bio, BioError, BioOp, Waiter};
+use crate::bioq::Bioq;
 use crate::devstat::{self, Stat};
 
 /// What becomes of the requests [`DiskQueues::submit`] left.
@@ -66,10 +68,10 @@ pub trait DiskQueues: Send + Sync {
     fn queues(&self) -> usize;
 
     /// Starts as many of `bios` as fit on hardware queue `q`, in order,
-    /// removing them from the vector. The rest stay, and the class
+    /// removing them from the queue. The rest stay, and the class
     /// submits them again as the answer says. A request that can never be
     /// started is completed with an error, not left.
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) -> Rest;
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut Bioq) -> Rest;
 
     /// A request GEOM's DISK class leaves to the driver (`d_ioctl`):
     /// `None` if it has no such request (`ENOTTY`).
@@ -130,7 +132,9 @@ enum Target {
         /// driver's grants.
         queues: PreemptLock<Option<Arc<dyn DiskQueues>>>,
         gate: alloc::boxed::Box<Gate>,
-        deferred: Vec<Mutex<VecDeque<Bio>>>,
+        deferred: Vec<Mutex<Bioq>>,
+        /// Whether what waits is kept in the order the head meets it ([`Disk::set_sorted`]).
+        sorted: AtomicBool,
         /// Which of the lists wait for memory ([`Rest::NoMemory`]).
         starved: Vec<AtomicBool>,
         /// Requests of the path that frees memory that may wait on any one list at once
@@ -640,6 +644,17 @@ impl Disk {
         *self.description.lock() = d;
     }
 
+    /// Whether requests that wait for the driver are kept in the order the disk's head
+    /// meets them, not the order they came in. A driver says so for a disk that spins or
+    /// may: CAM's `ada` and `da` sort unless the disk reports that it does not rotate
+    /// (`cam_iosched_set_sort_queue` in `adaregister` and `dadone_probebdc`), and `nda` and
+    /// `vtblk` never do. A partition has no queue of its own.
+    pub fn set_sorted(&self, on: bool) {
+        if let Target::Device { sorted, .. } = &self.target {
+            sorted.store(on, Ordering::Relaxed);
+        }
+    }
+
     /// What its entry in the device list says of it, for a driver whose
     /// FreeBSD counterpart makes its own (CAM's `nda`, `ada`, `da`)
     /// rather than `geom_disk`'s.
@@ -755,6 +770,7 @@ impl Disk {
                 queues,
                 gate,
                 deferred,
+                sorted,
                 starved,
                 room,
             } => {
@@ -783,8 +799,9 @@ impl Disk {
                     let more = 1 + room.load(Ordering::Relaxed);
                     waiting.reserve(more);
                 }
-                // Behind anything already waiting, to keep order.
-                waiting.push_back(bio);
+                // Behind anything already waiting, to keep order, or where the head meets it.
+                // Only its value matters.
+                waiting.push(bio, sorted.load(Ordering::Relaxed));
                 if waiting.len() == 1 {
                     let rest = queues.submit(s, q, &mut waiting);
                     note_rest(rest, &starved[q]);
@@ -1789,9 +1806,8 @@ fn publish_as(
         target: Target::Device {
             queues,
             gate: Gate::boxed(),
-            deferred: (0..n)
-                .map(|_| Mutex::new(&DEFERRED, VecDeque::new()))
-                .collect(),
+            deferred: (0..n).map(|_| Mutex::new(&DEFERRED, Bioq::new())).collect(),
+            sorted: AtomicBool::new(false),
             starved: (0..n).map(|_| AtomicBool::new(false)).collect(),
             room: AtomicUsize::new(0),
         },
@@ -1841,7 +1857,8 @@ pub fn withdraw(s: &Sleepable, disk: &Arc<Disk>) {
     {
         gate.revoke(s);
         for list in deferred {
-            for bio in core::mem::take(&mut *list.lock(s)) {
+            let mut left = core::mem::take(&mut *list.lock(s));
+            for bio in left.drain() {
                 bio.complete(Err(BioError::Gone));
             }
         }

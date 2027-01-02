@@ -699,7 +699,7 @@ A class owns the protocol logic for a kind of device and its user interface.
 
 | Class (crate) | Driver side | User-visible |
 |---|---|---|
-| storage (`sys/storage`) | `DiskQueues`: batches of bios to a hardware queue, completion by callback, ioctl, description, devstat type; `storage::publish` | `nda*`, `ada*`, `da*`, `vtbd*`, partitions, GEOM |
+| storage (`sys/storage`) | `DiskQueues`: batches of bios to a hardware queue, completion by callback, ioctl, description, devstat type; `storage::publish`; `Bioq`, the queue that keeps waiting requests in the order a disk's head meets them (`bioq_disksort`: `da`, `ada` unless the disk does not rotate, `mmcsd`, `md`) | `nda*`, `ada*`, `da*`, `vtbd*`, partitions, GEOM |
 | CAM view (`sys/cam`) | `cam::Sim` | `pass*`, `xpt0` (§11.5) |
 | net (`sys/net`) | `net::link::Link` | ifnets ([networking](../net/networking.md)) |
 | tty (`sys/tty`) | serial line hardware | `ttyu*`, `cuau*` |

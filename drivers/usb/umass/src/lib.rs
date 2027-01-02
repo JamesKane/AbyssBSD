@@ -45,7 +45,7 @@ use bus::{
 use devtree::ids::UsbId;
 use sched::{Sleepable, Thread, WaitQueue};
 use scsi::{Capacity, Cdb, DeviceType, Inquiry, Sense, Trim, key, vpd};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use usb::Speed;
 use usb::descriptor::{TransferType, class};
@@ -317,11 +317,53 @@ enum Work {
     Pass(usize, Arc<sim::Job>),
 }
 
+/// What waits for a worker.
+struct Pending {
+    /// Pass-through commands, in arrival order.
+    pass: VecDeque<(usize, Arc<sim::Job>)>,
+    /// Each unit's requests, in the order `da` keeps them: sorted by offset
+    /// (`bioq_disksort` in `cam_iosched_queue_work`), since no unit here says that it does
+    /// not rotate.
+    bios: Vec<Bioq>,
+    /// The unit whose request is taken next: each in turn, as CAM's devices of one SIM.
+    turn: usize,
+}
+
+impl Pending {
+    fn new(units: usize) -> Self {
+        Self {
+            pass: VecDeque::new(),
+            bios: (0..units).map(|_| Bioq::new()).collect(),
+            turn: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pass.is_empty() && self.bios.iter().all(Bioq::is_empty)
+    }
+
+    /// The next piece of work: a pass-through command before a disk's request.
+    fn next(&mut self) -> Option<Work> {
+        if let Some((i, job)) = self.pass.pop_front() {
+            return Some(Work::Pass(i, job));
+        }
+        let n = self.bios.len();
+        for step in 0..n {
+            let i = (self.turn + step) % n;
+            if let Some(bio) = self.bios[i].pop_front() {
+                self.turn = (i + 1) % n;
+                return Some(Work::Bio(i, bio));
+            }
+        }
+        None
+    }
+}
+
 /// What the instance and its workers share.
 struct Inner {
     t: Transport,
     units: Vec<Unit>,
-    queue: SpinLock<VecDeque<Work>>,
+    queue: SpinLock<Pending>,
     wq: WaitQueue,
     stop: AtomicBool,
 }
@@ -460,16 +502,17 @@ impl Inner {
                 self.stop.load(Ordering::Acquire) || !self.queue.lock().is_empty()
             });
             if self.stop.load(Ordering::Acquire) {
-                let left: Vec<Work> = self.queue.lock().drain(..).collect();
-                for w in left {
-                    match w {
-                        Work::Bio(_, b) => b.complete(Err(BioError::Gone)),
-                        Work::Pass(_, j) => j.gone(),
+                loop {
+                    // Its own statement: nothing completes under the lock.
+                    let next = self.queue.lock().next();
+                    match next {
+                        Some(Work::Bio(_, b)) => b.complete(Err(BioError::Gone)),
+                        Some(Work::Pass(_, j)) => j.gone(),
+                        None => return,
                     }
                 }
-                return;
             }
-            let next = self.queue.lock().pop_front();
+            let next = self.queue.lock().next();
             match next {
                 None => {}
                 Some(Work::Bio(i, bio)) => match self.units.get(i) {
@@ -496,12 +539,24 @@ impl DiskQueues for Queues {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut Bioq) -> Rest {
         let u = self.unit;
-        self.inner
-            .queue
-            .lock()
-            .extend(bios.drain(..).map(|b| Work::Bio(u, b)));
+        let mut queue = self.inner.queue.lock();
+        match queue.bios.get_mut(u) {
+            Some(mine) => {
+                for bio in bios.drain() {
+                    mine.disksort(bio);
+                }
+            }
+            None => {
+                drop(queue);
+                for bio in bios.drain() {
+                    bio.complete(Err(BioError::Gone));
+                }
+                return Rest::Resumed;
+            }
+        }
+        drop(queue);
         self.inner.wq.wake_all();
         Rest::Resumed
     }
@@ -605,7 +660,7 @@ impl Driver for Umass {
                 Err(_) => {}
             }
         }
-        let units = found
+        let units: Vec<Unit> = found
             .iter()
             .map(|p| Unit {
                 lun: p.lun,
@@ -616,8 +671,8 @@ impl Driver for Umass {
         Ok(Self {
             inner: Arc::new(Inner {
                 t,
+                queue: SpinLock::new(Pending::new(units.len())),
                 units,
-                queue: SpinLock::new(VecDeque::new()),
                 wq: WaitQueue::new(),
                 stop: AtomicBool::new(false),
             }),

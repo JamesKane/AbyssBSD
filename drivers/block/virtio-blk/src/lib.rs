@@ -18,7 +18,6 @@
 
 extern crate alloc;
 
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -31,7 +30,7 @@ use devtree::ids::VirtioId;
 use irq::Filter;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use virtio::{VirtioDevice, Virtqueue, device_type};
 use vm::dma::{DmaCoherent, DmaConstraints, DmaError, DmaTag, Mapped, dir};
@@ -290,13 +289,13 @@ impl DiskQueues for Shared {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut Bioq) -> Rest {
         let mut q = self.queue.lock(s);
         match q.state {
             State::Running => {}
             State::Held => return Rest::Resumed,
             State::Dead => {
-                for bio in bios.drain(..) {
+                for bio in bios.drain() {
                     bio.complete(Err(BioError::Gone));
                 }
                 return Rest::Resumed;

@@ -29,7 +29,6 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
@@ -42,7 +41,7 @@ use bus::{
     StartCx, StopCx, StopReason,
 };
 use sched::{Sleepable, Thread, WaitQueue};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 
 pub mod card;
@@ -264,7 +263,8 @@ struct Inner {
     host: Arc<dyn Host>,
     card: Card,
     unit: u32,
-    queue: SpinLock<VecDeque<Bio>>,
+    /// What waits, in the order `mmcsd_strategy` keeps it (`bioq_disksort`).
+    queue: SpinLock<Bioq>,
     wq: WaitQueue,
     stop: AtomicBool,
 }
@@ -339,8 +339,12 @@ impl DiskQueues for Inner {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) -> Rest {
-        self.queue.lock().append(bios);
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut Bioq) -> Rest {
+        let mut queue = self.queue.lock();
+        for bio in bios.drain() {
+            queue.disksort(bio);
+        }
+        drop(queue);
         self.wq.wake_all();
         Rest::Resumed
     }
@@ -380,7 +384,7 @@ impl Driver for Mmcsd {
                 host: Arc::clone(&c.host),
                 card: c.card.clone(),
                 unit: cx.unit(),
-                queue: SpinLock::new(VecDeque::new()),
+                queue: SpinLock::new(Bioq::new()),
                 wq: WaitQueue::new(),
                 stop: AtomicBool::new(false),
             }),

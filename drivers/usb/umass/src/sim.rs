@@ -25,7 +25,7 @@ use sync::SpinLock;
 use usb::Speed;
 use vm::object::IoBuf;
 
-use crate::{CmdError, Data, Inner, MAX_TRANSFER, Probed, Transport, Work};
+use crate::{CmdError, Data, Inner, MAX_TRANSFER, Probed, Transport};
 
 /// SCSI statuses.
 const CHECK_CONDITION: u8 = 0x02;
@@ -161,10 +161,7 @@ impl cam::Sim for UmassSim {
             done: SpinLock::new(None),
             wq: WaitQueue::new(),
         });
-        inner
-            .queue
-            .lock()
-            .push_back(Work::Pass(i, Arc::clone(&job)));
+        inner.queue.lock().pass.push_back((i, Arc::clone(&job)));
         inner.wq.wake_all();
         // The workers hold the instance while they run it.
         drop(inner);

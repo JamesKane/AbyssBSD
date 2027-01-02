@@ -64,7 +64,6 @@ mod user;
 pub use timeout::set_tunables;
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -85,7 +84,7 @@ use regs::Bytes;
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable, Thread, WaitQueue};
 use status::{Outcome, Status};
-use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues, Rest};
+use storage::{Bio, BioError, BioOp, Bioq, Disk, DiskInfo, DiskQueues, Rest};
 use sync::SpinLock;
 use sysctl::{Number, Value};
 use timeout::{Deadline, Scan};
@@ -1431,12 +1430,12 @@ impl DiskQueues for NsQueues {
         dump::target(&self.ctrl, s, self.nsid, self.shift)
     }
 
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) -> Rest {
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut Bioq) -> Rest {
         let ctrl = &self.ctrl;
         let qi = q % ctrl.queues.len();
         if ctrl.failed.load(Ordering::Acquire) {
             // `_nvme_qpair_submit_request` on a failed controller.
-            for bio in bios.drain(..) {
+            for bio in bios.drain() {
                 bio.complete(Err(BioError::Io));
             }
             return Rest::Resumed;
